@@ -263,10 +263,10 @@ class ModelDeployment(Document):
 		}
 
 	def _replicas_per_region(self):
-		"""{region: this deployment's live replicas there}, what SpreadRegions thins out."""
+		"""{region: this deployment's replicas there}. A Draft one counts: it is queued for its box."""
 		rows = frappe.get_all(
 			"Model Replica",
-			filters={"model_deployment": self.name, "status": ("in", GPU_CLAIMING_STATUSES)},
+			filters={"model_deployment": self.name, "status": ("in", CLAIM_HOLDING_STATUSES)},
 			fields=["region"],
 		)
 		return Counter(row.region or "" for row in rows)

@@ -19,7 +19,7 @@ from grove.grove.doctype.model_deployment.model_deployment import (
 	_claims_by_box,
 	gpu_indexes,
 )
-from grove.grove.doctype.model_replica.model_replica import GPU_CLAIMING_STATUSES
+from grove.grove.doctype.model_replica.model_replica import CLAIM_HOLDING_STATUSES
 from grove.placement.data_models import BoxClaims
 from grove.serving.base import DEFAULT_MAX_MODEL_LEN
 
@@ -381,9 +381,10 @@ class TestAStaleHolderDoesNotKeepACard(unittest.TestCase):
 
 
 class TestReplicasPerRegionCountsTheLiveOnes(unittest.TestCase):
-	"""SpreadRegions thins out regions this deployment is already in; a Terminated replica is in none."""
+	"""A policy thins out regions this deployment is already in: a Terminated replica is in none, a
+	Draft one is queued for its box."""
 
-	def test_only_card_holding_replicas_are_counted(self):
+	def test_draft_and_card_holding_replicas_are_counted(self):
 		asked = {}
 
 		def get_all(doctype, filters=None, fields=None, **kwargs):
@@ -393,4 +394,4 @@ class TestReplicasPerRegionCountsTheLiveOnes(unittest.TestCase):
 		with patch.object(frappe, "get_all", get_all):
 			counts = FakeDeployment(name="MD-1")._replicas_per_region()
 		self.assertEqual(counts, {"ap-south-1": 2, "": 1})
-		self.assertEqual(asked["status"], ("in", GPU_CLAIMING_STATUSES))
+		self.assertEqual(asked["status"], ("in", CLAIM_HOLDING_STATUSES))
