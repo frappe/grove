@@ -174,14 +174,14 @@ def land_drains(proxy_name, drains: DrainAnswer, dead=(), gateway_store=None):
 	drain = sort_drains(drains)
 	for line in dead:
 		drain.pulled += 1
-		landing = parse_dead_line(line)
-		if landing:
-			team, prefix, day, fields = landing
-			drain.hold(team, DEAD + line["id"], prefix, day, fields)
+		try:
+			team, prefix, day, fields = parse_dead_line(line)
+		except Exception:
+			keep_dead_line(line, gateway_store)
+			if line["id"] not in drain.dead_acks:
+				drain.dead_acks.append(line["id"])
 			continue
-		keep_dead_line(line, gateway_store)
-		if line["id"] not in drain.dead_acks:
-			drain.dead_acks.append(line["id"])
+		drain.hold(team, DEAD + line["id"], prefix, day, fields)
 
 	book = PriceBook.load()
 	landed = landed_pairs({drain_id for shares in drain.by_team.values() for drain_id in shares})
@@ -275,21 +275,19 @@ def served_on(day, drain_id=""):
 
 
 def parse_dead_line(line):
-	"""(team, key, day, fields) for a dead line Grove can land — the UTC day it was spooled, blank
-	(today) when it carries none — else None."""
-	try:
-		accrual = json.loads(line["line"])
-		prefix, fields = accrual["prefix"], accrual["fields"]
-		team = frappe.db.get_value("Grove API Key", prefix, "team")
-		if not team:
-			return None
-		return team, prefix, (accrual.get("at") or "")[:10], fields
-	except Exception:
-		return None
+	"""(team, key, day, fields) for a dead line: the UTC day it was spooled, blank (today) when it
+	carries none. Raises when Grove cannot land it."""
+	accrual = json.loads(line["line"])
+	prefix, fields = accrual["prefix"], accrual["fields"]
+	team = frappe.db.get_value("Grove API Key", prefix, "team")
+	if not team:
+		raise ValueError(f"No Grove API Key {prefix!r}")
+	return team, prefix, (accrual.get("at") or "")[:10], fields
 
 
 def keep_dead_line(line, gateway_store):
-	"""The box drops a dead line once acknowledged, so this Stuck Usage row is the only copy left."""
+	"""The box drops a dead line once acknowledged, so this Stuck Usage row is the only copy left.
+	Call it inside the except: the traceback is the reason."""
 	name = line["id"] or "sha1:" + hashlib.sha1(line["line"].encode()).hexdigest()
 	record_stuck(None, gateway_store, line, dead_line=name)
 

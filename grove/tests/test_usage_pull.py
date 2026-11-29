@@ -317,6 +317,13 @@ class TestDeadLines(PullCase):
 			sorted((r.team, r.gateway_store, r.resolved) for r in rows), [(None, self.store, 0)] * 2
 		)
 
+	def test_a_kept_dead_line_says_why(self):
+		self.pull({}, dead=[self.line("r6"), self.line("r7", prefix="no-such-key", fields={})])
+		error = frappe.db.get_value("Stuck Usage", {"dead_line": "r6"}, "last_error")
+		self.assertIn("JSONDecodeError", error)
+		error = frappe.db.get_value("Stuck Usage", {"dead_line": "r7"}, "last_error")
+		self.assertIn("No Grove API Key 'no-such-key'", error)
+
 	def test_a_dead_line_row_is_resolved_by_hand(self):
 		self.pull({}, dead=[self.line("r4")])
 		row = frappe.get_doc("Stuck Usage", {"dead_line": "r4"})
