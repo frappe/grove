@@ -9,7 +9,8 @@ says why below.
 
 | File | What it is |
 |---|---|
-| `base.py` | `Candidate`, `fitting_gpus`, and `POLICIES`: the three sort keys. |
+| `base.py` | `fitting_gpus` and `POLICIES`: the three sort keys. |
+| `data_models.py` | `Candidate`, one box measured against one deployment, and `BoxClaims`, one box's cards and replicas. |
 | `lease.py` | The Redis hint that keeps two placements off one card. Advisory; owns nothing. |
 
 Cards are addressed by **GPU docname** throughout — `fitting_gpus` returns them, a `Candidate`

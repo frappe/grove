@@ -7,6 +7,7 @@ import os
 import frappe
 
 from grove.infrastructure import ansible_runner
+from grove.infrastructure.data_models import PlayResult
 from grove.utils import ansible_project_dir
 
 
@@ -20,7 +21,7 @@ class AnsibleHost:
 			frappe.throw(f"{self.doctype} {self.name} has no Machine to run a playbook against.")
 		return self.machine
 
-	def run_playbook(self, playbook, project=None, extravars=None, **kwargs) -> ansible_runner.PlayResult:
+	def run_playbook(self, playbook, project=None, extravars=None, **kwargs) -> PlayResult:
 		"""`project` names another doctype's folder when the play is shared — exporters.yml belongs
 		to Monitoring Agent but runs against Inference and Gateway Server boxes."""
 		project_dir = ansible_project_dir(project or self.doctype)

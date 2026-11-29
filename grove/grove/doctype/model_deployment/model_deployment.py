@@ -13,7 +13,8 @@ from grove.grove.doctype.model_replica.model_replica import CLAIM_HOLDING_STATUS
 from grove.infrastructure.doctype.gpu.gpu import GPUUnavailable, cards_on
 from grove.naming import next_deployment_name
 from grove.placement import lease
-from grove.placement.base import POLICIES, BoxClaims, Candidate, fitting_gpus
+from grove.placement.base import POLICIES, fitting_gpus
+from grove.placement.data_models import BoxClaims, Candidate
 from grove.serving.base import DEFAULT_PORT, build_engine
 
 # The knobs a replica may override. Blank or 0 means inherit: none of these has 0 as a legal

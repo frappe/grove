@@ -20,7 +20,7 @@ from grove.grove.doctype.model_deployment.model_deployment import (
 	gpu_indexes,
 )
 from grove.grove.doctype.model_replica.model_replica import GPU_CLAIMING_STATUSES
-from grove.placement.base import BoxClaims
+from grove.placement.data_models import BoxClaims
 from grove.serving.base import DEFAULT_MAX_MODEL_LEN
 
 MODULE = "grove.grove.doctype.model_deployment.model_deployment"

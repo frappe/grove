@@ -1,44 +1,11 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
-"""Which box a new replica goes on. A policy is one sort key over a Candidate: lower wins, and a
-later field only speaks where every earlier one ties.
+"""Which box a new replica goes on. A policy is one sort key over a Candidate (data_models.py):
+lower wins, and a later field only speaks where every earlier one ties.
 Nothing here imports frappe, so every test in this package is pure: no site, no mocking.
 A policy only ORDERS boxes that are already viable. What makes a box viable is decided by the caller
 and is deliberately not pluggable: a policy that could skip the architecture check would produce a
 container Docker pulls happily and fails at exec, deep inside a play, with nothing naming why."""
-
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class BoxClaims:
-	"""One box's cards and replicas, read together so this and the allocation panel agree."""
-
-	free_gpus: list
-	vram_by_card: dict
-	capability_by_card: dict
-	replicas: int = 0
-	unpinned: int = 0
-
-
-@dataclass(frozen=True)
-class Candidate:
-	"""One box, already measured against ONE deployment's shape — all a policy needs to read."""
-
-	inference_server: str
-	region: str = ""
-	# GPU docnames, not CUDA indices: a MIG slice has no index, and a scan may renumber them.
-	fitting_gpus: tuple = ()
-	surplus: int = 0
-	has_local_weights: bool = False
-	active_replicas: int = 0
-	replicas_in_region: int = 0
-	rejection: str = ""
-
-	@property
-	def is_viable(self):
-		return not self.rejection
-
 
 # Tiebreak order, lower wins: warm box (no download), thinnest region, least surplus (pack fills
 # partly-used boxes) or most (spread: the emptiest box changes each pick), fewest replicas.

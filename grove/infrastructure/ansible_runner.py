@@ -9,7 +9,6 @@ parent play."""
 
 import json
 import os
-from typing import NamedTuple
 
 import frappe
 from ansible import constants as C
@@ -23,6 +22,7 @@ from ansible.plugins.loader import init_plugin_loader
 from ansible.vars.manager import VariableManager
 from frappe.database.utils import dangerously_reconnect_on_connection_abort
 
+from grove.infrastructure.data_models import PlayResult
 from grove.utils import shared_roles_dir
 
 TASK_STATUS = {
@@ -306,15 +306,6 @@ class Ansible:
 		if self.callback.stopped and not rc:
 			rc = 1
 		return frappe.get_doc("Ansible Play", self.play_name), rc
-
-
-class PlayResult(NamedTuple):
-	play_name: str
-	rc: int
-
-	@property
-	def ok(self) -> bool:
-		return self.rc == 0
 
 
 def run_play(

@@ -6,7 +6,8 @@ is no site and nothing to mock, which is the whole point of keeping `grove/place
 import unittest
 from typing import ClassVar
 
-from grove.placement.base import POLICIES, Candidate, fitting_gpus
+from grove.placement.base import POLICIES, fitting_gpus
+from grove.placement.data_models import Candidate
 
 
 def box(name, **facts):
