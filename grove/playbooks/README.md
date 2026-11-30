@@ -180,7 +180,7 @@ prompts and outputs whole, beside `host`, `server`, `machine`, `region`; a line 
 8 KiB message cap and ships whole as attribute `line`; a line a `vector_unshipped_lines` rule matches, by file, key and
 values, stays on the box). Each box type names its own log files and rules in `vector_variables`: a pathway
 box its three logs, keeping `access.log` lines with `path` `/healthz`; a store redis's log. Batches stay under datum's 10,000
-cap and each sink flushes once a minute (datum takes 12 writes a minute per token and route), sink
+cap and each sink flushes once a minute (datum takes 12 writes a minute per token and route); the logs sink also flushes at 32 MB and sends one request every 6 seconds, so a burst of large payload lines waits in the disk buffer and datum does not answer 429. Sink
 healthchecks are off (datum answers 405 to a GET), and each sink keeps a disk buffer because datum
 buffers nothing, dropping the newest event when it is full rather than stalling the sources. Host metrics arrive as `host_*` series, not node_exporter's `node_*` (cpu, disk, filesystem, load, host, memory,
 network, tcp; not the per-process and per-cgroup collectors, which were four fifths of the volume; snap
