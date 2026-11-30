@@ -10,6 +10,7 @@
   "pathway_repo",
   "synthetic_session_ttl",
   "usage_retention",
+  "upstream_keepalive_timeout",
   "pause_projection",
   "pause_usage_pull",
   "default_tier",
@@ -215,6 +216,12 @@
    "label": "Usage Retention"
   },
   {
+   "description": "How long a gateway keeps an unused upstream connection open, as a Go duration (300s). The first request to a vendor or engine after it pays a dial and a TLS handshake. Rendered into each gateway's config.json, which it re-reads on a signal; blank keeps the gateway's default (300s). Set it only once every gateway runs a pathway release that knows the key.",
+   "fieldname": "upstream_keepalive_timeout",
+   "fieldtype": "Data",
+   "label": "Upstream Keepalive Timeout"
+  },
+  {
    "description": "Grove asks Central for each box's datum write token, presenting Central Token as X-Grove-Token; Central's AI Settings holds its SHA-256 (Grove Token Hash). Minted inside the job, never stored; minted again with a day left.",
    "fieldname": "section_central",
    "fieldtype": "Section Break",
@@ -239,7 +246,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-10-22 16:48:44.446671",
+ "modified": "2026-11-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Grove Settings",

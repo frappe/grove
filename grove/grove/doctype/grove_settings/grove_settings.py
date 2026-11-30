@@ -45,6 +45,7 @@ class GroveSettings(Document):
 		scrape_password_hash: DF.Data | None
 		sd_token: DF.Password | None
 		synthetic_session_ttl: DF.Data | None
+		upstream_keepalive_timeout: DF.Data | None
 		usage_retention: DF.Data | None
 		weights_bucket: DF.Data | None
 		weights_s3_access_key_id: DF.Data | None
@@ -107,11 +108,12 @@ class GroveSettings(Document):
 		"""Ansible vars for the gateway's config.json — the half that is re-read on a signal rather
 		than requiring a restart. Tuning only. Identity and secrets go to agent.env instead, and
 		nothing appears in both, so there is never a question of which won. `synthetic_session_ttl`
-		is stored as a bare "0" here, which Go reads as a zero duration. `usage_retention` blank keeps
-		the gateway's own default."""
+		is stored as a bare "0" here, which Go reads as a zero duration. `usage_retention` and
+		`upstream_keepalive_timeout` blank keep the gateway's own default."""
 		return {
 			"synthetic_session_ttl": self.synthetic_session_ttl or "0",
 			"usage_retention": self.usage_retention or "",
+			"upstream_keepalive_timeout": self.upstream_keepalive_timeout or "",
 		}
 
 	@property

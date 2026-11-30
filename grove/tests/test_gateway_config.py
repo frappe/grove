@@ -50,6 +50,7 @@ KNOWN_TUNABLES = {
 	"maintenance",
 	"isolate_caches",
 	"usage_retention",
+	"upstream_keepalive_timeout",
 }
 
 PLAYS = (
