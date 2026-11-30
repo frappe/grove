@@ -25,7 +25,11 @@ TTL = "2m"
 PINNED = "v9.9.9"
 
 SETTINGS = SimpleNamespace(
-	gateway_variables={"synthetic_session_ttl": TTL, "usage_retention": "168h"},
+	gateway_variables={
+		"synthetic_session_ttl": TTL,
+		"usage_retention": "168h",
+		"upstream_keepalive_timeout": "",
+	},
 )
 STORE = SimpleNamespace(redis_variables={"redis_addr": "10.0.61.9:6379", "redis_password": "pw"})
 TLS = {
