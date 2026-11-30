@@ -30,15 +30,35 @@ class Tier(Document):
 	def validate(self):
 		if flt(self.spend_limit) < 0:
 			frappe.throw("A spend limit cannot be negative.")
+		self.validate_spend_limit_is_not_lowered()
 		for table in LIMIT_TABLES.values():
 			validate_limit_rows(self.get(table))
 
+	def validate_spend_limit_is_not_lowered(self):
+		before = self.get_doc_before_save()
+		if not before or flt(self.spend_limit) >= flt(before.spend_limit):
+			return
+		# A Total team has no spend limit, so its keys do not hold this one up.
+		teams = frappe.get_all(
+			"Grove Team",
+			filters={"tier": ("in", self.team_tiers), "key_cap_window": ("!=", "Total")},
+			pluck="name",
+		)
+		holder = teams and frappe.db.get_value(
+			"Grove API Key", {"team": ("in", teams), "status": "active"}, "team"
+		)
+		if holder:
+			frappe.throw(f"Team {holder} holds an active key, so this tier's spend limit cannot be lowered.")
+
+	@property
+	def team_tiers(self):
+		"""What a team on the tier names: the tier, or nothing when it is the default."""
+		return [self.name, ""] if self.name == default_tier() else [self.name]
+
 	def on_update(self):
-		"""Every team on the tier shows its new limits at once: the ones naming it, and the ones
-		naming none when it is the default."""
-		tiers = [self.name, ""] if self.name == default_tier() else [self.name]
+		"""Every team on the tier shows its new limits at once."""
 		# ponytail: one cache delete per team; a pattern delete if a tier ever holds a lakh of them.
-		for team in frappe.get_all("Grove Team", filters={"tier": ("in", tiers)}, pluck="name"):
+		for team in frappe.get_all("Grove Team", filters={"tier": ("in", self.team_tiers)}, pluck="name"):
 			forget_figures(team)
 
 

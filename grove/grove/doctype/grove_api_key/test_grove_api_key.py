@@ -521,12 +521,11 @@ class IntegrationTestCapsFitTheSpendLimit(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			frappe.get_doc({"doctype": "Grove API Key", "team": name, "cap": -1}).insert()
 
-	def test_a_lowered_limit_stops_no_key_and_refuses_only_a_raise(self):
+	def test_a_demotion_stops_no_key_and_refuses_only_a_raise(self):
 		name = team("key-cap-demoted", spend_limit=10)
 		doc = frappe.get_doc({"doctype": "Grove API Key", "team": name, "cap": 8}).insert()
-		tier = frappe.get_doc("Tier", frappe.db.get_value("Grove Team", name, "tier"))
-		tier.spend_limit = 5
-		tier.save()
+		lower = frappe.get_doc({"doctype": "Tier", "__newname": "key-cap-demoted-lower", "spend_limit": 5})
+		frappe.get_doc("Grove Team", name).update({"tier": lower.insert().name}).save()
 		self.assertEqual(projected(doc.name)["budget"], 8_000_000_000)
 		doc.save()
 		doc.cap = 9

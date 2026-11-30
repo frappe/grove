@@ -161,6 +161,41 @@ class TestWhereTheCheckRuns(SpendLimitCase):
 		self.assertEqual(figures, (3.0, 6.0, 6.0, 10.0))
 
 
+class TestATiersLimitIsNotLoweredUnderAnActiveKey(SpendLimitCase):
+	def set_limit(self, tier_name, spend_limit):
+		frappe.get_doc("Tier", tier_name).update({"spend_limit": spend_limit}).save()
+
+	def test_an_active_key_holds_it_up_until_the_revoke(self):
+		team = self.team(spend_limit=10)
+		self.set_limit(f"{team}-tier", 8)
+		key = self.key(team)
+		self.refused(lambda: self.set_limit(f"{team}-tier", 5), team, "cannot be lowered")
+		self.set_limit(f"{team}-tier", 8)
+		self.set_limit(f"{team}-tier", 12)
+		keys.revoke_key(team, key)
+		self.set_limit(f"{team}-tier", 5)
+
+	def test_a_total_teams_key_does_not_hold_it(self):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Grove Team",
+				"__newname": "spend-total",
+				"key_cap_window": "Total",
+				"tier": tier("spend-total-tier", spend_limit=10),
+			}
+		).insert()
+		self.key(doc.name)
+		self.set_limit("spend-total-tier", 5)
+
+	def test_a_team_naming_no_tier_holds_the_default_tiers(self):
+		default = tier("spend-default-tier", spend_limit=10)
+		frappe.db.set_single_value("Grove Settings", "default_tier", default)
+		self.addCleanup(frappe.db.set_single_value, "Grove Settings", "default_tier", "")
+		teams.provision_team("spend-untiered")
+		self.key("spend-untiered")
+		self.refused(lambda: self.set_limit(default, 5), "spend-untiered", "cannot be lowered")
+
+
 class TestTheMessage(unittest.TestCase):
 	def test_amounts_read_as_themselves_to_the_nano(self):
 		amounts = (10, 10.5, Decimal("0.0000465"), 0, 0.000000001)
