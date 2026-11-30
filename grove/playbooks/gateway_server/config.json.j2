@@ -1,5 +1,5 @@
 {#
-  `maintenance` and `isolate_caches` only while on: a binary older than the key refuses the whole file.
+  `maintenance`, `isolate_caches` and `upstream_keepalive_timeout` only while set: a binary older than the key refuses the whole file.
   `middleware` and `transforms` stay absent: naming them freezes the order against a newer binary.
 #}
 {
@@ -13,6 +13,9 @@
   "synthetic_session_ttl": {{ (synthetic_session_ttl | default('0') or '0') | to_json }},
 {% if usage_retention | default('') %}
   "usage_retention": {{ usage_retention | to_json }},
+{% endif %}
+{% if upstream_keepalive_timeout | default('') %}
+  "upstream_keepalive_timeout": {{ upstream_keepalive_timeout | to_json }},
 {% endif %}
   "upstream_tls_verify": {{ (upstream_tls_verify | default(false)) | to_json }},
   "drain_timeout": {{ gateway_drain_timeout | default('630s') | to_json }},
