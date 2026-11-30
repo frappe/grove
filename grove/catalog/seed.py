@@ -8,6 +8,7 @@ import frappe
 
 from grove.access import LIMIT_TABLES
 from grove.grove.doctype.model_id.model_id import ensure_model_id
+from grove.infrastructure.doctype.geography.geography import default_geography
 
 CATALOG = Path(__file__).with_name("catalog.json")
 MODALITY_FIELDS = ("input_modalities", "output_modalities")
@@ -21,36 +22,44 @@ def insert_missing(path=None):
 	"""Insert what the catalog names and the site lacks. Never updates a field, never deletes: a
 	held group keeps the rows it has."""
 	catalog = read(path)
+	insert_base_records(catalog)
+	models = insert_models(catalog)
+	for group in catalog.get("model_groups", []):
+		insert_model_group(group, models)
+	for tier in catalog.get("tiers", []):
+		insert_tier(tier)
+	default_tier = catalog.get("default_tier")
+	if default_tier and not frappe.db.get_single_value("Grove Settings", "default_tier"):
+		frappe.db.set_single_value("Grove Settings", "default_tier", default_tier)
+
+
+def insert_base_records(catalog):
+	"""What is in place before a Model, in link order: a Region and a Model Provider name a
+	Geography."""
 	for counter in catalog.get("counters", []):
-		if not frappe.db.exists("Usage Counter", counter["counter_name"]):
-			frappe.get_doc({"doctype": "Usage Counter", **counter}).insert()
+		insert_unless_held("Usage Counter", counter, counter["counter_name"])
 	for modality in catalog.get("modalities", []):
-		insert_named("Modality", modality)
+		insert_unless_held("Modality", modality)
 	for geography in catalog["geographies"]:
 		insert_geography(geography)
 	for cloud_provider in catalog.get("cloud_providers", []):
-		insert_named("Cloud Provider", cloud_provider, ignore_mandatory=True)
+		insert_unless_held("Cloud Provider", cloud_provider, ignore_mandatory=True)
 	for region in catalog.get("regions", []):
-		insert_named("Region", region)
+		insert_unless_held("Region", region)
 	for provider in catalog["providers"]:
-		if not frappe.db.exists("Model Provider", {"provider_name": provider["provider_name"]}):
-			frappe.get_doc({"doctype": "Model Provider", **provider}).insert()
+		insert_unless_held("Model Provider", provider, {"provider_name": provider["provider_name"]})
 	for denied in catalog.get("denied_tools", []):
-		if not frappe.db.exists("Denied Tool", denied):
-			frappe.get_doc({"doctype": "Denied Tool", **denied}).insert()
+		insert_unless_held("Denied Tool", denied, denied)
+
+
+def insert_models(catalog):
+	"""{catalog model key: Model name}, each Model in its provider's geography."""
 	geographies = {p["provider_name"]: p.get("geography") for p in catalog["providers"]}
-	docs = {
-		get_model_key(model): insert_model(model, geographies.get(model["provider"]) or default_geography())
-		for model in catalog["models"]
-	}
-	for group in catalog.get("model_groups", []):
-		insert_model_group(group, docs)
-	for tier in catalog.get("tiers", []):
-		insert_tier(tier)
-	if (default := catalog.get("default_tier")) and not frappe.db.get_single_value(
-		"Grove Settings", "default_tier"
-	):
-		frappe.db.set_single_value("Grove Settings", "default_tier", default)
+	models = {}
+	for model in catalog["models"]:
+		geography = geographies.get(model["provider"]) or default_geography()
+		models[get_model_key(model)] = insert_model(model, geography)
+	return models
 
 
 def tier_rows(entry):
@@ -81,8 +90,9 @@ def insert_tier(entry):
 	frappe.get_doc({"doctype": "Tier", **entry, "limits": [], table: rows}).insert()
 
 
-def insert_named(doctype, entry, ignore_mandatory=False):
-	if frappe.db.exists(doctype, entry["name"]):
+def insert_unless_held(doctype, entry, held=None, ignore_mandatory=False):
+	"""`held` finds the record the site already has, a name or filters: the entry's name by default."""
+	if frappe.db.exists(doctype, held or entry["name"]):
 		return
 	doc = frappe.get_doc({"doctype": doctype, **entry})
 	doc.flags.ignore_mandatory = ignore_mandatory
@@ -114,11 +124,11 @@ def insert_model(model, geography):
 	)
 
 
-def insert_model_group(group, docs):
+def insert_model_group(group, models):
 	if frappe.db.exists("Model Group", group["name"]):
 		return
 
-	rows = [{"model": docs[key]} for key in group["models"]]
+	rows = [{"model": models[key]} for key in group["models"]]
 	landed = frappe.db.get_value("Model", rows[0]["model"], "geography") if rows else None
 	geography = landed or default_geography()
 	is_default = int(not frappe.db.exists("Model Group", {"is_default": 1, "geography": geography}))
@@ -137,10 +147,6 @@ def provider_record(provider_name, geography):
 		f"The catalog names models under {provider_name}, which the site carries in "
 		f"{len(records)} geographies and not in {geography}."
 	)
-
-
-def default_geography():
-	return frappe.db.get_value("Geography", {"is_default": 1})
 
 
 def get_model_key(model):
