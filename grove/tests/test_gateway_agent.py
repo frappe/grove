@@ -17,7 +17,7 @@ import yaml
 
 from grove.infrastructure.doctype.gateway_server.gateway_server import GatewayServer
 from grove.infrastructure.doctype.ingress_server.ingress_server import IngressServer
-from grove.infrastructure.fleet import FleetHost, gateway_agent_release, gateway_agent_version
+from grove.infrastructure.fleet import FleetHost, agent_release
 
 PLAYBOOKS = Path(__file__).parent.parent / "playbooks"
 TTL = "2m"
@@ -53,7 +53,7 @@ def extravars_for(doctype_class, module, doc, **kwargs):
 		return "play-1", 0
 
 	doc.run_playbook = run_playbook
-	doc.record_agent_version = lambda rc: None
+	doc.record_agent_version = lambda rc, version: sent.update(recorded=version)
 	doc.record_store = lambda rc, store: None
 	with (
 		patch("frappe.get_single", return_value=SETTINGS),
@@ -87,6 +87,7 @@ class FakeIngress(FakeDoc):
 def fake_ingress(**fields):
 	defaults = dict(
 		name="ing-1",
+		agent_version=PINNED,
 		hostname="ing-1.grove.test",
 		is_in_maintenance=0,
 		memory_limit_mb=0,
@@ -99,6 +100,7 @@ def fake_ingress(**fields):
 def fake_gateway(**fields):
 	defaults = dict(
 		name="gw-1",
+		agent_version=PINNED,
 		region="ap-south-1",
 		geography="eu",
 		tls_variables=dict(TLS),
@@ -219,31 +221,36 @@ class TestDeployAgentShipsBothHalves(unittest.TestCase):
 	def test_the_tuning_comes_from_grove_settings(self):
 		self.assertEqual(TTL, gateway_extravars()["synthetic_session_ttl"])
 
-	def test_it_asks_for_the_release_the_fleet_is_pinned_to(self):
-		self.assertEqual(PINNED, gateway_extravars()["agent_version"])
-		self.assertEqual(PINNED, ingress_extravars()["agent_version"])
+	def test_it_asks_for_the_release_the_box_runs(self):
+		for sent in (gateway_extravars(), ingress_extravars()):
+			self.assertEqual((PINNED, PINNED), (sent["agent_version"], sent["recorded"]))
+
+	def test_a_pathway_updates_release_is_installed_and_recorded(self):
+		for doctype_class, doc in ((GatewayServer, fake_gateway()), (IngressServer, fake_ingress())):
+			with self.subTest(doctype_class.__name__):
+				sent = extravars_for(doctype_class, doctype_class.__module__, doc, release="v9.9.10")
+				self.assertEqual(("v9.9.10", "v9.9.10"), (sent["agent_version"], sent["recorded"]))
 
 	def test_the_repo_comes_from_grove_settings_and_blank_is_refused(self):
-		values = {"pathway_release": PINNED, "pathway_repo": "someone/pathway"}
+		values = {"pathway_repo": "someone/pathway"}
 		db = SimpleNamespace(get_single_value=lambda doctype, field: values[field])
 		with patch.object(frappe, "db", db):
 			self.assertEqual(
-				{"agent_version": PINNED, "agent_repo": "someone/pathway"}, gateway_agent_release()
+				{"agent_version": PINNED, "agent_repo": "someone/pathway"}, agent_release(PINNED)
 			)
 			values["pathway_repo"] = None
 			with (
 				patch("frappe.throw", side_effect=frappe.ValidationError),
 				self.assertRaises(frappe.ValidationError),
 			):
-				gateway_agent_release()
+				agent_release(PINNED)
 
-	def test_a_fleet_that_pins_nothing_is_refused_before_it_ships(self):
+	def test_a_box_with_no_version_is_refused_before_it_ships(self):
 		with (
-			patch.object(frappe, "db", SimpleNamespace(get_single_value=lambda *args: None)),
 			patch("frappe.throw", side_effect=frappe.ValidationError),
 			self.assertRaises(frappe.ValidationError),
 		):
-			gateway_agent_version()
+			agent_release(None)
 
 	def test_the_fleet_private_key_never_rides_along(self):
 		for plane, sent in (("gateway", gateway_extravars()), ("ingress", ingress_extravars())):
@@ -267,7 +274,7 @@ class TestAGatewayIsToldWhichRedis(unittest.TestCase):
 		doc = fake_gateway(
 			gateway_store="s-current",
 			network_store="s-network",
-			record_agent_version=lambda rc: None,
+			record_agent_version=lambda rc, version: None,
 			record_store=lambda rc, store: None,
 			run_playbook=lambda play, extravars: ("play-1", 0),
 		)
@@ -285,7 +292,6 @@ class TestAGatewayIsToldWhichRedis(unittest.TestCase):
 			network_store="s-network",
 			admin_url="",
 			set_admin_url=lambda: None,
-			record_agent_version=lambda rc: None,
 			record_store=lambda rc, store: None,
 			run_playbook=lambda play, extravars: ("play-1", 1),
 		)
@@ -336,6 +342,7 @@ class TestAGatewayIsToldWhichRedis(unittest.TestCase):
 			name="gw-1",
 			is_store_writer=1,
 			gateway_store=None,
+			validate_agent_version=lambda: None,
 			set_admin_url=lambda: None,
 			set_admin_token=lambda: None,
 		)
@@ -369,9 +376,8 @@ class TestTheInstalledVersionIsRecorded(unittest.TestCase):
 	def set_value_after(self, rc):
 		doc = SimpleNamespace(doctype="Gateway Server", name="gw-1")
 		db = Mock()
-		db.get_single_value.return_value = PINNED
 		with patch.object(frappe, "db", db):
-			FleetHost.record_agent_version(doc, rc)
+			FleetHost.record_agent_version(doc, rc, PINNED)
 		return db.set_value
 
 	def test_a_finished_play_records_what_it_installed(self):
@@ -379,6 +385,36 @@ class TestTheInstalledVersionIsRecorded(unittest.TestCase):
 
 	def test_a_failed_play_leaves_the_old_version_standing(self):
 		self.set_value_after(1).assert_not_called()
+
+
+class TestThePathwayVersionIsTypedOnlyWhilePending(unittest.TestCase):
+	"""After Provision the field names what the box runs, so only a deploy may move it."""
+
+	def retype(self, status, is_new=False):
+		doc = SimpleNamespace(
+			name="gw-1", status=status, is_new=lambda: is_new, has_value_changed=lambda field: True
+		)
+		FleetHost.validate_agent_version(doc)
+
+	def test_a_pending_or_new_box_takes_what_is_typed(self):
+		self.retype("Pending")
+		self.retype("Active", is_new=True)
+
+	def test_a_provisioned_box_refuses_a_typed_version(self):
+		for status in ("Installing", "Active", "Broken"):
+			with (
+				self.subTest(status),
+				patch.object(frappe, "throw", side_effect=frappe.ValidationError),
+				self.assertRaises(frappe.ValidationError),
+			):
+				self.retype(status)
+
+	def test_provision_refuses_a_box_with_no_version(self):
+		with (
+			patch.object(frappe, "throw", side_effect=frappe.ValidationError),
+			self.assertRaises(frappe.ValidationError),
+		):
+			FleetHost.check_agent_version(SimpleNamespace(name="gw-1", agent_version=None))
 
 
 class TestPingReachesHealthz(unittest.TestCase):
@@ -435,7 +471,7 @@ class TestALocalBuildCanStandInForTheRelease(unittest.TestCase):
 
 
 class TestADevDeployShipsALocalBuild(unittest.TestCase):
-	"""The button ships the pinned release. A job started with `agent_binary` ships a build off the
+	"""The button ships the box's release. A job started with `agent_binary` ships a build off the
 	control plane instead — the same play, the same tracking, nothing copied by hand."""
 
 	def test_the_button_ships_the_release(self):
@@ -584,7 +620,6 @@ class TestSetupCapsMemoryAtTheDocsLimit(unittest.TestCase):
 			memory_limit_mb=600,
 			admin_url="",
 			set_admin_url=lambda: None,
-			record_agent_version=lambda rc: None,
 			record_store=lambda rc, store: None,
 			run_playbook=Mock(return_value=("play-1", 1)),
 		)

@@ -5,7 +5,7 @@ import frappe
 from frappe.model.document import Document
 
 from grove import failure
-from grove.infrastructure.fleet import PathwayHost, gateway_agent_release, gateway_agent_version
+from grove.infrastructure.fleet import PathwayHost, agent_release
 
 
 class IngressServer(PathwayHost, Document):
@@ -47,6 +47,7 @@ class IngressServer(PathwayHost, Document):
 			self.data_token = frappe.generate_hash(length=48)
 
 	def validate(self):
+		self.validate_agent_version()
 		self.set_admin_url()
 
 	def on_update(self):
@@ -86,6 +87,7 @@ class IngressServer(PathwayHost, Document):
 
 	@frappe.whitelist()
 	def setup(self):
+		self.check_agent_version()
 		frappe.enqueue_doc(self.doctype, self.name, "provision", queue="long", timeout=1800)
 		frappe.msgprint(f"Provisioning {self.name} — watch its Ansible Plays.", alert=True)
 
@@ -104,7 +106,6 @@ class IngressServer(PathwayHost, Document):
 			self.name,
 			{"status": "Active" if rc == 0 else "Broken", "admin_url": self.admin_url},
 		)
-		self.record_agent_version(rc)
 		frappe.db.commit()
 
 		if rc == 0:
@@ -119,7 +120,7 @@ class IngressServer(PathwayHost, Document):
 		return {
 			"admin_token": self.get_password("admin_token"),
 			"data_token": self.get_password("data_token"),
-			**gateway_agent_release(),
+			**agent_release(self.agent_version),
 			"ingress_id": self.short_name,
 			"ingress_hostname": self.hostname,
 			**self.tls_variables,
@@ -131,23 +132,25 @@ class IngressServer(PathwayHost, Document):
 	def deploy_agent(self):
 		frappe.enqueue_doc(self.doctype, self.name, "_deploy_agent", queue="long", timeout=1200)
 		frappe.msgprint(
-			f"Deploying agent {gateway_agent_version()} to {self.name} — watch its Ansible Plays.",
+			f"Deploying agent {self.agent_version} to {self.name} — watch its Ansible Plays.",
 			alert=True,
 		)
 
 	@failure.reports_failure(mark_broken=False)
-	def _deploy_agent(self, **play):
-		"""`play` names the doc the play is run for, e.g. a Pathway Update.
+	def _deploy_agent(self, release="", **play):
+		"""Install `release` — a Pathway Update's; blank is the one this box already runs. `play`
+		names the doc the play is run for, e.g. a Pathway Update.
 
 		Resolved here rather than at enqueue: the certificate key would otherwise be serialised into
 		the job payload and sit in Redis. Dropped entirely — agent.env names the certificate's PATH,
 		which is a role default, and deploy_tls owns writing the material itself."""
 		tls_variables = self.tls_variables
 		tls_variables.pop("fleet_tls_key", None)
+		release = release or self.agent_version
 		play_name, rc = self.run_playbook(
 			"deploy_agent.yml",
 			extravars={
-				**gateway_agent_release(),
+				**agent_release(release),
 				"admin_token": self.get_password("admin_token"),
 				"data_token": self.get_password("data_token"),
 				"ingress_id": self.short_name,
@@ -157,5 +160,5 @@ class IngressServer(PathwayHost, Document):
 			},
 			**play,
 		)
-		self.record_agent_version(rc)
+		self.record_agent_version(rc, release)
 		return play_name, rc

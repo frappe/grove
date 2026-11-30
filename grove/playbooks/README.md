@@ -94,11 +94,12 @@ not what buttons call — it has no Frappe tracking.)
 - **Non-fatal cleanup is guarded, not assumed.** Stopping OpenResty on a box that never had it uses
   `failed_when: false`.
 - **The binary is downloaded, never compiled.** The agent lives in its own repo; `install_gateway_agent`
-  fetches a release with a `sha256:` checksum. Which release is a Grove Settings field, so a rollback
-  is an edit plus a Deploy Agent — not a control-plane release. The one exception is a dev deploy:
+  fetches a release with a `sha256:` checksum. Which release is the server's own Pathway Version (typed
+  before Provision, moved by a Pathway Update), so a rollback is a Pathway Update naming the older tag
+  — not a control-plane release. The one exception is a dev deploy:
   `scripts/dev_deploy_pathway.py` builds a pathway working tree into `<bench>/builds/` and ships it to
-  one Gateway Server through the same play. `agent_version` still records the pinned release, and the
-  next Deploy Agent or Setup puts that release back.
+  one Gateway Server through the same play. `agent_version` still names the box's release, and the
+  next Deploy Agent or Provision puts that release back.
 
 ## Resizing a box
 

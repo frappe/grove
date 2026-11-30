@@ -18,7 +18,6 @@ from grove.infrastructure.runner import Status, StepHandler
 def setUpModule():
 	patches = [
 		patch.object(module, "now_datetime", side_effect=datetime.now),
-		patch.object(module, "gateway_agent_version", return_value="v0.0.4"),
 		patch.object(module, "pathway_repo", return_value="someone/pathway"),
 	]
 	for patcher in patches:
@@ -71,10 +70,10 @@ class TestInsert(unittest.TestCase):
 			PathwayUpdate.before_insert(doc)
 		return get_all
 
-	def test_the_release_and_repo_are_grove_settings(self):
-		doc = update(release=None, repo=None, gateways=0)
+	def test_the_release_stays_as_typed_and_the_repo_is_grove_settings(self):
+		doc = update(release="v0.0.5", repo=None, gateways=0)
 		self.insert(doc, {"Ingress Server": []})
-		self.assertEqual(("v0.0.4", "someone/pathway"), (doc.release, doc.repo))
+		self.assertEqual(("v0.0.5", "someone/pathway"), (doc.release, doc.repo))
 
 	def test_each_ticked_box_adds_its_active_servers_ingresses_first(self):
 		doc = update()
@@ -133,15 +132,13 @@ class TestStartAndContinue(unittest.TestCase):
 	def run_it(self, method, doc, running=None, statuses=None, published=200):
 		statuses = statuses or {}
 		db = SimpleNamespace(
-			get_value=lambda doctype, name, field=None: running
-			if doctype == "Pathway Update"
-			else statuses.get(name, "Active"),
+			get_value=lambda doctype, name, field=None: (
+				running if doctype == "Pathway Update" else statuses.get(name, "Active")
+			),
 		)
 		with (
 			patch.object(frappe, "db", db),
-			patch.object(
-				module.requests, "head", return_value=SimpleNamespace(status_code=published)
-			) as head,
+			patch.object(requests, "head", return_value=SimpleNamespace(status_code=published)) as head,
 		):
 			method(doc)
 		return head
@@ -196,8 +193,8 @@ class TestStartAndContinue(unittest.TestCase):
 	def test_one_update_runs_at_a_time(self):
 		self.assert_refused(PathwayUpdate.start, self.ready(), running="u0")
 
-	def test_a_grove_settings_pin_that_moved_is_refused(self):
-		self.assert_refused(PathwayUpdate.start, self.ready(release="v0.0.3"))
+	def test_a_grove_settings_repo_that_moved_is_refused(self):
+		self.assert_refused(PathwayUpdate.start, self.ready(repo="other/pathway"))
 
 	def test_a_pending_server_no_longer_active_is_refused(self):
 		self.assert_refused(PathwayUpdate.start, self.ready(), statuses={"gw1": "Broken"})
@@ -208,9 +205,9 @@ class TestStartAndContinue(unittest.TestCase):
 	def test_an_unreachable_github_raises(self):
 		with (
 			self.assertRaises(requests.ConnectionError),
-			patch.object(module.requests, "head", side_effect=requests.ConnectionError("down")),
+			patch.object(requests, "head", side_effect=requests.ConnectionError("down")),
 		):
-			PathwayUpdate.check_release_is_published(self.ready())
+			module.check_release_is_published("someone/pathway", "v0.0.4")
 
 
 class TestStop(unittest.TestCase):
@@ -270,7 +267,9 @@ class TestDeployingAServer(unittest.TestCase):
 	def test_a_deploy_that_worked_names_its_play_and_times(self):
 		deploy_agent = Mock(return_value=("play-1", 0))
 		step = self.deploy(deploy_agent)
-		deploy_agent.assert_called_once_with(reference_doctype="Pathway Update", reference_docname="u1")
+		deploy_agent.assert_called_once_with(
+			release="v0.0.4", reference_doctype="Pathway Update", reference_docname="u1"
+		)
 		self.assertEqual((Status.Success, "Ansible Play", "play-1"), (step.status, step.job_type, step.job))
 		self.assertLessEqual(step.started_at, step.ended_at)
 
@@ -283,9 +282,9 @@ class TestDeployingAServer(unittest.TestCase):
 		step = self.deploy(Mock(side_effect=RuntimeError("no Pathway Repo")), raises=RuntimeError)
 		self.assertIsNotNone(step.ended_at)
 
-	def test_a_pin_moved_mid_update_deploys_nothing(self):
+	def test_a_repo_moved_mid_update_deploys_nothing(self):
 		deploy_agent = Mock()
-		step = self.deploy(deploy_agent, raises=frappe.ValidationError, release="v0.0.3")
+		step = self.deploy(deploy_agent, raises=frappe.ValidationError, repo="other/pathway")
 		deploy_agent.assert_not_called()
 		self.assertIsNotNone(step.ended_at)
 

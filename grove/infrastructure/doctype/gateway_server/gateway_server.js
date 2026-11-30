@@ -24,13 +24,13 @@ frappe.ui.form.on("Gateway Server", {
 
 		if (frm.doc.machine) {
 			frm.add_custom_button(
-				__("Deploy Latest Agent"),
+				__("Deploy Agent"),
 				() =>
 					grove.confirm_call(
 						frm,
 						__(
-							"Ship the pathway release from Grove Settings to {0} and restart its agent?",
-							[frm.doc.name]
+							"Ship pathway {0} and its config to {1} again and restart its agent? A Pathway Update is what moves a box to another release.",
+							[frm.doc.agent_version, frm.doc.name]
 						),
 						"deploy_agent"
 					),

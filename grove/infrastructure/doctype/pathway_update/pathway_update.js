@@ -16,14 +16,9 @@ frappe.ui.form.on("Pathway Update", {
 
 	onload(frm) {
 		if (!frm.is_new()) return;
-		for (const [field, setting] of [
-			["release", "pathway_release"],
-			["repo", "pathway_repo"],
-		]) {
-			frappe.db
-				.get_single_value("Grove Settings", setting)
-				.then((value) => frm.set_value(field, value));
-		}
+		frappe.db
+			.get_single_value("Grove Settings", "pathway_repo")
+			.then((value) => frm.set_value("repo", value));
 	},
 
 	refresh(frm) {

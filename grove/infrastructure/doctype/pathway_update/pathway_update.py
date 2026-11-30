@@ -2,12 +2,11 @@
 # For license information, please see license.txt
 
 import frappe
-import requests
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
 from grove import failure
-from grove.infrastructure.fleet import gateway_agent_version, pathway_repo
+from grove.infrastructure.fleet import check_release_is_published, pathway_repo
 from grove.infrastructure.runner import Status, StepHandler
 
 # Order rows are added at insert. Ingresses first: they sit downstream of the gateways that call them.
@@ -16,7 +15,7 @@ STOPPED = "Stopped"
 
 
 class PathwayUpdate(StepHandler, Document):
-	"""Installs Grove Settings' pathway release on the chosen gateways and ingresses, one server at a
+	"""Installs the pathway release typed on it on the chosen gateways and ingresses, one server at a
 	time. Started by hand; a failed deploy stops it, Continue passes over the failed row, and Stop
 	takes effect between servers."""
 
@@ -36,7 +35,7 @@ class PathwayUpdate(StepHandler, Document):
 		error: DF.Code | None
 		gateways: DF.Check
 		ingresses: DF.Check
-		release: DF.Data | None
+		release: DF.Data
 		repo: DF.Data | None
 		servers: DF.Table[PathwayUpdateServer]
 		started_at: DF.Datetime | None
@@ -44,10 +43,10 @@ class PathwayUpdate(StepHandler, Document):
 	# end: auto-generated types
 
 	def before_insert(self):
-		"""The release Grove Settings pins now, and every Active server of each ticked type."""
+		"""The repo Grove Settings names now, and every Active server of each ticked type."""
 		if not (self.ingresses or self.gateways):
 			frappe.throw("Tick Gateways or Ingresses — the update needs servers to deploy to.")
-		self.release, self.repo = gateway_agent_version(), pathway_repo()
+		self.repo = pathway_repo()
 		self.set("servers", [])
 		for checkbox, doctype in SERVER_TYPES:
 			if self.get(checkbox):
@@ -116,7 +115,7 @@ class PathwayUpdate(StepHandler, Document):
 		)
 		if running:
 			frappe.throw(f"Pathway Update {running} is still running.")
-		self.check_settings_unchanged()
+		self.check_repo_unchanged()
 		inactive = [
 			row.server
 			for row in pending
@@ -124,25 +123,13 @@ class PathwayUpdate(StepHandler, Document):
 		]
 		if inactive:
 			frappe.throw(f"Not Active: {', '.join(inactive)} — delete their rows first.")
-		self.check_release_is_published()
+		check_release_is_published(self.repo, self.release)
 
-	def check_settings_unchanged(self):
-		"""A deploy installs whatever Grove Settings pins at that moment, so it must still be this update's."""
-		pinned = (gateway_agent_version(), pathway_repo())
-		if pinned != (self.release, self.repo):
-			frappe.throw(
-				f"Grove Settings now pins {pinned[0]} from {pinned[1]}, not {self.release} from {self.repo} "
-				"— create a new Pathway Update."
-			)
-
-	def check_release_is_published(self):
-		"""The asset every deploy checks its download against, so a typo fails before any box is touched."""
-		url = f"https://github.com/{self.repo}/releases/download/{self.release}/sha256sums.txt"
-		response = requests.head(url, allow_redirects=True, timeout=10)
-		if response.status_code != 200:
-			frappe.throw(
-				f"{self.repo} has no published release {self.release}: {url} answered {response.status_code}."
-			)
+	def check_repo_unchanged(self):
+		"""A deploy downloads from whatever repo Grove Settings names at that moment, so it must still be this update's."""
+		repo = pathway_repo()
+		if repo != self.repo:
+			frappe.throw(f"Grove Settings now names {repo}, not {self.repo} — create a new Pathway Update.")
 
 	@frappe.whitelist()
 	def stop(self):
@@ -180,9 +167,11 @@ class PathwayUpdate(StepHandler, Document):
 		step.save()
 		frappe.db.commit()
 		try:
-			self.check_settings_unchanged()
+			self.check_repo_unchanged()
 			server = frappe.get_doc(step.server_type, step.server)
-			play_name, rc = server._deploy_agent(reference_doctype=self.doctype, reference_docname=self.name)
+			play_name, rc = server._deploy_agent(
+				release=self.release, reference_doctype=self.doctype, reference_docname=self.name
+			)
 		finally:
 			step.ended_at = now_datetime()
 		step.job_type, step.job = "Ansible Play", play_name

@@ -38,7 +38,6 @@ class GroveSettings(Document):
 		central_url: DF.Data | None
 		dns_provider: DF.Link | None
 		monitoring_extra_labels: DF.SmallText | None
-		pathway_release: DF.Data | None
 		pathway_repo: DF.Data | None
 		pod_geography: DF.Link | None
 		scrape_password: DF.Password | None

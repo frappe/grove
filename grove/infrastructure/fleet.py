@@ -26,17 +26,6 @@ def instance_size(info):
 	return f"{info['vcpus']} vCPU · {info['memory_mb'] / 1024:g} GiB"
 
 
-def gateway_agent_version():
-	"""A setting rather than a constant: the agent lives in its own repo, so rolling one back is an
-	edit and a Deploy Agent rather than a control-plane deploy. Refused blank rather than defaulted —
-	a Single that predates a field never applies its JSON default, and an empty release tag 404s a
-	play twenty minutes in."""
-	version = frappe.db.get_single_value("Grove Settings", "pathway_release")
-	if not version:
-		frappe.throw("Set Pathway Release in Grove Settings — it names the release each box installs.")
-	return version
-
-
 def pathway_repo():
 	"""The GitHub owner/name every box downloads pathway from. No default, so blank is refused."""
 	repo = frappe.db.get_single_value("Grove Settings", "pathway_repo")
@@ -47,9 +36,20 @@ def pathway_repo():
 	return repo
 
 
-def gateway_agent_release():
-	"""Extra-vars naming the release a box installs: the tag and the repo it is published in."""
-	return {"agent_version": gateway_agent_version(), "agent_repo": pathway_repo()}
+def agent_release(version):
+	"""Extra-vars naming the release a box installs: the tag and the repo it is published in.
+	Blank is refused: an empty tag 404s a play twenty minutes in."""
+	if not version:
+		frappe.throw("No Pathway Version to install — set it on the server before Provision.")
+	return {"agent_version": version, "agent_repo": pathway_repo()}
+
+
+def check_release_is_published(repo, release):
+	"""The asset every install checks its download against, so a typo fails before any box is touched."""
+	url = f"https://github.com/{repo}/releases/download/{release}/sha256sums.txt"
+	response = requests.head(url, allow_redirects=True, timeout=10)
+	if response.status_code != 200:
+		frappe.throw(f"{repo} has no published release {release}: {url} answered {response.status_code}.")
 
 
 class NamedHost(Server):
@@ -246,12 +246,26 @@ class FleetHost(NamedHost):
 		)
 		return response.status_code
 
-	def record_agent_version(self, rc):
+	def validate_agent_version(self):
+		"""Typed while Pending; after that only a deploy moves it, so it names what the box runs."""
+		if self.is_new() or self.status == "Pending" or not self.has_value_changed("agent_version"):
+			return
+		frappe.throw(
+			f"{self.name} is {self.status} — its Pathway Version is moved by a Pathway Update, not typed."
+		)
+
+	def check_agent_version(self):
+		"""Before Provision, so a blank or mistyped version fails before the box is touched."""
+		if not self.agent_version:
+			frappe.throw(f"Set Pathway Version on {self.name} — it names the release Provision installs.")
+		check_release_is_published(pathway_repo(), self.agent_version)
+
+	def record_agent_version(self, rc, version):
 		"""Which agent release this box actually took: a finished play is the only moment that knows
 		the answer. Written with db.set_value, like the statuses around it, so recording a version
 		never fires on_update and re-syncs the fleet."""
 		if rc == 0:
-			frappe.db.set_value(self.doctype, self.name, "agent_version", gateway_agent_version())
+			frappe.db.set_value(self.doctype, self.name, "agent_version", version)
 
 	@frappe.whitelist()
 	def deploy_tls(self):
