@@ -196,7 +196,7 @@ class TestADrainIsOneRecordPerKey(PullCase):
 		self.assertEqual([e["model"] for e in self.detail(self.records(key)[0])], [self.model])
 
 	def test_a_hash_the_box_stamped_with_a_team_lands_under_it_and_one_without_under_the_keys(self):
-		"""A key that changed hands has its books closed at the push, stamped with the team charged."""
+		"""The box stamps a counter with the team the key's record named when it counted."""
 		key, trial = self.key(), self.grove_team("usage-pull-trial@grove.test")
 		self.pull({key: {"request_count": "2", "team": trial}}, drain_id="d-closed")
 		self.pull({key: {"request_count": "1"}}, drain_id="d-live")
@@ -204,6 +204,11 @@ class TestADrainIsOneRecordPerKey(PullCase):
 			sorted((r.drain_id, r.team, r.request_count) for r in self.records(key)),
 			[("d-closed", trial, 2), ("d-live", self.team, 1)],
 		)
+
+	def test_a_stamped_hash_of_a_key_grove_does_not_hold_is_acknowledged_unlanded(self):
+		pulled, acks, _dead, stuck = self.pull({"no-such-key": {"request_count": "1", "team": self.team}})
+		self.assertEqual((pulled, stuck, acks), (1, 0, {"d1": {"no-such-key": [self.today]}}))
+		self.assertEqual(self.records("no-such-key"), [])
 
 	def test_one_drain_that_splits_a_key_between_two_teams_acks_every_day(self):
 		key, trial = self.key(), self.grove_team("usage-pull-split@grove.test")
