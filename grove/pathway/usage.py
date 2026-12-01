@@ -230,18 +230,18 @@ def teams_of_keys(drains: DrainAnswer):
 
 
 def sort_drains(drains: DrainAnswer):
-	"""Each hash to the team it lands under: the one the box stamped on it (`team`: a key that
-	changed hands has its books closed at the push, under the team charged), else the key's team
-	now; a hash of a key Grove does not hold is acknowledged unlanded."""
+	"""Each hash to the team it lands under: the one the box stamped on it (`team`: the team the
+	key's record named when its requests were counted, so a key that changed hands leaves its
+	earlier usage with the team charged), else the key's team now; a hash of a key Grove does not
+	hold is acknowledged unlanded, stamped or not."""
 	team_of = teams_of_keys(drains)
 	drain = Drain()
 	for drain_id, prefix, day, h in walk_hashes(drains):
 		drain.pulled += 1
-		team = h.get("team") or team_of.get(prefix)
-		if not team:
+		if prefix not in team_of:
 			drain.acknowledge(drain_id, prefix, [day])
 			continue
-		drain.hold(team, drain_id, prefix, day, h)
+		drain.hold(h.get("team") or team_of[prefix], drain_id, prefix, day, h)
 	return drain
 
 

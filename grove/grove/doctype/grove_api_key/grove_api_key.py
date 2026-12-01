@@ -147,9 +147,10 @@ class GroveAPIKey(Document):
 	def transfer(self, to_team: str, title: str | None = None):
 		"""The trial's rules go with the trial: its own groups are cleared and its expiry lifted, so
 		what it may call is the new team's; cap and geography stay. Counted against the new team like
-		a mint. The next tick re-pushes team and window — the push at which the box closes the old
-		team's books. Refused between two teams of one cap window: the box keeps a key's
-		spend under one field per window, so it would follow the key."""
+		a mint. The next tick re-pushes team and window; the box counts each request under the team
+		its record names then, so what the key used before stays the old team's. Refused between two
+		teams of one cap window: the box keeps a key's spend under one field per window, so it would
+		follow the key."""
 		if to_team == self.team:
 			return
 		if self.status != "active":
