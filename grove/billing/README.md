@@ -149,7 +149,7 @@ it holds no money that must not run out. What gates is:
   mint or a revive is checked, a key's month being the records or what its box counts, whichever
   is more (`usage.peek_team`: each key's own counter, the one its cap is gated on, read in one call
   per store with no lock; refused rather than stale while a store cannot be read or pushes are
-  paused). A lowered limit stops no key, it
+  paused). A tier's spend limit cannot be lowered while a Monthly team on it holds an active key. A team moved to a lower tier keeps its keys: the lower limit
   refuses a new cap or a raise until the caps fit; a revoke frees the key's cap, never its spend.
   A team with no tier runs under the default tier (Grove Settings), and a tier Central names
   before Grove has one is created as a copy of it.

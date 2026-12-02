@@ -15,7 +15,7 @@
  "fields": [
   {
    "default": "0",
-   "description": "What a team's live keys may spend in a month together: \u03a3 the keys' caps stays within it. 0 lets no cap be set. Lowering it stops no key; it only refuses a raise or a new cap until the caps fit again.",
+   "description": "What a team's live keys may spend in a month together: \u03a3 the keys' caps stays within it. 0 lets no cap be set. It cannot be lowered while a Monthly team on the tier holds an active key.",
    "fieldname": "spend_limit",
    "fieldtype": "Currency",
    "in_list_view": 1,

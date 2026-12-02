@@ -214,7 +214,7 @@ const open = (row) => host.navigate?.(["Form", "Grove API Key", row.name]);
 								>
 									<span>
 										<span class="text-ink-gray-9">{{
-											usd(item.month_spent)
+											usd(item.cap_spent)
 										}}</span>
 										<template v-if="item.cap"> / {{ usd(item.cap) }}</template>
 									</span>

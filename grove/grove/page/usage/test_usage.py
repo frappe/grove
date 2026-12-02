@@ -185,6 +185,23 @@ class TestUsagePage(IntegrationTestCase):
 		self.assertEqual(usage.keys(self.filters(geography=self.other_geography)), [])
 		self.assertNotIn("key_hash", live)
 
+	def test_a_total_teams_key_is_read_against_what_it_spent_since_the_mint(self):
+		trial = (
+			frappe.get_doc(
+				{"doctype": "Grove Team", "__newname": "_T-usage-total", "key_cap_window": "Total"}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
+		doc = frappe.get_doc({"doctype": "Grove API Key", "team": trial, "title": "AITK-00021", "cap": 2})
+		doc.insert()
+		last_month = self.today - timedelta(days=40)
+		self.record(doc.name, last_month, MODEL_A, cost=1.5, requests=19, gateway_cost=0, team=trial)
+		row = usage.keys({**WEEK, "team": trial})[0]
+		self.assertEqual((row["month_spent"], row["cap_spent"], row["cap_pct"]), (0, 1.5, 75.0))
+		monthly = {row["name"]: row for row in usage.keys(self.filters())}[self.key]
+		self.assertEqual(monthly["cap_spent"], monthly["month_spent"])
+
 	def test_gateways_carry_their_last_pull(self):
 		answer = usage.gateways()
 		box = next(box for box in answer["gateways"] if box["name"] == self.gateway)

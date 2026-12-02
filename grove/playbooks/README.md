@@ -94,11 +94,12 @@ not what buttons call — it has no Frappe tracking.)
 - **Non-fatal cleanup is guarded, not assumed.** Stopping OpenResty on a box that never had it uses
   `failed_when: false`.
 - **The binary is downloaded, never compiled.** The agent lives in its own repo; `install_gateway_agent`
-  fetches a release with a `sha256:` checksum. Which release is a Grove Settings field, so a rollback
-  is an edit plus a Deploy Agent — not a control-plane release. The one exception is a dev deploy:
+  fetches a release with a `sha256:` checksum. Which release is the server's own Pathway Version (typed
+  before Provision, moved by a Pathway Update), so a rollback is a Pathway Update naming the older tag
+  — not a control-plane release. The one exception is a dev deploy:
   `scripts/dev_deploy_pathway.py` builds a pathway working tree into `<bench>/builds/` and ships it to
-  one Gateway Server through the same play. `agent_version` still records the pinned release, and the
-  next Deploy Agent or Setup puts that release back.
+  one Gateway Server through the same play. `agent_version` still names the box's release, and the
+  next Deploy Agent or Provision puts that release back.
 
 ## Resizing a box
 
@@ -179,7 +180,7 @@ prompts and outputs whole, beside `host`, `server`, `machine`, `region`; a line 
 8 KiB message cap and ships whole as attribute `line`; a line a `vector_unshipped_lines` rule matches, by file, key and
 values, stays on the box). Each box type names its own log files and rules in `vector_variables`: a pathway
 box its three logs, keeping `access.log` lines with `path` `/healthz`; a store redis's log. Batches stay under datum's 10,000
-cap and each sink flushes once a minute (datum takes 12 writes a minute per token and route), sink
+cap and each sink flushes once a minute (datum takes 12 writes a minute per token and route); the logs sink also flushes at 32 MB and sends one request every 6 seconds, so a burst of large payload lines waits in the disk buffer and datum does not answer 429. Sink
 healthchecks are off (datum answers 405 to a GET), and each sink keeps a disk buffer because datum
 buffers nothing, dropping the newest event when it is full rather than stalling the sources. Host metrics arrive as `host_*` series, not node_exporter's `node_*` (cpu, disk, filesystem, load, host, memory,
 network, tcp; not the per-process and per-cgroup collectors, which were four fifths of the volume; snap

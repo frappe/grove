@@ -125,6 +125,9 @@ sinks:
       max_events: {{ vector_batch_max_events }}
       max_bytes: {{ vector_batch_max_bytes }}
       timeout_secs: {{ vector_batch_timeout_seconds }}
+    request:
+      rate_limit_num: 1
+      rate_limit_duration_secs: {{ vector_logs_request_interval_seconds }}
     healthcheck:
       enabled: false
     buffer:

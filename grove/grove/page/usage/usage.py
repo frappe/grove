@@ -6,6 +6,7 @@ reads. Every read is System Manager's; `peek` alone dials the gateways."""
 from collections import Counter
 
 import frappe
+from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, cint, flt
 
 from grove.access import team_limits
@@ -279,6 +280,23 @@ def last_used(field, names):
 	return {name: str(day) for name, day in rows}
 
 
+def spent_since_mint(names):
+	"""{key: USD} for the keys of Total teams among `names`: their caps count every month, not this
+	one. Off the records under the team holding the key, so it stops at their retention."""
+	record, key, team = (frappe.qb.DocType(d) for d in ("Usage Record", "Grove API Key", "Grove Team"))
+	rows = (
+		frappe.qb.from_(record)
+		.join(key)
+		.on((key.name == record.api_key) & (key.team == record.team))
+		.join(team)
+		.on(team.name == key.team)
+		.where(record.api_key.isin(names) & (team.key_cap_window == "Total"))
+		.groupby(record.api_key)
+		.select(record.api_key, Sum(record.cost))
+	).run()
+	return {name: flt(total, 9) for name, total in rows}
+
+
 @frappe.whitelist()
 def keys(filters: dict | str | None = None) -> list[dict]:
 	"""The keys of the window as `api.keys.key_rows` lists them, with the hand-overs that brought them to
@@ -306,16 +324,19 @@ def keys(filters: dict | str | None = None) -> list[dict]:
 		)
 	)
 	groups, used, moves = model_groups_of(names), last_used("api_key", names), transfers_of(names)
+	since_mint = spent_since_mint(names)
 	rows = []
 	for row in key_rows(names):
 		row.pop("key_hash", None)
 		cap = flt(row.cap)
+		cap_spent = since_mint.get(row.name, row.month_spent)
 		rows.append(
 			{
 				**row,
 				"team": teams.get(row.name),
 				"model_groups": groups.get(row.name, []),
-				"cap_pct": round(row.month_spent / cap * 100, 1) if cap else None,
+				"cap_spent": cap_spent,
+				"cap_pct": round(cap_spent / cap * 100, 1) if cap else None,
 				"last_used": used.get(row.name),
 				"transfers": moves.get(row.name, []),
 				**usage_of(usage.get(row.name)),

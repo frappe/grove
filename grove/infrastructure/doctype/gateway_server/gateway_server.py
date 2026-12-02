@@ -7,7 +7,7 @@ from frappe.model.document import Document
 from grove import failure
 from grove.infrastructure.cloud_provider.dns import Route53Error
 from grove.infrastructure.doctype.gateway_store.gateway_store import stores_in
-from grove.infrastructure.fleet import PathwayHost, gateway_agent_release
+from grove.infrastructure.fleet import PathwayHost, agent_release
 from grove.pathway import projection
 
 
@@ -47,6 +47,7 @@ class GatewayServer(PathwayHost, Document):
 	dns_fields = ("public_ip", "geography")
 
 	def validate(self):
+		self.validate_agent_version()
 		self.set_admin_url()
 		self.set_secret("admin_token")
 		if self.is_store_writer and not self.gateway_store:
@@ -208,26 +209,27 @@ class GatewayServer(PathwayHost, Document):
 		return change
 
 	@failure.reports_failure(mark_broken=False)
-	def _deploy_agent(self, agent_binary="", reference_doctype=None, reference_docname=None):
-		"""Install the pinned agent release — or, for a dev deploy, the build `agent_binary` names
-		on the control plane — and rewrite agent.env and config.json. The reference names the doc
-		the play is run for, e.g. a Pathway Update.
+	def _deploy_agent(self, agent_binary="", release="", reference_doctype=None, reference_docname=None):
+		"""Install `release` — a Pathway Update's; blank is the one this box already runs — or, for a
+		dev deploy, the build `agent_binary` names on the control plane, and rewrite agent.env and
+		config.json. The reference names the doc the play is run for, e.g. a Pathway Update.
 
 		Both are written whole from the same extra-vars provision passes, so a config-only run never
 		blanks the admin token. Stays on the Redis it is on: moving a live gateway onto a store
 		drains it first, which a deploy does not."""
 		store = self.gateway_store
+		release = release or self.agent_version
 		play_name, rc = self.run_playbook(
 			"deploy_agent.yml",
-			extravars=self.get_agent_extravars(store, agent_binary),
+			extravars=self.get_agent_extravars(store, agent_binary, release),
 			reference_doctype=reference_doctype,
 			reference_docname=reference_docname,
 		)
-		self.record_agent_version(rc)
+		self.record_agent_version(rc, release)
 		self.record_store(rc, store)
 		return play_name, rc
 
-	def get_agent_extravars(self, store, agent_binary=""):
+	def get_agent_extravars(self, store, agent_binary="", release=""):
 		"""Everything agent.env and config.json render, onto `store`'s Redis. Resolved inside the job,
 		so the secrets never sit in a job payload. The fleet key stays out: agent.env names only the
 		certificate's path, and deploy_tls owns writing the material."""
@@ -236,7 +238,7 @@ class GatewayServer(PathwayHost, Document):
 		tls_variables = self.tls_variables
 		tls_variables.pop("fleet_tls_key", None)
 		return {
-			**gateway_agent_release(),
+			**agent_release(release or self.agent_version),
 			"agent_binary": agent_binary,
 			"admin_token": self.get_password("admin_token"),
 			"gateway_id": self.short_name,
@@ -253,8 +255,8 @@ class GatewayServer(PathwayHost, Document):
 
 	@failure.reports_failure(mark_broken=True)
 	def provision(self, agent_binary=""):
-		"""`agent_binary`: a dev deploy — a build on the control plane ships instead of the pinned
-		release (see roles/install_gateway_agent)."""
+		"""`agent_binary`: a dev deploy — a build on the control plane ships instead of the box's
+		Pathway Version (see roles/install_gateway_agent)."""
 		frappe.db.set_value("Gateway Server", self.name, "status", "Installing")
 		frappe.db.commit()
 
@@ -275,7 +277,6 @@ class GatewayServer(PathwayHost, Document):
 			self.name,
 			{"status": "Active" if rc == 0 else "Broken", "admin_url": self.admin_url},
 		)
-		self.record_agent_version(rc)
 		self.record_store(rc, store)
 		frappe.db.commit()
 

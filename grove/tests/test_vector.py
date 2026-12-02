@@ -27,6 +27,7 @@ EXPORTER = PLAYBOOKS / "roles" / "redis_exporter"
 EXPORTER_DEFAULTS = yaml.safe_load((EXPORTER / "defaults" / "main.yml").read_text())
 DATUM_LINE = ("ts", "product", "service", "level", "source", "message", "attributes")
 DATUM_BATCH_CAP = 10_000
+DATUM_WRITES_A_MINUTE = 12
 
 VARIABLES = {
 	"vector_metrics_url": "http://datum.test/v1/ingest/remote",
@@ -171,6 +172,11 @@ class TestTheConfig(unittest.TestCase):
 				{"type": "disk", "max_size": DEFAULTS["vector_buffer_max_bytes"], "when_full": "drop_newest"},
 				sink["buffer"],
 			)
+
+	def test_the_logs_sink_sends_fewer_requests_a_minute_than_datum_takes(self):
+		request = config()["sinks"]["logs"]["request"]
+		a_minute = 60 / request["rate_limit_duration_secs"] * request["rate_limit_num"]
+		self.assertLess(a_minute, DATUM_WRITES_A_MINUTE)
 
 	def test_every_variable_the_template_reads_is_a_declared_default(self):
 		text = (ROLE / "templates" / "vector.yaml.j2").read_text()

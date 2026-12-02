@@ -11,11 +11,8 @@ frappe.ui.form.on("Pathway Update", {
 
 	async onload(frm) {
 		if (!frm.is_new()) return;
-		const [release, repo] = await Promise.all([
-			frappe.db.get_single_value("Grove Settings", "pathway_release"),
-			frappe.db.get_single_value("Grove Settings", "pathway_repo"),
-		]);
-		frm.set_value({ release, repo });
+		const repo = await frappe.db.get_single_value("Grove Settings", "pathway_repo");
+		frm.set_value("repo", repo);
 	},
 
 	refresh(frm) {

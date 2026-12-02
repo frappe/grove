@@ -59,6 +59,7 @@ class TestTheTokensAreMintedOnSave(unittest.TestCase):
 		doc = FakeIngress(
 			admin_token="*" * 48,
 			data_token=None,
+			validate_agent_version=lambda: None,
 			set_admin_url=lambda: None,
 			get_password=lambda field, **kwargs: None,
 		)
