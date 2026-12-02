@@ -393,15 +393,15 @@
    "rates": [
     {
      "counter": "prompt_tokens",
-     "rate": 0.2
+     "rate": 0.18
     },
     {
      "counter": "cached_tokens",
-     "rate": 0.04
+     "rate": 0.036
     },
     {
      "counter": "completion_tokens",
-     "rate": 0.7
+     "rate": 0.6
     }
    ],
    "upstream_model_id": "morph-glm53flash"
