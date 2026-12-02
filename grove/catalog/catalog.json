@@ -182,6 +182,7 @@
    "models": [
     "anthropic/claude-sonnet-5-5",
     "baseten/deepseek-v4.1-flash",
+    "morph/ergo",
     "morph/glm-5.3-flash",
     "openai/gpt-6-luna",
     "openai/gpt-6-sol",
@@ -431,6 +432,32 @@
     }
    ],
    "upstream_model_id": "morph-dsv41flash-1017"
+  },
+  {
+   "display_name": "Ergo",
+   "input_modalities": [
+    "Text"
+   ],
+   "model_id": "ergo",
+   "output_modalities": [
+    "Text"
+   ],
+   "provider": "morph",
+   "rates": [
+    {
+     "counter": "prompt_tokens",
+     "rate": 1.0
+    },
+    {
+     "counter": "cached_tokens",
+     "rate": 0.03
+    },
+    {
+     "counter": "completion_tokens",
+     "rate": 3.0
+    }
+   ],
+   "upstream_model_id": "morph-ergo"
   }
  ],
  "providers": [

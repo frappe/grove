@@ -211,8 +211,8 @@ Providers, vendor models and their prices, and the tier ladder with its rate lim
 migrate deletes and re-inserts every fixture doc, which wipes its API key and resets what the
 operator set. The file is authored, not dumped from a site: the counter table, `Main`, and the
 vendors we sell — openai (`gpt-6-luna`, `gpt-6-sol`), anthropic (`claude-sonnet-5-5`), baseten
-(`deepseek-v4.1-flash`), morph (`glm-5.3-flash`, `deepseek-v4.1-flash-1017`) and deepseek's own front
-(no model of its own yet) — at the vendors' list prices (2026-10-03, Morph's 2026-11-05) — and the
+(`deepseek-v4.1-flash`), morph (`glm-5.3-flash`, `deepseek-v4.1-flash-1017`, `ergo`) and deepseek's own front
+(no model of its own yet) — at the vendors' list prices (2026-10-03, Morph's 2026-12-02) — and the
 fleet skeleton: the `aws` account and `ap-south-1`. A provider entry carries its `display_name` and
 its `extra_headers` rows; a model entry its Model ID's `display_name`, which fills a blank one and
 never overwrites what an operator set. Before a vendor or a model is added, walk
