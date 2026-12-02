@@ -79,7 +79,10 @@ match), on each shape, plain and streamed. Keep every raw `usage`.
 - [ ] Cache writes: reported? priced? 5 minute and 1 hour apart?
 - [ ] Reasoning tokens: inside the completion count? billed as output? on by default?
 - [ ] Stream: where usage arrives (last chunk, every chunk, `message_start` then `message_delta`),
-      and whether the first count is partial. `stream_options.include_usage` and
+      and whether the first count is the count or an estimate. Send a prompt of few tokens for
+      its length (one word repeated): an estimate off the length reads high. pathway keeps the
+      larger of the first and last count, so an estimate needs `FirstUsageIsEstimate` on the
+      vendor type: the last line is then taken alone. `stream_options.include_usage` and
       `continuous_usage_stats`: taken, ignored or 400 → `UsagePerChunk`.
 - [ ] A stream cut by the client: does the vendor bill it, and what do we meter?
 - [ ] Usage keys we do not read (audio, image, tiers): list them.
@@ -134,7 +137,7 @@ pathway, released and on the gateways first:
 
 - [ ] `internal/service/vendor/<name>.go`: a type embedding `base`, a row in `known`. Override only
       what differs: `Headers`, the quirk methods and `Quirks`, `CacheKey`, `UsagePerChunk`,
-      `DroppedFields`, `Answered`, `Peeks`, `Classify`.
+      `FirstUsageIsEstimate`, `DroppedFields`, `Answered`, `Peeks`, `Classify`.
 - [ ] A test per override; a dated row per finding in the vendor README table; a section per rewrite
       in `vendor_quirks.md` (its "Adding one" has the steps).
 
@@ -180,6 +183,7 @@ Grove:
 |---|---|
 | Morph's messages front counted cache reads inside `input_tokens`; each was billed twice (found 2026-11-17) | A5, cold then warm on both shapes |
 | Morph then moved that count beside `input_tokens`, as Anthropic's; the reading made for the old count took a warm prompt of 8899 as 195 (found 2026-12-02, no production request was hit) | The A5 re-run on a date |
+| Morph's stream opens with an estimate of the prompt off its length; the larger of the first and last count was kept, so a high estimate was the prompt: 9813 for 2831 (found 2026-12-02, no production request was hit) | A5, a stream of a prompt with few tokens for its length |
 | Claude Code 2.1's `tool_addition` turn was a 400 at Morph (2026-11-09) | A7, a real client session |
 | A dead Morph key went unseen: `/v1/models` answers any bearer (2026-11-16) | A1, a key test that is a real call |
 | Morph's `member_budget_exceeded` 429 was read as a rate limit, the key never retired | A8, a class per refusal |
