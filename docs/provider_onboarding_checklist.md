@@ -80,10 +80,11 @@ match), on each shape, plain and streamed. Keep every raw `usage`.
 - [ ] Reasoning tokens: inside the completion count? billed as output? on by default?
 - [ ] Stream: where usage arrives (last chunk, every chunk, `message_start` then `message_delta`),
       and whether the first count is the count or an estimate. Send a prompt of few tokens for
-      its length (one word repeated): an estimate off the length reads high. pathway keeps the
-      larger of the first and last count, so an estimate needs `FirstUsageIsEstimate` on the
-      vendor type: the last line is then taken alone. `stream_options.include_usage` and
-      `continuous_usage_stats`: taken, ignored or 400 → `UsagePerChunk`.
+      its length (one word repeated): an estimate off the length reads high. pathway takes
+      each prompt counter from the last usage line that carries one, for every upstream, so an
+      estimate on the first line is safe only when the last line carries the count.
+      `stream_options.include_usage` and `continuous_usage_stats`: taken, ignored or 400 →
+      `UsagePerChunk`.
 - [ ] A stream cut by the client: does the vendor bill it, and what do we meter?
 - [ ] Usage keys we do not read (audio, image, tiers): list them.
 - [ ] `model` in the answer when an alias was sent.
@@ -137,7 +138,7 @@ pathway, released and on the gateways first:
 
 - [ ] `internal/service/vendor/<name>.go`: a type embedding `base`, a row in `known`. Override only
       what differs: `Headers`, the quirk methods and `Quirks`, `CacheKey`, `UsagePerChunk`,
-      `FirstUsageIsEstimate`, `DroppedFields`, `Answered`, `Peeks`, `Classify`.
+      `DroppedFields`, `Answered`, `Peeks`, `Classify`.
 - [ ] A test per override; a dated row per finding in the vendor README table; a section per rewrite
       in `vendor_quirks.md` (its "Adding one" has the steps).
 
