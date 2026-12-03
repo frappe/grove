@@ -1,101 +1,151 @@
-# Ansible role: `vllm`
+# roles/vllm: run vLLM in a Docker container
 
-Runs [vLLM](https://docs.vllm.ai) from an engine image on an Ubuntu host with an NVIDIA GPU,
-with Docker owning the container. Tuned for **Blackwell (`sm_120`, RTX PRO 6000 / B-series)**
-serving FP8 models. Codifies the runbook in [`../../../README.md`](../../README.md).
+## Purpose
+
+This role runs [vLLM](https://docs.vllm.ai), or a custom engine image, in a Docker container on an Ubuntu box with an NVIDIA GPU. Docker owns the container. Grove runs the role from `serve.yml`, and runs only its config tasks from `reconfigure.yml`. For how Grove runs a play, see [`grove/playbooks/README.md`](../../../README.md). The role does not install or change the NVIDIA driver.
 
 ## Requirements
 
-- A **working NVIDIA driver already installed** (`nvidia-smi` must succeed). The role does
-  not install or touch the driver — it fails fast if the GPU isn't visible.
-- Docker + the NVIDIA container toolkit on the box. The `gpu_host` role (Inference Server →
-  Setup) installs both, and points Docker's `data-root` at the data volume.
-- Run with `become: true` (root). SSH access to the target.
-- `ansible-playbook` on your control machine.
+- A working NVIDIA driver is installed, and `nvidia-smi` succeeds. If `nvidia-smi` fails, the role fails.
+- Docker and the NVIDIA container toolkit are on the box. The `gpu_host` role installs both and points the `data-root` of Docker at the data volume. Setup on the Inference Server runs the `gpu_host` role.
+- The `engine_proxy` role runs in the same play. The vllm role writes a file into its directory and notifies its handlers.
+- The play runs with `become: true` (root).
+- You have SSH access to the target.
+- `ansible-playbook` is on your control machine.
 
-## What it does
+## What the role does
 
-1. Pulls `{{ vllm_image }}` (logging in first only when registry credentials are passed).
-2. Creates inductor/triton/torch cache dirs; optionally writes an HF token.
-3. Auto-generates and persists an API key (unless you supply `vllm_api_key`).
-4. Optionally pre-downloads the model weights, using the image's own `hf` into the
-   box-shared cache every instance mounts.
-5. Renders the container's env file and run script, replaces the container when either
-   moved, and waits for `vllm_health_path` to return `200`.
-6. POSTs `vllm_warmup_request` once. A 200 from the health path only means the API server bound
-   its port; this is the first thing that asks the GPU to run a forward pass, so a kernel that
-   cannot run on this card fails the play here rather than on a customer's request.
+`tasks/main.yml` runs these steps in this order:
 
-All steps are idempotent (`creates:` guards on the key and the weights; the run script's
-content is what decides whether the container is replaced).
+1. It fails if `vllm_image` is blank or if `nvidia-smi` fails.
+2. It creates `{{ vllm_home }}`, the `keys` directory and the `containers` directory.
+3. It checks the free disk space. The play fails if the data path cannot hold the engine image and the weights that are still to download (`vllm_image_gb`, `vllm_weights_gb`).
+4. It logs in to the registry, only if `vllm_registry_token` is passed.
+5. It starts `docker pull {{ vllm_image }}` in the background.
+6. It creates the `torchinductor` and `triton` compile-cache directories and the HF home.
+7. It installs `python3-venv`, and then `huggingface_hub[hf_transfer]` and `awscli` in a venv at `{{ vllm_home }}/hf-venv`.
+8. It writes the HF token to `{{ vllm_hf_home }}/token`, only if `vllm_hf_token` is passed.
+9. It generates and stores an API key, only if `vllm_api_key` is blank.
+10. It downloads the model weights with the `hf` command of the venv, only if `vllm_predownload_model` is true. The download runs while the image pull continues. It writes into the box-shared cache that every instance mounts.
+11. It waits for the image pull to end.
+12. It writes the engine proxy location `/e/{{ vllm_instance }}/` and reloads the engine proxy if the file changed.
+13. It runs `tasks/config.yml`.
 
-There is no systemd unit. `--restart unless-stopped` in the run script already survives a
-crash, a reboot and a dockerd restart, so a unit would only be a second owner of the same
-restart state.
+`tasks/config.yml` is the part that `reconfigure.yml` runs alone:
 
-## Usage
+1. It renders the env file and the run script of the container. It also renders the compile-cache sync script, only if `vllm_cache_bucket` is set.
+2. It runs the run script if the env file or the run script changed, or if the pull brought a different image. The run script replaces the container.
+3. If no container runs after that, it runs the run script.
+4. Health gate: it waits for `vllm_health_path` to return `200`. See [Validation](#validation).
+5. It POSTs `vllm_warmup_request`. See [Warmup request](#warmup-request).
 
-```bash
-cd grove/playbooks/inference_server
-cp inventory.example.ini inventory.ini      # set ansible_host / user
-ansible-playbook serve.yml -e vllm_image=vllm/vllm-openai:v0.24.0
-```
+The steps are idempotent. `creates:` guards protect the key and the weights. A run that changes no file and pulls no new image does not touch a running container.
 
-The API key is stored at `{{ vllm_home }}/keys/{{ vllm_instance }}.key`. Manage the engine
-with `docker ps`, `docker logs vllm-<instance>`, and re-run the role (or Grove's **Update
-Engine Config**) to change its config — the run script at
-`{{ vllm_home }}/containers/vllm-<instance>.sh` is that config, so editing the box by hand
-is overwritten on the next run.
+The role installs no systemd unit. `--restart unless-stopped` in the run script already covers a crash, a reboot and a dockerd restart. A unit would only be a second owner of the same restart state.
 
-## Key variables
+## Configuration
 
-See [`defaults/main.yml`](defaults/main.yml) for the full list. Most-used:
+See [`defaults/main.yml`](defaults/main.yml) for the full list. These are the most used variables:
 
-| Variable | Default | Notes |
+| Variable | Default | Meaning |
 |---|---|---|
-| `vllm_image` | `""` | **Required** — the engine image, e.g. `vllm/vllm-openai:v0.24.0` |
-| `vllm_model` | — | Any HF repo vLLM supports; **blank for a custom image**, which runs its own entrypoint |
-| `vllm_served_name` | — | Name clients pass as `model` |
-| `vllm_serve_args` | `[]` | The whole flag list — `vllm serve` flags, or a custom image's Startup Command |
-| `vllm_env` | `{}` | Engine env vars, rendered as the container's `--env-file` |
-| `vllm_api_key` | `""` | Blank → auto-generated + persisted |
-| `vllm_hf_token` | `""` | For gated models / faster downloads |
-| `vllm_predownload_model` | `true` | Fetch weights during the play |
-| `vllm_wait_for_healthy` | `true` | Block until `vllm_health_path` returns `200` |
-| `vllm_health_path` | `/health` | Polled by the deploy gate and the compile-cache push. Blank = no gate |
-| `vllm_engine_kind` | `vllm` | `custom` makes the engine proxy check the bearer, since the image checks nothing |
-| `vllm_warmup` | `true` | POST one real request after the health gate |
-| `vllm_warmup_request` | `{}` | `{path, body}` from the deployment's Engine — vLLM derives its own, a custom image names it on its Engine Image; empty skips the step |
+| `vllm_image` | `""` | Required. The engine image, for example `vllm/vllm-openai:v0.24.0`. |
+| `vllm_instance` | `default` | The name of the instance. The container is `vllm-<instance>`. |
+| `vllm_port` | `8080` | The port that the container publishes. |
+| `vllm_model` | `""` | The argument after the image: an HF repo or the S3 URI of the weights. Leave it blank for a custom image. |
+| `vllm_serve_args` | `[]` | The whole flag list: `vllm serve` flags, or the **Startup Command** of a custom image. See [Serve flags](#serve-flags). |
+| `vllm_cuda_visible_devices` | none | Required. The GPU ids, comma-separated, for `docker run --gpus`. An empty string means all GPUs. |
+| `vllm_served_name` | none | Required. The role only prints it in its last task. The name that clients pass is the `--served-model-name` flag. |
+| `vllm_env` | `{}` | Engine environment variables. See [Engine environment variables](#engine-environment-variables). |
+| `vllm_api_key` | `""` | If it is blank, the role generates and stores a key. |
+| `vllm_hf_token` | `""` | The Hugging Face token. The role stores it and gives it to the weights download. |
+| `vllm_predownload_model` | `true` | Download the weights during the play. |
+| `vllm_wait_for_healthy` | `true` | Wait until `vllm_health_path` returns `200`. |
+| `vllm_health_path` | `/health` | The health gate and the compile-cache push poll this path. Blank means no gate. |
+| `vllm_engine_kind` | `vllm` | With `custom`, the engine proxy checks the bearer token against `vllm_api_key`. A blank key refuses every request. |
+| `vllm_warmup` | `true` | Send the warmup request after the health gate. |
+| `vllm_warmup_request` | `{}` | `{path, body}` of the request. Empty skips the step. See [Warmup request](#warmup-request). |
 
-The individual serve flags (`--max-model-len`, `--gpu-memory-utilization`, the tool/reasoning
-parsers, …) are **not** role variables. Grove builds the full list in `grove/serving/` from the
-Model ⊕ its Model Deployment ⊕ the Model Replica's own overrides and passes it as
-`vllm_serve_args`; the Pod path uses the same
-Engine, so the two can't drift. Running the
-role by hand means passing the flags yourself:
+`vllm_cuda_visible_devices` and `vllm_served_name` have no default. Grove always passes them. A run that does not pass them fails.
+
+### Serve flags
+
+The individual serve flags are not role variables. Examples are `--max-model-len`, `--gpu-memory-utilization`, and the tool and reasoning parsers.
+
+Grove builds the full list in `grove/serving/` from the Model, its Model Deployment and the Model Replica (its overrides, its cards and its port). Grove passes the list as `vllm_serve_args`. The Pod path builds its flags with the same Engine classes.
+
+If you run the role by hand, pass the flags yourself:
 
 ```yaml
 vllm_serve_args: ["--served-model-name", "qwen3-32b-fp8", "--host", "0.0.0.0", "--port", "8080"]
 ```
 
-## Engine env vars
+### Engine environment variables
 
-`vllm_env` is a plain dict rendered one `KEY=value` per line. It is where a per-box engine
-workaround goes — e.g. Blackwell needed `VLLM_USE_DEEP_GEMM=0`, because the image builds
-DeepGEMM and it has no recipe for that GPU's FP8 layout:
+`vllm_env` is a plain dict. The role renders one `KEY=value` line for each entry into the `--env-file` of the container. The role adds these lines itself:
+
+- `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR`.
+- `HF_HUB_OFFLINE=1`, if the weights were downloaded before the start and the model is not a GGUF reference.
+- `VLLM_API_KEY`, as the last line.
 
 ```yaml
 vllm_env:
-  VLLM_USE_DEEP_GEMM: "0"
+  VLLM_LOGGING_LEVEL: "DEBUG"
 ```
 
-From Grove these are the deployment's **Environment Variables** rows, layered on top of what
-Grove derives (attention backend, HF token, long-max-len guard).
+In Grove, the **Environment Variables** rows of the Model Deployment and the Model Replica go into `vllm_env`. Grove puts them on top of the values that it derives, such as `VLLM_LOGGING_LEVEL`, the HF token (`HF_TOKEN`) and the long-max-len guard (`VLLM_ALLOW_LONG_MAX_MODEL_LEN`). The attention backend is a serve flag (`--attention-backend`), not an environment variable.
 
-## Serving a different / non-Qwen model
+## Operation
 
-From Grove, edit the Model — the parsers are Model fields and `VllmEngine` reads them live.
-Running the role standalone, put them in `vllm_serve_args`:
+### Run the role by hand
+
+Prefer the Grove buttons. For the rules of a run from a shell, see [Run a play by hand](../../../README.md#run-a-play-by-hand).
+
+1. Go to `grove/playbooks/inference_server`.
+2. Pass the box as an inline inventory. The folder holds no inventory file.
+3. Set `ANSIBLE_ROLES_PATH` to the shared roles, because `serve.yml` also uses `openresty`, `fleet_tls` and `grove_https`.
+4. Put the variables in a file. `vllm_serve_args`, `vllm_env` and `vllm_warmup_request` are a list and two dicts, so they cannot be `key=value` arguments.
+
+```yaml
+# vars.yml
+vllm_image: vllm/vllm-openai:v0.24.0
+vllm_model: Qwen/Qwen3-32B
+vllm_served_name: qwen3-32b
+vllm_cuda_visible_devices: ""
+vllm_serve_args: ["--served-model-name", "qwen3-32b", "--host", "0.0.0.0", "--port", "8080"]
+```
+
+```bash
+cd grove/playbooks/inference_server
+ANSIBLE_ROLES_PATH=../roles ansible-playbook -i '<box ip>,' -u <ssh user> serve.yml -e @vars.yml
+```
+
+These variables are optional in a run by hand: `scrape_password_hash` and the fleet TLS pair (`fleet_tls_cert`, `fleet_tls_key`). Without them, the play does not write the scrape password file or the fleet certificate.
+
+If `vllm_api_key` is blank, the role stores the API key at `{{ vllm_home }}/keys/{{ vllm_instance }}.key`. Grove always passes its own key, so a run from Grove writes no key file.
+
+To act on the engine of a Model Replica, pass the same `vllm_instance`, `vllm_port` and `vllm_api_key` that Grove passes. `vllm_instance` is the name of the Model Replica in lower case. Each character other than a letter, a digit, `.`, `_` or `-` becomes `-`. A different key replaces the container with a key that Grove does not hold.
+
+### Manage the engine
+
+| Task | How |
+|---|---|
+| See the container | `docker ps` |
+| Read the engine log | `docker logs vllm-<instance>` |
+| Change the config | Run the role again, or use **Update Engine Config** on the Model Replica (`reconfigure.yml`). |
+| Stop or start the container | **Stop** or **Start** on the Model Replica (`container_state.yml`). |
+| Remove the instance | **Tear Down** on the Model Replica (`teardown.yml`). |
+
+The run script at `{{ vllm_home }}/containers/vllm-<instance>.sh` and the env file beside it are the config of the engine. Thus the next run overwrites a change that you make on the box by hand.
+
+`reconfigure.yml` does not check the disk, pull the image, download weights or write the engine proxy location. It needs `vllm_api_key`. Grove refuses **Update Engine Config** on a Model Replica that has no stored key.
+
+### Serve a different model
+
+This procedure applies to any model.
+
+- From Grove: the parsers are fields of the Model. `VllmEngine` reads them each time Grove builds the flag list, thus on each **Deploy** and each **Update Engine Config**.
+- By hand: put the parsers in `vllm_serve_args`.
 
 ```yaml
 vllm_model: meta-llama/Llama-3.3-70B-Instruct
@@ -106,3 +156,23 @@ vllm_serve_args:
   - "llama3_json"
 vllm_hf_token: "hf_..."          # gated repo
 ```
+
+## Validation
+
+The play checks the engine in two steps before it ends:
+
+1. Health gate: the role requests `vllm_health_path` until it returns `200`. It makes up to 91 requests, 10 s apart, thus it waits about 15 minutes. The role skips the gate if `vllm_wait_for_healthy` is false or `vllm_health_path` is blank.
+2. Warmup request: the role POSTs `vllm_warmup_request` until it returns `200`. It makes up to 3 requests, 5 s apart, each with a timeout of 120 s.
+
+If a step does not get a `200`, the play fails. To look at the engine yourself, use the commands in [Manage the engine](#manage-the-engine).
+
+### Warmup request
+
+A `200` from the health path does not prove that the engine can serve a request. The warmup request is one real inference request. Thus an engine that cannot run a forward pass on this card fails the play at this step, not on a customer request.
+
+`vllm_warmup_request` is `{path, body}`. It comes from the Engine of the Model Replica:
+
+- vLLM derives its own request: `/v1/completions` with one token, or `/v1/embeddings` for an embedding model. A transcription model has no warmup request.
+- A custom image names the request on its Engine Image (`warmup_path`, `warmup_body`).
+
+If `vllm_warmup_request` is empty or `vllm_warmup` is false, the role skips the step.

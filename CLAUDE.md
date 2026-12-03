@@ -33,7 +33,7 @@ These rules are mandatory for agents changing this repo:
 - Use standard APIs and existing repo helpers before adding custom logic.
 - Reuse existing patterns. Write as little new code as the change needs.
 - Delete before adding when existing code can be simplified.
-- For Admin UI, use Frappe UI and the Espresso design system by default.
+- For UI, use Frappe UI and the Espresso design system by default.
 - Always add or update tests for behavior changes, and make sure they pass.
 - Build the minimum working change, then iterate.
 - Keep comments and docstrings terse. Explain only what the code does not already make obvious.
@@ -59,6 +59,11 @@ These rules are mandatory for agents changing this repo:
 - Use `@faliure.reports_failure` decorator wherever things are async and a faliure reporting is necessary (check some existing examples to get a feel).
 - Don't ignore_permissions, `frappe.get_all` in a whitelisted (`@frappe.whitelist`) function.
 - Update the relevant `Readme.md` when changing the relevant code behaviour.
+- Do not write tests for framework's behaviour, like set only once, etc
+- Prefer standard Frappe APIs and built-in DocTypes over custom machinery. Use frappe.db and frappe.qb instead of raw SQL.
+- Avoid mutable global state, circular imports, and lazy re-exports in a package __init__.py.
+- Do not reach for ignore_permissions=True. Model the roles and capabilities correctly instead. When a call must bypass permissions, put one comment line above it that states why.
+- Use frappe.qb with a join when a read spans more than 2 tables. Do not loop a query per row. No N+1 queries.
 
 ## Commits
 
@@ -67,4 +72,11 @@ These rules are mandatory for agents changing this repo:
 
 ## Docs
 
-Keep docs concise and current. Human readers should find the workflow quickly. LLMs should find the source of truth, object boundaries, and safe edit locations without scanning long prose.
+- Write for the reader who must use, change, or operate Grove.
+- Use ASD-STE100 Simplified Technical English. Use short, direct sentences and one term for one thing.
+- Keep each Markdown prose paragraph on one source line. Do not use em dashes.
+- Describe current behavior only. Do not describe removed behavior or old interfaces.
+- Put detailed behavior in one authoritative location and link to it from summaries.
+- Use headings that answer a reader question, such as Purpose, Configuration, Operation, or Validation.
+- Use a list or table for more than 3 related items. Give an example when a command, API, or configuration value can be unclear.
+- Update the related documentation in the same pull request as a behavior, interface, operation, or layout change.

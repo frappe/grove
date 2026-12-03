@@ -1,79 +1,445 @@
-# `infrastructure/` — a box, and what it stands on
+# grove/infrastructure: boxes and the servers on them
 
-The machines Grove runs on, the servers standing on them, the networks and geographies they sit in,
-and the code that builds, names and changes one. What a box is *pushed* is in
-[`../README.md`](../README.md); how a play is written, in [`../playbooks/README.md`](../playbooks/README.md).
+## Purpose
 
-## Files
+This module holds the Machines that Grove runs on, the servers on those Machines, and the Networks and Geographies that contain them. It also holds the code that builds, names and changes a box. It does not describe what Grove pushes to a box (see [`../README.md`](../README.md)) or how to write a play (see [`../playbooks/README.md`](../playbooks/README.md)).
+
+Main sections:
+
+- [Box names](#box-names)
+- [Server base class](#server-base-class)
+- [Layout](#layout): the index of files and doctypes
+- [File details](#file-details)
+- [Doctype details](#doctype-details)
+- [Operation](#operation): Archive, Pathway Update and Server Resize
+- [Constraints](#constraints)
+
+## Box names
+
+Grove generates each box name. The code is in `grove/naming.py`. A caller that passes a name on insert keeps that name.
+
+- A Machine name is `<prefix><n>-<region>`. The prefix comes from the Machine Type (`NAME_PREFIX`: `gw`, `ing`, `inf`, `mon`, `store`). Grove counts `<n>` per prefix and Region from `tabSeries`. A number is never used again.
+- The server document on a Machine takes the name of the Machine.
+- The first label has the Region as a suffix. The Region is not a separate DNS level. The reason is that `*.<zone>` covers `gw1-ap-south-1.<zone>` and no deeper name.
+- If the Geography of a box has a zone, the box name includes the zone (for example `gw2-ap-south-1.<zone>`). Thus the name shows the domain of the box.
+- The ids that Grove gives to pathway (`gateway_id`, `ingress_id`) contain only the first label (`short_name`).
+- `Server.autoname` accepts a name of one label, or one label under the zone of the Geography. It refuses any other name.
+
+## Server base class
+
+A doctype for a server on a box extends `Server` (`grove/infrastructure/server.py`). `Server` gives these rules:
+
+- The name of the document is the name of its Machine. If the caller passes a name on insert, that name wins.
+- The document calls `run_playbook("x.yml")` with the file name of a playbook. It does not pass a path, a server type or a Machine.
+- **Archive** retires the document. See [Archive a box](#archive-a-box).
+
+## Layout
+
+### Files
 
 | File | Owns |
 |---|---|
-| `server.py` | `Server`: what every doctype standing on a box shares — its Machine's name, `run_playbook`, `Archive`. |
-| `fleet.py` | What a named fleet box (Gateway/Ingress) does the same way, plus the fleet-wide settings readers. |
-| `ansible.py` / `ansible_runner.py` | Running a playbook against a box, tracked as docs. |
-| `runner.py` | `StepHandler`: a doc that runs its step rows one background job at a time (Pathway Update, Server Resize). |
-| `tls.py` | Each Geography's zone wildcard: issue over DNS-01, renew, push to that geography's boxes. |
-| `datum.py` | datum's write token for one box, minted from Central inside the job (never stored; only when it runs out is, as `datum_token_expires_at`), and the hourly tick that re-runs `vector.yml` on a box whose token has a day left. Also the roster: `push_roster`, every minute, posts one `grove_machine_info{machine, status, vector} 1` per Machine under `grove:region-<region>` to each Region's datum (JSON route), Atlas's shape, with the Region's own kept token (`Region.ensure_datum_token`: asks Central only when it has five minutes left, or datum answered 401); a reader expects rows under `grove:<machine>` only from a Machine whose latest row reads Active with vector 1, so a quiet box that was stopped or terminated is expected and one that is dead, or never shipped, is not. The role itself: `playbooks/README.md` → Vector → datum. |
-| `net.py` | Which address one box reaches another on: private inside a Network, public otherwise. |
-| `cloud_provider/` | Provider clients, provisioning and reconciliation — [`cloud_provider/README.md`](cloud_provider/README.md). |
+| `server.py` | `Server`: what every doctype for a server on a box shares. This is the name of its Machine, `run_playbook` and **Archive**. |
+| `fleet.py` | `NamedHost`, `FleetHost` and `PathwayHost`: the behavior that named fleet boxes share. Also the readers of the pathway repo and release. See [Fleet classes](#fleet-classes). |
+| `ansible.py` / `ansible_runner.py` | Runs a playbook against a box and tracks the run as documents. |
+| `data_models.py` | `PlayResult`: the play name and the return code that `run_playbook` returns. |
+| `runner.py` | `StepHandler`: a document that runs its step rows, one background job at a time. Pathway Update and Server Resize use it. |
+| `tls.py` | The wildcard certificate of the zone of each Geography: issue over DNS-01, renew, and push to the boxes of that Geography. |
+| `datum.py` | The datum write token for one box, the hourly token renewal, and the roster. See [datum tokens and the roster](#datum-tokens-and-the-roster). |
+| `net.py` | Which address one box uses to reach another box: private inside a Network, public in all other cases. |
+| `cloud_provider/` | Provider clients, Pod provisioning and reconciliation. See [`cloud_provider/README.md`](cloud_provider/README.md). |
 
-`../monitoring.py` stays at the app root: its `targets` endpoint is a URL every Monitoring Agent box holds.
+`../monitoring.py` stays at the app root. The reason is that each Monitoring Agent box holds the URL of its `targets` endpoint.
 
-## Doctypes
+### Doctypes
 
 | Doctype | Owns |
 |---|---|
-| `Machine` | An on-prem/baremetal/VM box. Cloud GPU pods are **not** Machines — see `Pod`. `gpu_interconnect` (PCIe / NVLink / Mixed) is how its cards reach each other, off `nvidia-smi topo -m`, written by Scan GPUs — a box fact, since one card type ships both ways. Every minute `grove.infrastructure.datum.push_roster` tells its Region's datum the box's status, so a reader knows a stopped or terminated box is expected to be quiet (no per-action hook: a new action needs nothing). |
-| `GPU` | One physical card or MIG slice, and the claim on it. `device_id` is what `docker run --gpus` is handed, never `CUDA_VISIBLE_DEVICES`: `GPU-<uuid>` for a whole card, `MIG-<uuid>` for a slice (a slice has no index), or the bare index on a cloud box seeded before any driver existed, until a scan replaces it — stable across a reseat, which the index is not. `held_by` **is** the claim: a column, taken by compare-and-swap, so it cannot outlive the card, cannot name a card that is gone, and disappears when a scan prunes the row. Held for `Draft`/`Provisioning`/`Active`/`Broken`, released on `Inactive`/`Terminated`. How a card is named, and why a rented box identifies its cards by slot: `grove/infrastructure/doctype/gpu/README.md`. The race two placements run: `grove/placement/README.md`. |
-| `GPU Type` | One record per card type, and the number every card of it reports. Named for the card the way a person says it (`T4`, `L40S`, `RTX PRO 6000 Blackwell Server Edition`) — the name **is** the display, so nothing is slugified. `ensure_gpu_type()` strips the vendor word to collapse nvidia-smi's `Tesla T4`, AWS's `T4` and RunPod's `NVIDIA T4` onto one record, and records every spelling it meets in `aliases`. An alias is matched **before** the name is derived, which is the only way `NVIDIA H100 80GB HBM3` reaches `H100`. `vram_gb` is seeded by the first scan and never overwritten, so a correction here survives the next one and the whole fleet follows it. |
-| `Machine GPU` | The Machine form's grid of its cards (child) — a read-only mirror of `GPU`, rewritten by the same scan that reconciles them, so the two cannot disagree. |
-| `Inference Server` | A Machine that serves engines. Everything that reaches the hardware goes through it: a Model Replica talks to its Inference Server, and only the Server knows about a Machine. |
-| `Gateway Server` | A Machine that serves customer traffic. Its name is `GROVE_GATEWAY_ID`, its DNS label, and the first part of every request id it stamps. `gateway_store` is the store Setup put its agent on and every deploy keeps — blank only until its first Setup. `is_store_writer` marks the gateways a store is pushed and drained through, tried in name order; the rest only read it. `is_in_maintenance` is the one owner of maintenance: Start/End Maintenance writes it to `config.json` (`config.yml`, SIGUSR1) and reads the box back for up to ten seconds (a read that does not connect is asked again; a box that never answers or kept the old value is an error), and every play that writes that file carries it, so a deploy never flips it. A deploy keeps the gateway on the store it is on. `last_synced_at` is written only on a gateway not on a store; one on a store is stamped on the store. `isolate_caches` is written the same way by **Isolate Caches** / **Share Caches**: pathway then appends `cachesalt` and `cachekey` to its transforms, one prompt-cache partition per team on that box's engines and vendors. Setup chains Vector (`playbooks/README.md` → Vector → datum) and sets `is_vector_setup`; **Install Vector** / **Update Vector** re-runs it; `ship_host_metrics` off keeps the logs and drops the host metrics (a provider's own agent already ships them). |
-| `Gateway Store` | The one Redis a Network's gateways share (one per Network, 6379 open to that Network's VPC and nothing outside it, behind a minted password). One in-flight counter per replica is what caps a standalone box across gateways; the store holds their keys too, so a dead one takes them down. Its RDB is shipped every 5 minutes (`backup`: `redis-cli --rdb` over SSH, uploaded from the control plane) into its Geography's backup bucket under `gateway-store/<store>/`, the doc's `last_backup_key` pointing at the newest. Nothing loads a backup back yet (the restore is to be redrafted); a process crash or reboot comes back from the AOF with at most a second lost. Redis comes from Redis's own APT repository, on the line the role's `redis_version` names (`~=8.12.0`: the newest 8.12.x), and runs as `store-redis`: Grove's own unit, config and directories (`/etc/store-redis`, `/var/lib/store-redis`, `/var/log/store-redis`) as the `frappe` account, the packages' `redis-server` unit masked and their directories unused; the doc's `redis_version` is the release the box reported after Setup, the only thing that runs the role (`playbooks/README.md` → A store's Redis). `last_synced_at`: when a Projection tick last confirmed the store holds the desired state, through any writer; the next tick rebuilds only the key buckets saved since it, and a blank stamp rebuilds all. Vector as on a Gateway Server: Setup chains it, **Install Vector** re-runs it, `ship_host_metrics` and `is_vector_setup` mean the same; here the play also lays the redis exporter on the store's password and Vector scrapes it (`redis_*` series: memory, clients, evictions, persistence). |
-| `Ingress Server` | One VPC's front door: gateways dial it by name over a verified certificate; it dials replicas privately. Holds no tenant state. `is_in_maintenance` works as on a Gateway Server (both are `fleet.PathwayHost`): its `config.yml` writes the key, and the gateways' requests through it get 503. |
-| `Network` | A VPC, subnet, IGW, route table and the proxy, inference and store security groups — creates them, not just references. Ingress rule: boxes in one VPC reach each other (an inference box's 80/443, a store's 6379); from outside it an inference box lets in only its geography's gateways and the agents that scrape it, by public /32. `cloud_provider.reconcile.sync_all` re-syncs every Network's groups every five minutes, writing only where AWS differs; **Sync Ingress Rules** does it at once. The inference front is moving from 443 to plain HTTP on 80 — the hop is inside the fleet and nothing verified the self-signed certificate — so the rules open both (`FRONT_PORTS`) until every box has moved, then 443 goes; a proxy box keeps 443, it faces customers and holds a real certificate. |
-| `Region` | A provider's region code and its label, and which gateways are in it. Belongs to one `Geography`, fixed once a Network or Machine names it. **Monitoring** tab: the region's datum, as two routes — `metrics_url` (remote write, for the Monitoring Agent and Vector alike; no fleet-wide fallback) and `logs_url` — that every box here pushes to, and `central_region`, Central's name for the region that datum belongs to (Grove's codes and Central's are different lists), which is what Grove asks Central to mint tokens for. Also keeps the roster's own datum token (`datum_token`, `datum_token_expires_at`; `ensure_datum_token` re-mints with five minutes left). |
-| `Geography` | A residency boundary (`in`, `eu`), its public `endpoint`, and its own hosted zone (`fleet_zone`) with that zone's wildcard certificate (Issue Fleet Certificate; the renewal runs hourly per geography, pushed only to its boxes). Every box in it is named `<box>.<fleet_zone>`, and the endpoint is one label under that zone or the zone itself (the certificate covers both), checked for hostname shape only and blank until the operator fills it. Its gateways share one DNS set at that endpoint, are pushed only routes from inside it (replicas, ingresses and vendors with this `geography`, and every pod when it is the Pod Geography), and 403 a key pinned elsewhere. One Geography is **Is Default** (ticking it on one unticks the rest): a Grove API Key saved without a geography is pinned there. **Store Backups** tab: its own bucket + Put/Get key for Gateway Store RDBs (blank = no backups here). Every box carries a read-only `geography` copied from its Region (Machine sets it in validate; the rest `fetch_from`). Still leaves the geography: token counts to this site, and every key hash and team name to every gateway. |
+| `Machine` | An on-prem, bare-metal or VM box. A cloud GPU pod is not a Machine: see `Pod`. [Details](#machine). |
+| `GPU` | One card of a Machine, and the claim on it. [Details](#gpu). |
+| `GPU Type` | One record per card type, and the figures that each card of that type takes from it. [Details](#gpu-type). |
+| `GPU Type Alias` | Child table of `GPU Type`: one spelling that a source reported for the card type. |
+| `Machine GPU` | Child table: the grid of cards on the Machine form. A read-only mirror of `GPU` that the reconciling scan rewrites, so the two cannot disagree. |
+| `Inference Server` | A Machine that serves engines. All access to the hardware goes through it. [Details](#inference-server). |
+| `Gateway Server` | A Machine that serves customer traffic. [Details](#gateway-server). |
+| `Gateway Store` | The store that the gateways of one Network share. [Details](#gateway-store). |
+| `Ingress Server` | The entry point of one VPC. It holds no tenant state. [Details](#ingress-server). |
+| `Network` | A VPC, subnet, IGW, route and three security groups. [Details](#network). |
+| `Region` | The region code of a provider, its label and its datum routes. [Details](#region). |
+| `Geography` | A residency boundary (`in`, `eu`), its public `endpoint` and its own hosted zone. [Details](#geography). |
 | `Cloud Provider` | One account and its credentials. |
-| `SSH Key` | The keypair a box is provisioned with. |
-| `Monitoring Agent` | The scraper. A box's exporters only listen; this is what polls them. |
+| `SSH Key` | One public key. Grove puts every SSH Key on each Machine and Pod that it launches. |
+| `Monitoring Agent` | The scraper. The exporters on a box only listen. The Monitoring Agent polls them. |
 
-### Operations — what was done to a box
+### Operation records
 
-Append-only. Never read to decide anything; read to find out why.
+These doctypes record what Grove did to a box. Read them to find the cause of a result.
 
 | Doctype | Owns |
 |---|---|
-| `Pathway Update` | Deploys the pathway release typed on it (set once at insert; Grove Settings' Repo is copied read-only beside it) to chosen servers, one `Pathway Update Server` row (child) at a time. The Gateways / Ingresses boxes are set once: they add every Active server of that type at insert and limit which types rows may name; rows can be added or deleted whenever it is not running. Never starts by itself. **Start** checks nothing else is running, Grove Settings still names that repo, the Pending servers are Active and the release is published, then runs `_deploy_agent(release=…)` per Pending row through `runner.StepHandler` — which records that release as the server's `agent_version`. No release is pinned fleet-wide: a new server's Pathway Version is typed while it is Pending, Provision installs it, and after that only a Pathway Update moves it. A failed deploy stops it (traceback on the doc, Error Log, notification) and puts the failed server (gateway or ingress) in maintenance to be debugged — End Maintenance on it when done; **Continue** carries on past failed rows, and re-adding a failed server as a row retries it. **Stop** takes effect between servers, never mid-deploy. Start/end times on the update and on each row. |
-| `Server Resize` | Moves one Gateway Server or Gateway Store onto another instance type, one `Server Resize Step` row (child) per background job through `runner.StepHandler`. Made on its own form or from the server's **Resize Server** button, then run with its own **Start** button (Pending only); both show the box's current type with its architecture, vCPUs and RAM and pick the new one from the types it can move to (`NamedHost.resize_options`: same architecture, virtualised, current generation, EBS-rooted, offered in the Network's zone, no GPUs; the provider's list is cached six hours per provider/region/architecture/zone, the current type read live; `instance_type` is an Autocomplete fed by it); any server but a Terminated one (the form's `server` picker lists only those); insert refuses a type of another architecture (the image is fixed), bare metal, the same type, a box not running, a gateway memory limit the new RAM cannot hold, and a second resize of the same server. A gateway: maintenance → wait for the box to say maintenance on and `in-flight` 0 (5 min cap; a poll that does not connect is asked again) → `stop.yml` (pathway) → Machine stop → wait Stopped → type changed at the provider → Machine start → server Active again on its addresses (DNS, health check, security groups) → wait for pathway → `memory.yml` with a restart → maintenance off. A store: the same around `stop.yml` (redis) and `ping.yml`, with every Active gateway on it put in maintenance first, one row each, and lifted last; a gateway already in maintenance is Skipped and stays in. During the window the server reads Broken (a stopped Machine's dependents always do). A failed step fails the resize (traceback on the doc, Error Log, notification), then starts the box again on whatever type it has, puts the server back and lifts the maintenance this resize set once pathway answers (capped); what could not be undone is appended to `error`. The type is never reverted. |
-| `Ansible Play` | One playbook run. Its status is written by the callback and so is best-effort; what a caller acts on is Ansible's own rc, never this. |
-| `Ansible Task` | One task in it, created as it starts — including handler tasks, or a failure inside a handler produces a play that failed with no row saying why. |
+| `Pathway Update` | Deploys one pathway release to selected servers, one server at a time. Its rows are `Pathway Update Server`. See [Pathway Update](#pathway-update). |
+| `Server Resize` | Moves one Gateway Server or Gateway Store to a different instance type. Its rows are `Server Resize Step`. See [Server Resize](#server-resize). |
+| `Ansible Play` | One playbook run. The callback writes its status. A caller acts on the return code of Ansible, not on this status. |
+| `Ansible Task` | One task in a play, created when the task starts. Handler tasks get rows too, or a handler failure leaves a failed play with no row that shows the cause. |
 
-## Conventions
+Code reads these records in three cases:
 
-- **Box names are generated, never typed** (`grove/naming.py`): a Machine is `<prefix><n>-<region>`,
-  the prefix from its Machine Type (`NAME_PREFIX`), counted per region out of `tabSeries`, and the
-  server doc on it takes the Machine's name. The first label carries the region as a suffix rather than a
-  namespace — `*.<zone>` covers `gw1-ap-south-1.<zone>` and nothing deeper — and a box whose Geography has a zone is
-  named with it (`gw2-ap-south-1.<zone>`), so its domain shows at a glance. Request ids and agent ids carry only the
-  first label (`short_name`); boxes named before this keep their short names.
-- **A cloud resource id lives in a read-only `Data` field**, written with `db_set`, and its creator is
-  guarded by `if self.<id>: return` (see `Network.create_network`). That is what makes provisioning
-  re-runnable.
-- **A doctype standing on a box extends `Server`** (`grove/infrastructure/server.py`): its name is its
-  Machine's (a name passed on insert wins), it calls `run_playbook("x.yml")` — never
-  a path, a server type or a Machine — and it is retired with `Archive`. Archive refuses while
-  anything depends on the box: each doctype lists its own dependents in `archive_blockers`
-  (replicas on an Inference Server, boxes routed through an Ingress, targets of a Monitoring Agent,
-  the last gateway of a region that still serves, gateways still on a Gateway Store), then a cloud Machine is terminated, whose
-  cascade already marks the row Terminated and drops its DNS. An on-prem box only has its row retired.
-  A cloud Machine launches with Termination Protection on; while the provider reports it on, Terminate
-  (and so Archive) refuses before anything is released. Its button turns it off.
-  A bare-metal Machine that is gone is retired with its own `Terminate`: no provider call, just the
-  same cascade. An Inference Server going Terminated takes its replicas with it — the box is
-  gone, so no teardown play runs and only their rows (status, port) are retired.
-- **A new Inference Server takes the Network's only ingress and only monitoring agent** when there
-  is exactly one of each (`default_to_network_singletons`); two or more stay an operator's pick.
-- **An Inference Server is fronted by an ingress or is Standalone.** Standalone skips the ingress:
-  gateways dial `<short name>.<its geography's zone>` (DNS record follows the flag), its nginx serves the fleet
-  wildcard, and renewals reach it through `tls.push_to_proxies`. Neither saves with a banner; Setup refuses.
+- The worker reads the status of its Ansible Play at the start of each task and at each retry. The status **Stopping**, which the **Stop** button sets, ends the play.
+- `task_result` reads the output of one Ansible Task. The GPU scan and the Redis version of a Gateway Store come from it.
+- A Pathway Update and a Server Resize run from their own rows. A Pathway Update refuses to start while a different one runs. A Server Resize refuses an insert while the server has a different one that is Pending or Running.
+
+## File details
+
+### Fleet classes
+
+`fleet.py` has three mixin classes. Each one extends the class before it.
+
+| Class | Used by | Gives |
+|---|---|---|
+| `NamedHost` | Gateway Store | The fleet name and its DNS record, Setup, the Vector install and **Resize Server**. |
+| `FleetHost` | Inference Server | The admin URL, **Ping**, the pathway version checks and the fleet certificate deploy. |
+| `PathwayHost` | Gateway Server, Ingress Server | `config.json`, maintenance, **Deploy Agent** and the memory limit. |
+
+### datum tokens and the roster
+
+`datum.py` owns the datum write token of a box and the roster.
+
+Box token:
+
+- Central mints the datum write token for one box. Grove asks for it inside the job that writes it to the box.
+- Grove does not store the token. Grove stores only its expiry time, as `datum_token_expires_at`.
+- An hourly job runs `vector.yml` again on each **Active** box that has `is_vector_setup` set. It selects a box if the token has one day or less left, or if the expiry time is blank.
+
+Roster:
+
+- `push_roster` runs each minute, for each Region that has a **Metrics Endpoint**.
+- It posts one `grove_machine_info{machine, status, vector} 1` sample per Machine, under `grove:region-<region>`.
+- It posts to the JSON route of the datum of the Region. The sample has the shape that Atlas uses.
+- It uses the token that the Region keeps. `Region.ensure_datum_token` asks Central for a new token only when 5 minutes or less remain, or after datum answers 401.
+
+A reader of the roster uses this rule. It expects rows under `grove:<machine>` only from a Machine whose latest roster row shows Active with vector 1. Thus a quiet box that was stopped or terminated is expected. A quiet box that is dead, or that never sent data, is not expected.
+
+For the Vector role, see the Vector and datum section of [`playbooks/README.md`](../playbooks/README.md).
+
+## Doctype details
+
+### Machine
+
+A Machine is an on-prem, bare-metal or VM box. A cloud GPU pod is not a Machine. See `Pod`.
+
+- `gpu_interconnect` (PCIe, NVLink or Mixed) shows how the cards of the box connect to each other. **Scan GPUs** writes it from the output of `nvidia-smi topo -m`. It is a fact about the box, because one card type ships with both connection types. See [Interconnect](doctype/gpu/README.md#interconnect).
+- **Scan GPUs** shows only on a Machine that has a public IP and no Cloud Provider. A cloud Machine gets its cards from its instance type, and only while it has no `GPU` record.
+- Each minute, `grove.infrastructure.datum.push_roster` sends the status of the box to the datum of its Region. Thus a reader knows that a stopped or terminated box is expected to be quiet. There is no hook per action, so a new action needs no roster code.
+- When a Machine becomes Stopped or Pending, Grove sets each **Active** server on it to **Broken**. When it becomes Terminated, Grove sets each **Active** server on it to **Terminated**.
+
+### GPU
+
+One `GPU` record is one card of a Machine, and the claim on it.
+
+`device_id` is the value that Grove gives to `docker run --gpus`. Grove never sets `CUDA_VISIBLE_DEVICES`. A `device_id` has two forms:
+
+- The UUID that `nvidia-smi` reports (`GPU-<uuid>`). It stays the same after a reseat of the card. The index does not.
+- The bare index. Grove writes it when it seeds the cards of a cloud box from the instance type, and when `nvidia-smi` reports no UUID.
+
+A scan replaces a bare index with the UUID of the card in the same slot. The form shows **Scan GPUs** only on a Machine without a Cloud Provider. Thus no button replaces the bare index on a cloud box.
+
+`held_by` is the claim. It is a column, and a Model Replica takes it by compare-and-swap. Thus the claim cannot exist longer than the card and cannot name a card that no longer exists. It goes away when a scan prunes the row.
+
+| Model Replica status | Claim |
+|---|---|
+| `Draft`, `Provisioning`, `Active`, `Broken` | held |
+| `Inactive`, `Terminated` | released |
+
+For how Grove names a card, and why a rented box identifies its cards by slot, see [`grove/infrastructure/doctype/gpu/README.md`](doctype/gpu/README.md). For the race between two placements, see [`grove/placement/README.md`](../placement/README.md).
+
+### GPU Type
+
+One `GPU Type` record exists per card type. It holds `vram_gb` and `compute_capability`, and each card of that type takes the two figures from it.
+
+- The name is the name that a person uses for the card (`T4`, `L40S`, `RTX PRO 6000 Blackwell Server Edition`). The name is the display text, so Grove does not make a slug from it.
+- `ensure_gpu_type()` removes the leading words `NVIDIA` and `Tesla`. Thus `Tesla T4` from nvidia-smi and `T4` from the instance type of AWS map to one record. It records each spelling that it gets in `aliases`.
+- Grove matches an alias before it derives the name. Thus an alias that an operator adds by hand is the only way that `NVIDIA H100 80GB HBM3` resolves to `H100`.
+- A source fills `vram_gb` or `compute_capability` only while the figure is 0. No scan overwrites a figure that is set. Thus a correction on this record stays after the next scan. A save of the record writes the two figures onto every card of the type.
+
+For the reasons, see [GPU Type catalogue](doctype/gpu/README.md#gpu-type-catalogue). For how the scheduler uses `compute_capability`, see [Compute capability in the scheduler](../placement/README.md#compute-capability-in-the-scheduler).
+
+### Inference Server
+
+An Inference Server is a Machine that serves engines. All access to the hardware goes through it. A Model Replica talks to its Inference Server, and only the Inference Server knows about a Machine.
+
+On insert, a new Inference Server takes the ingress and the Monitoring Agent of its Network (`default_to_network_singletons`). Grove decides each field alone:
+
+- It fills the field if the Network has exactly one such box that is not Terminated.
+- It keeps a value that the operator already set.
+- It does not fill the ingress of a Standalone server.
+- If the Network has two or more, the operator selects one.
+
+An Inference Server has an ingress in front of it, or it is **Standalone**. It cannot have both, and the ingress must be in the Network of the box. A Standalone server does not use the ingress:
+
+- Gateways dial `https://<short name>.<its geography's zone>` if the Geography has a zone and Grove Settings has a **DNS Provider**. If not, gateways dial `https://<machine IP>`.
+- The DNS record follows the flag. Grove writes the record when the flag is ticked and after Setup. Grove removes it when the flag is cleared or the server becomes Terminated.
+- Its nginx serves the fleet wildcard certificate after the Geography has one. Before that, it serves the self-signed certificate of the box.
+- Certificate renewals reach it through `tls.push_to_proxies`.
+- The flag is fixed after Setup. A Standalone server cannot be renamed.
+
+If a server has no ingress and is not Standalone, the document saves and the form shows a banner. Setup refuses.
+
+### Gateway Server
+
+A Gateway Server is a Machine that serves customer traffic. Its short name is `GROVE_GATEWAY_ID` and its DNS label. Its document name is the `SetIdentifier` of its row in the shared DNS set. On a Gateway Server, the Setup button has the label **Provision**.
+
+Store fields:
+
+- `gateway_store` is the store that Provision put pathway on. Provision takes an **Active** store of the Network of the Machine and refuses if there is none. Each deploy keeps the gateway on that store. The field is blank only until the first Provision.
+- `is_store_writer` (**Gateway Store Writer**) marks the gateways through which a scheduled run pushes state to a store and runs the usage pull. Grove tries the **Active** writers in name order until one succeeds. A scheduled run does not dial the other gateways of the store.
+- If a store has no **Active** writer, the next gateway that Grove provisions or deploys on it becomes a writer.
+- Grove writes `last_synced_at` only on a gateway that is not on a store. For a gateway on a store, Grove writes the stamp on the store.
+
+Maintenance: `is_in_maintenance` is the only owner of the maintenance state. **Start Maintenance** and **End Maintenance** run these steps:
+
+1. Grove asks the box for its in-flight state. If the box does not answer, the button fails and nothing changes.
+2. Grove sets `is_in_maintenance` on the document. The button can also set **Pause Projection** in Grove Settings.
+3. A job writes the flag to `config.json` on the box. It uses `config.yml` and SIGUSR1.
+4. The job reads the state back from the box up to 10 times, 1 second apart. If a read does not connect, it reads again.
+5. If the box never answers, or keeps the old value, the job fails. The document keeps the new value.
+
+Each play that writes `config.json` includes the flag. Thus a deploy never changes the maintenance state. A gateway in maintenance answers 503 with `Retry-After` to a new request and 503 on `/healthz`.
+
+Cache isolation: **Isolate Caches** and **Share Caches** write `isolate_caches` with the same job. The job reads back only the maintenance state. When `isolate_caches` is on, pathway appends `cachesalt` and `cachekey` to its transforms. This gives one prompt-cache partition per team on the engines and vendors of that box.
+
+Vector:
+
+- Provision also queues the Vector install, which sets `is_vector_setup`. See the Vector and datum section of [`playbooks/README.md`](../playbooks/README.md).
+- **Update Vector** runs it again. A box that has no `is_vector_setup` shows **Migrate to Vector** instead. That button also runs `retire_exporter.yml`.
+- If `ship_host_metrics` is off, the box sends its logs but not its host metrics. Use this when an agent of the provider already sends the host metrics.
+
+### Gateway Store
+
+A Gateway Store is the store that the gateways of a Network share. Grove expects one per Network but does not enforce it. If a Network has two **Active** stores, Provision of a gateway takes the first one that the query returns.
+
+Access and contents:
+
+- Port 6379 is open to the VPC of that Network and to nothing outside it. A password that Grove generates protects it.
+- The store holds one in-flight counter per engine URL that its gateways route to. This counter is what limits a standalone box across gateways.
+- The store also holds the state that Grove pushes: keys, teams, groups and routes. Thus if the store is dead, its gateways cannot serve.
+
+Backups:
+
+- Every 5 minutes, Grove ships the RDB of each **Active** store whose Geography has a backup bucket. `backup` runs `redis-cli --rdb` over SSH, and Grove uploads the result.
+- The RDB goes to the backup bucket of the Geography, as `gateway-store/<store>/<UTC time>.rdb`. `last_backup_key` on the document points at the newest one.
+- A failed backup goes to the Error Log and to a notification.
+- No code loads a backup into a store.
+- After a process crash or a reboot, the store comes back from the AOF and loses at most 1 second of data.
+
+Redis installation:
+
+- Redis comes from the APT repository of Redis. The `redis_version` of the role names the release line (`~=8.12.0`: the newest 8.12.x).
+- Redis runs as `store-redis`. This is a unit, a config and directories that Grove owns: `/etc/store-redis`, `/var/lib/store-redis` and `/var/log/store-redis`. It runs as the `frappe` account.
+- The role masks the `redis-server` unit of the packages, and `store-redis` does not use their directories.
+- `redis_version` on the document is the release that the box reported after Setup. Only Setup runs the role. See the section about the Redis of a store in [`playbooks/README.md`](../playbooks/README.md).
+
+Sync stamp: `last_synced_at` is the time when a projection run last confirmed, through any writer, that the store holds the desired state. The next projection run builds again only the key buckets saved after that time. A blank stamp builds all of them again.
+
+Vector: Setup also queues the Vector install. The button is **Install Vector** until `is_vector_setup` is set, and then **Update Vector**. `ship_host_metrics` and `is_vector_setup` have the same meaning as on a Gateway Server. On a store, the play also installs the redis exporter with the password of the store, and Vector scrapes the exporter into `redis_*` series.
+
+### Ingress Server
+
+An Ingress Server is the entry point of one VPC. It dials Model Replicas on their private addresses, and it holds no tenant state. Gateways dial it at `https://<short name>.<fleet_zone>` and present its `data_token`. Grove builds these routes only for a Geography that has a `fleet_zone`. A gateway does not verify the certificate of this hop, because `upstream_tls_verify` of pathway is false and Grove passes no value for it.
+
+`is_in_maintenance` works as on a Gateway Server, because both are `fleet.PathwayHost`. Its `config.yml` writes the key. The requests that gateways send through it get 503.
+
+### Network
+
+A Network is a VPC, a subnet, an IGW, a default route, and the proxy, inference and store security groups. Grove creates these resources. It does not only reference them.
+
+Creation:
+
+- Grove selects the address ranges. The VPC gets the first unused /16 of `10.0.0.0/8`, and the subnet gets the first /24 of that /16.
+- **Create Network** creates the VPC, the subnet and the IGW. It adds a `0.0.0.0/0` route to the default route table of the VPC. Then it creates the security groups. It refuses a Network that already has a VPC id.
+- **Create Security Groups** creates only the groups whose field is blank.
+
+Ingress rules:
+
+| Security group | Port | Open to |
+|---|---|---|
+| All three | 22 | `0.0.0.0/0`. The sync never changes this rule. |
+| Proxy | 80, 443 | `0.0.0.0/0`. The sync never changes this group. |
+| Inference | 80, 443 (`FRONT_PORTS`) | The VPC range, the gateways of the Geography, and the Monitoring Agents that scrape a box here. |
+| Store | 6379 | The VPC range. |
+
+The rule of the inference group names each source outside the VPC range by its public /32:
+
+- Each Gateway Server of the Geography that is not Terminated. A gateway in the same VPC is also in the list, because it dials the public address of the box.
+- Each Monitoring Agent that an Inference Server of this Network names, if the agent is not in this Network and is not Terminated.
+
+Sync: every 5 minutes, `cloud_provider.reconcile.sync_all` syncs the inference and store security groups of every Network that has them. It writes only where AWS differs. **Sync Ingress Rules** does the same immediately.
+
+Ports: the nginx of an inference box listens only on 443, with TLS. The rules open both 80 and 443 to the same sources. The Monitoring Agent scrapes on 443.
+
+### Region
+
+A Region is the region code of a provider and its label. It belongs to one `Geography`. The Geography is fixed after a Network or a Machine names the Region.
+
+The **Monitoring** tab holds the datum of the Region:
+
+- `metrics_url` (**Metrics Endpoint**) is the remote write route. The Monitoring Agent and Vector both use it. There is no fleet-wide fallback.
+- `logs_url` (**Logs Endpoint**) is the logs route.
+- Each box in the Region sends its data to these two routes.
+- `central_region` is the name that Central uses for the region of that datum. Grove asks Central to mint tokens for this name. The region codes of Grove and of Central are different lists.
+
+The Region also keeps the datum token of the roster (`datum_token`, `datum_token_expires_at`). `ensure_datum_token` mints a new one when 5 minutes or less remain.
+
+### Geography
+
+A Geography is a residency boundary (`in`, `eu`). It has a public `endpoint` and its own hosted zone (`fleet_zone`) with the wildcard certificate of that zone.
+
+Zone and certificate:
+
+- **Issue Fleet Certificate** issues the certificate for the zone and `*.<zone>`. The renewal job runs hourly for each Geography that holds a certificate. Grove pushes a changed certificate only to the boxes of that Geography.
+- Each box in the Geography has the DNS name `<short name>.<fleet_zone>`.
+- The endpoint is one label under that zone, or the zone itself. The certificate covers both.
+- `endpoint` and `fleet_zone` are mandatory. Grove checks only that each has the shape of a hostname.
+- Grove refuses a change of `endpoint` or `fleet_zone` while the Geography has a Gateway Server that is not Terminated.
+
+Gateways of the Geography:
+
+- They share one DNS set at that endpoint.
+- Grove pushes them only the routes from inside the Geography: Model Replicas, ingresses and vendors with this `geography`. If this is the **Pod Geography** of Grove Settings, Grove also pushes every Pod.
+- They answer 403 to a key that is pinned to a different Geography.
+
+Other fields:
+
+- One Geography has **Is Default** ticked. If you tick it on one Geography, Grove unticks it on the others. A Grove API Key saved without a Geography is pinned to the default Geography.
+- The **Store Backups** tab holds the bucket and the access key for Gateway Store RDBs. Blank means no backups in this Geography.
+- Each box has a read-only `geography` that is copied from its Region. Machine sets it in validate. The other doctypes use `fetch_from`.
+
+Some data still leaves the Geography: usage figures go to this Grove site, and every key hash and team name goes to every gateway.
+
+## Operation
+
+### Archive a box
+
+**Archive** refuses while a record depends on the box. Each doctype lists its own dependents in `archive_blockers`:
+
+| Doctype | What blocks Archive |
+|---|---|
+| Inference Server | Model Replicas on it that are not Terminated |
+| Ingress Server | Inference Servers that are routed through it and are not Terminated |
+| Monitoring Agent | Inference Servers and Pods that name it and are not Terminated |
+| Gateway Server | It is the last gateway of a Region that still has an Ingress Server or Inference Server |
+| Gateway Store | Gateways on it that are not Terminated |
+
+If nothing blocks, **Archive** does one of two things:
+
+- For a cloud Machine, it terminates the Machine. The termination sets each **Active** server on the Machine to Terminated. Then Archive sets the server to Terminated if it is not Terminated yet.
+- For an on-prem box, it only sets the server to Terminated.
+
+A server that becomes Terminated removes its DNS records. It skips the removal if its address field is blank.
+
+Related rules:
+
+- A cloud Machine launches with **Termination Protection** on, which is the default of the field. While the provider reports it on, Terminate refuses before it releases anything. Thus Archive also refuses. **Disable Termination Protection** on the Machine turns it off.
+- To retire a bare-metal Machine that no longer exists, use its own **Terminate** (group **Danger**). It makes no provider call and runs the same cascade.
+- When an Inference Server becomes Terminated, Grove also retires its Model Replicas. The box no longer exists, so no teardown play runs. Grove sets each Model Replica to Terminated with port 0, releases its GPU claims and runs `sync_published` on its Model.
+
+### Pathway Update
+
+A Pathway Update deploys one pathway release to selected servers. It deploys to one `Pathway Update Server` row (child table) at a time. It never starts by itself.
+
+Fields:
+
+- The release is typed on the document and is set once, at insert. The **Pathway Repo** of Grove Settings is copied next to it as a read-only value.
+- The **Gateways** and **Ingresses** checkboxes are set once. At insert, each one adds every Active server of that type. They also limit the server types that a row can name.
+- An operator can add or delete rows at any time when the update is not running. A server can have only one Pending row.
+- The update and each row record a start time and an end time.
+
+No release is pinned for the whole fleet. An operator types the Pathway Version of a new server while the server is Pending. Provision installs that version. After that, only a Pathway Update changes it.
+
+**Start** makes these checks:
+
+1. The update has at least one Pending row.
+2. No other Pathway Update is running.
+3. Grove Settings still names the repo of this update.
+4. The servers of the Pending rows are Active.
+5. The release is published.
+
+Then **Start** runs `_deploy_agent(release=…)` for each Pending row through `runner.StepHandler`, one row per background job. A deploy that succeeds records the release as the `agent_version` of the server.
+
+**Stop** takes effect between servers. It never stops in the middle of a deploy. The update shows Pending until the current deploy ends, and then Stopped.
+
+If a deploy fails:
+
+1. The update stops with the status Failure. Grove writes the traceback on the document and in the Error Log, and sends a notification.
+2. Grove puts the failed server (gateway or ingress) in maintenance, so that an operator can debug it.
+3. When the debug is complete, use **End Maintenance** on that server.
+4. **Continue** goes on and passes over the failed rows. To try a failed server again, add it as a new row.
+
+**Continue** also starts a Stopped update again. An update that has a failed row ends as Failure.
+
+### Server Resize
+
+A Server Resize moves one Gateway Server or Gateway Store to a different instance type. It runs one `Server Resize Step` row (child table) per background job through `runner.StepHandler`.
+
+To make and run a resize:
+
+1. Create the Server Resize on its own form, or with the **Resize Server** button of the server.
+2. Start it with its own **Start** button. **Start** works only when the resize is Pending.
+
+Both entry points show the current type of the box with its architecture, vCPUs and RAM. Both let you select the new type from the types that the box can move to.
+
+- `NamedHost.resize_options` gives the list: same architecture, virtualised, current generation, EBS-rooted, offered in the zone of the Network, no GPUs.
+- Grove caches the list of the provider for 6 hours per provider/region/architecture/zone. It reads the current type live.
+- `instance_type` is an Autocomplete field that this list fills.
+- The `server` picker on the form lists only the servers that are not Terminated.
+
+Insert refuses these cases:
+
+- A server that is Terminated.
+- A second resize of the same server while one is Pending or Running.
+- A Machine that has no instance, is not Active, or is bare metal.
+- The same type.
+- A type of a different architecture. The image is fixed.
+- A bare-metal type.
+- A gateway memory limit that the new RAM cannot hold.
+
+Steps for a gateway:
+
+1. Enter maintenance. If the gateway is already in maintenance, the step is Skipped.
+2. Wait until the box reports maintenance on and `in_flight` 0. Grove polls up to 60 times, 5 seconds apart. If a poll does not connect, Grove polls again. If the limit ends, the step fails.
+3. Run `stop.yml` to stop pathway.
+4. Stop the Machine.
+5. Wait until the Machine is Stopped. Grove polls up to 120 times, 5 seconds apart.
+6. Change the type at the provider.
+7. Start the Machine.
+8. Make the server Active again and run `sync_dns_records`. If the public IP changed, sync the security groups of every Network.
+9. Wait until pathway answers, with the same limit as step 2.
+10. Run `memory.yml` with a restart.
+11. Leave maintenance. The step is Skipped if step 1 was Skipped, and the gateway stays in maintenance.
+
+Steps for a store:
+
+1. Put every Active gateway on the store in maintenance, one row per gateway. A gateway that is already in maintenance is Skipped and stays in maintenance.
+2. Wait for each of those gateways, as in step 2 for a gateway.
+3. Run `stop.yml` to stop redis.
+4. Do steps 4 to 8 for a gateway.
+5. Run `ping.yml` to check redis.
+6. Remove the maintenance from the gateways that step 1 put in maintenance. This is the last step.
+
+During this time, the server shows Broken. Each **Active** server on a stopped Machine becomes Broken.
+
+If a step fails:
+
+1. The resize fails. Grove writes the traceback on the document and in the Error Log, and sends a notification.
+2. If the Machine is Stopped, Grove starts it again on the type that it has at that time.
+3. If the Machine is Active, Grove makes the server Active again, as in step 8 for a gateway.
+4. Grove removes the maintenance that this resize set. Before that, it waits for pathway to answer, for up to 60 polls that are 5 seconds apart.
+5. Grove appends to `error` each action that it could not undo.
+6. Grove sets each Pending step to Skipped.
+
+Grove never changes the type back.
+
+## Constraints
+
+- Keep a cloud resource id in a read-only `Data` field and write it with `db_set`. Guard the function that creates the resource with a check of that field. `Network.create_network` refuses when the VPC id is set. `Network.create_security_groups` skips each group whose field is set. This is what makes a second run safe.
+- A new doctype for a server on a box must extend `Server`. See [Server base class](#server-base-class).
+- Do not let an operator type a box name. See [Box names](#box-names).

@@ -1,76 +1,107 @@
-# `grove/` — the control plane
+# `grove/`: the control plane
 
-Grove is a Frappe app that **owns infrastructure state and tenancy**, and a Go agent
-(`pathway`, its own repo) that **serves inference traffic**. This app never sits on a request
-path. It provisions boxes, and it projects state onto them.
+## Purpose
 
-Read this with [`../CLAUDE.md`](../CLAUDE.md) (the rules) and the per-directory READMEs:
-[`grove/doctype/`](grove/doctype/README.md) · [`billing/`](billing/README.md) · [`infrastructure/`](infrastructure/README.md) · [`cloud_provider/`](infrastructure/cloud_provider/README.md) ·
-[`playbooks/`](playbooks/README.md) · [`tests/`](tests/README.md).
+Grove is a Frappe app that owns infrastructure state and tenancy. A Go binary, `pathway`, serves inference traffic and has its own repository. Grove is never on a request path. Grove provisions boxes and pushes state to them.
 
-## The one rule everything follows
+Main sections:
 
-**Grove is the source of truth; a box holds a projection it never edits.** Anything a gateway
-originates is only usage counters, which is why gateway Redis runs AOF (`appendfsync everysec`: a
-crash loses at most a second of counts). Everything else can be pushed again, so nothing is ever
-read back out of a box to decide what is true.
+- [Source of truth](#source-of-truth)
+- [Two planes](#two-planes)
+- [State push](#state-push)
+- [Redis keys](#redis-keys)
+- [Access and models](#access-and-models)
+- [Vendor routes](#vendor-routes)
+- [Prices and caps](#prices-and-caps)
+- [The catalog (`catalog/`)](#the-catalog-catalog)
+- [Layout](#layout)
+- [Operation](#operation)
+- [Failure behavior](#failure-behavior)
+- [Constraints](#constraints)
+
+## Related documents
+
+Read this file with [`../CLAUDE.md`](../CLAUDE.md), which holds the rules. Each directory has its own README:
+
+- [`grove/doctype/`](grove/doctype/README.md)
+- [`billing/`](billing/README.md)
+- [`infrastructure/`](infrastructure/README.md)
+- [`cloud_provider/`](infrastructure/cloud_provider/README.md)
+- [`playbooks/`](playbooks/README.md)
+- [`tests/`](tests/README.md)
+- [`serving/`](serving/README.md)
+- [`placement/`](placement/README.md)
+
+## Source of truth
+
+Grove is the source of truth. A box holds a copy of the state that Grove pushes, and the box never edits that copy. A gateway creates only counters: the usage buckets, the spend counter of each key, the rate limit counters and the provider key counters. For this reason the `redis` role sets `appendonly yes` and `appendfsync everysec` on a store, so that Redis writes the counts to disk each second. Grove can push everything else again. Grove reads from a box only its state hashes, its counters and its in-flight count. Grove never reads pushed state back from a box to decide what is true.
 
 ## Two planes
 
-| | takes | holds tenant state |
+| Box | Grove pushes | Holds tenant state |
 |---|---|---|
-| **Gateway Server** | groups, keys, the global route table | yes |
-| **Ingress Server** | one thing: the replica table for the boxes in its own Network | no |
+| Gateway Server | The groups, the teams, the keys, and the route table of its Geography. | Yes |
+| Ingress Server | One thing: the replica table of the Inference Servers that name it in `ingress`. | No |
 
-A gateway's Redis is its Network's **Gateway Store**: Setup puts a new gateway on the Network's
-Active store and every deploy keeps it there (`Gateway Server.gateway_store` records which).
-Gateways on one store share `inflight:<engine>`, so a standalone box they all dial directly is capped
-once across them rather than once per gateway. They share everything else too: a dead store fails
-its gateways closed. Gateways on different stores still count apart. **Maintenance** (a
-`config.json` key: new requests 503, running ones finish, `GET /grove-admin/in-flight` counts them)
-is how a gateway is drained before anything restarts it.
+### Gateway Store
 
-The split is enforced by what each is *given*, not by a flag: an Ingress Server doctype has no
-tenant fields, and the agent in ingress mode mounts no endpoint to send them to. A box behind an
-ingress contributes a route row that names the ingress and never its own address, so replica
-topology stays inside its VPC and several deployments behind one ingress fold into **one** row.
-The `capacity` on that folded row is the sum of its replicas' and is advisory: the gateway reads it
-only to choose *between* ingresses. The ingress applies the exact per-replica gate, which is why two
-gateways cannot jointly overrun one replica.
+The Redis of a gateway is the Gateway Store of its Network. Provision puts a gateway on the Active store of the Network of its Machine. Provision fails if that Network has no Active store. **Deploy Agent** keeps the gateway on the store that it has. `Gateway Server.gateway_store` records the store.
 
-## Where each concern lives
+Gateways on one store share `inflight:<engine url>`. Thus a standalone box that all of them dial directly has one cap across the gateways, not one cap per gateway. The gateways share everything else in the store too. If a store does not answer, its gateways answer 503 to requests and to `/healthz`. Gateways on different stores still count separately.
 
-| File | Owns |
-|---|---|
-| `pathway/run.py` | What every run shares: `Target` (one box's admin API), `SyncRun` (lock, dial in turn, rows in the order asked). Every path that reaches a box goes through it. |
-| `pathway/projection.py` | `Projection`: every push to every box. A push that left no Pathway Sync row did not happen. |
-| `pathway/usage.py` | `Usage`: each store's drain (or one team's keys) into one Usage Record per key, then the ack of what landed; a hash lands under the team the box stamped on it (`team`: the team the key's record named when its requests were counted, so a key that changed hands leaves its earlier usage with the team charged), one without a stamp under the key's team, and one of a key Grove does not hold is acknowledged unlanded. `reconcile.py` lands each touched team: records priced by Grove, the gateway's charge audited, the team's figures forgotten. |
-| `billing/` | Usage counters, sell prices, monthly caps, usage records, the Revenue report and the Vendor Reconciliation report — its own Frappe module, [`billing/README.md`](billing/README.md). |
-| `infrastructure/` | Machines, servers, networks and geographies, and what builds and changes a box: provider clients, plays, certificates, datum tokens, resizes — its own Frappe module, [`infrastructure/README.md`](infrastructure/README.md). |
-| `catalog/` | What a site starts with: `catalog.json` (geographies, providers, vendor models and their rates, model groups; no secret, no `published`), `seed.insert_missing` (after install and after every migrate), `export.write` (by hand). |
-| `pathway/snapshot.py` | The desired state a box is pushed, and the hash gate that decides which sections travel. |
-| `pathway/routes.py` | `deploy:<model>` tables — a gateway's for its Geography, an ingress's for the boxes it owns. |
-| `access.py` | Which models a user may call, as the CSV each grant record carries. |
-| `serving/` | One class per engine kind: what starts it, what environment it needs, what proves it serves. |
-| `naming.py` | A Machine's `<prefix><n>-<region>.<geography zone>`, e.g. `gw2-ap-south-1.local.frappe.dev` (no domain for a box whose geography has no zone, or one named before this), which its server doc takes. Its `short_name` (first label) is the DNS label under the zone and the request-id / agent id. |
-| `monitoring.py` / `log_relay.py` | The scrape targets a Monitoring Agent pulls, and streaming an engine's log onto an open form. |
-| `failure.py` | `@reports_failure` — a long job that dies marks its doc Broken and says why. |
-| `api/` | The whitelisted surface the control clients (Central, Press) call, one module per subject: `control` (enrollment), `teams`, `keys`, `catalog` (geographies, models), `usage` (usage, figures, pulls). Two gates on each, neither standing in for the other: `control.for_control_clients` checks the role, and what the endpoint hands out or changes is checked against the caller's doc permissions (`frappe.get_list`, a load with `check_permission`, a plain save) before it reads a cache, sums in SQL, asks a store or writes without a save; `tests/test_api_permissions.py` holds each with the other off. `create_control_client_key` is the role's alone, as it touches only the caller's own User. A client reaches these endpoints and nothing else of the site (`auth.py`). What is one client's alone — Press's trial policy, Central's pool of pre-minted trial keys — is what it sends per mint (title, cap, expiry and whether it counts from first use), not code here. `keys.transfer_key` hands a trial's key to the team that converted; what moves is in the `Grove API Key` row of [`grove/doctype/README.md`](grove/doctype/README.md). |
-| `auth.py` | `hook`, an `auth_hooks` entry: only an operator (System Manager) has the run of the site. Every other signed-in caller, a control client or a user with any other role or none, is refused every path but `/api/method/grove.api.`: Frappe lets any signed-in user call whatever is whitelisted, and this keeps Grove's own whitelisted methods, `/api/resource`, `frappe.client`, Desk buttons and pages to operators. The control role's write on `Grove Team` and `Grove API Key` is there so the endpoints run under permission checks; a field that is the operator's (`suspended_at_grove`) stays out of a client's reach. A guest is left to Frappe, which serves one only what is whitelisted for guests: of Grove's, the two enrollment calls in `api/` and `monitoring.targets` (its own token), a list a test pins. |
-| `grove/page/usage/` | The Usage page (`/app/usage`, System Manager): fleet-wide usage by team, key and model over a window, each team against its tier and each key against its cap (this UTC month's spend, or for a Total team's key what it spent since the mint, as far back as the Usage Records go), the last sync of each kind, what is open for a human (Stuck Usage, Cost Discrepancy, pending Gateway Spend Adjustment), and every vendor key's counters under their requests per UTC day of the pull (stacked by outcome, key or provider), all read off `money_rows`, `key_rows`, `month_spent_by` and the log doctypes. **Gateway check** alone dials the boxes (`usage.peek_team`), on a button. A Frappe UI page: `usage.vue` beside `usage.json`, built by `bench build` into framework's `page-island` dist (once per bench: `yarn install --cwd apps/frappe/ui/vite/island/toolchain`). Its pickers are frappe-ui Selects off one `filter_options` read, not searching Links: frappe-ui's Combobox closes on the option's focus inside a shadow root (reka-ui's `ComboboxInput` reads `document.activeElement`), so a Link never takes a pick there until reka-ui reads the root node; the reads are `usage.py`. Grove Team and Grove API Key forms link into it filtered. |
-| `utils.py` | Slugs, paths. |
+### Maintenance
 
-## What gets pushed, and under which key
+Maintenance is the `maintenance` key of `config.json` on a gateway or an ingress. During maintenance pathway answers new requests with 503 and lets the running requests finish. `GET /grove-admin/in-flight` answers `{maintenance, in_flight}`. `in_flight` is the number of running requests. Use maintenance for the connection drain of a box before something restarts it.
 
-The agent's admin API is token-gated (`X-Grove-Admin-Token`) at
-`<box>/grove-admin/{state,state-hash,usage}`. The push is **desired state, whole, and absence
-prunes**: `POST state` carries any subset of the four sections (groups, teams, keys, routes),
-each stamped with a hash the agent stores in `grove:state_hash` and returns from `GET state-hash`.
-The tick pushes only sections whose hash the box does not already hold; a wiped Redis holds no
-hashes, so the next tick re-pushes everything — that IS the repair path. `teams` and `keys` are
-each split into 256 buckets (`pathway.snapshot.bucket_of`) hashed independently, so one key minted re-pushes
-one bucket, not the population. The full contract lives in `plan_agent_state_sync.md` at the
-repo root.
+**Start Maintenance** and **End Maintenance** set `is_in_maintenance` on the doc and run `config.yml`. Grove then reads `in-flight` up to 10 times, 1 second apart, until the box reports the new value. If the box keeps the old value, the job fails. See [Pause switches](#pause-switches) for what the buttons offer.
+
+### Separation of the planes
+
+A flag does not enforce the split. The state that each box gets enforces it. The Ingress Server doctype has no tenant fields, and Grove sends an ingress only the `routes` section. In ingress mode, pathway mounts only `state`, `state-hash`, `routes` and `in-flight`. It does not mount the endpoints for keys, groups, usage or spend. The request chain of an ingress has no stage that reads a key record.
+
+A replica on an Inference Server that names an ingress reaches the gateway as a route row that names the ingress (`kind: "ingress"`). The row never names the address of the box. Thus the replica topology stays inside its Network. All replicas of one model behind one ingress become one row.
+
+Two cases change this:
+
+- If the ingress is not Active in the Geography of the gateway, Grove drops the replica from the table. Grove does not make it a direct row.
+- If the Geography has no `fleet_zone`, Grove ignores `ingress`, and every replica is a direct row.
+
+The `capacity` on that row is the sum of the capacities of its replicas. The gateway counts its in-flight requests on the row against this sum, and it does not pick a row that has no room. The ingress applies the gate for each replica, from the `capacity` of that replica in its own table. Thus the ingress, not the gateways, keeps a replica inside its capacity. Both tables take the capacity from one function (`active_replicas` in `pathway/routes.py`).
+
+## State push
+
+### Admin API
+
+pathway serves an admin API under `<box>/grove-admin/`. Each request must carry the admin token of the box in the `X-Grove-Admin-Token` header. pathway answers 403 to a wrong token.
+
+Grove calls these endpoints:
+
+| Endpoint | Boxes | Grove use |
+|---|---|---|
+| `GET state-hash` | Gateway, ingress | Reads the hashes that the box holds. |
+| `POST state` | Gateway, ingress | Pushes desired state. |
+| `GET in-flight` | Gateway, ingress | Reads `{maintenance, in_flight}`. See [Maintenance](#maintenance). |
+| `POST spend-adjust` | Gateway | Sends one spend adjustment `{key, delta, id}`. See [Projection run](#projection-run). |
+| `GET usage` | Gateway | Reads the usage drain. `?keys=a,b` limits the answer to those keys. See [Usage pull](#usage-pull). |
+| `POST usage/ack` | Gateway | Acknowledges what Grove recorded, as `{acks, dead}`. |
+| `GET spent?ids=` | Gateway | Reads the spend counter of each key hash. The cap check and **Gateway check** use it. |
+| `GET provider-keys?ids=` | Gateway | Reads and clears the provider key counters. See [Provider Key Stats](#provider-key-stats). |
+
+pathway also mounts `routes`, `keys` and `groups`. Grove does not call them.
+
+A push carries desired state:
+
+- `POST state` carries any subset of the 4 sections: groups, teams, keys, routes.
+- `groups` and `routes` go whole. `teams` and `keys` go as buckets, and each bucket that Grove sends is whole.
+- pathway deletes each record that a sent section or a sent bucket does not name.
+- Each flat section and each bucket has a hash that Grove computes. pathway stores the hashes in `grove:state_hash` and returns them from `GET state-hash`.
+- pathway answers 400 to a payload that it does not accept, and 500 if the store fails. In both cases nothing changes on the box.
+
+### Hash gate
+
+The projection run pushes only the sections and buckets whose hash the box does not hold. A box with a wiped Redis holds no hashes, so the next projection run pushes everything again. This is the repair path. See [Lost store](#lost-store).
+
+Each minute the projection run does this:
 
 ```
 every minute            Grove                                    box (pathway + Redis)
@@ -78,15 +109,19 @@ every minute            Grove                                    box (pathway + 
   build snapshot,         │──── GET /grove-admin/state-hash ──────▶│
   hash each section       │◀··· hashes the box holds ··············│
   and bucket              │                                        │
-                          │  compare — all equal? stop. no log.    │
+                          │  compare - all equal? stop. no log.    │
                           │                                        │
                           │──── POST /state (drift only) ─────────▶│  one MULTI:
                           │                                        │  upsert named, DEL unnamed,
-                          │                                        │  store hashes — or 500 and
+                          │                                        │  store hashes - or 500 and
                           │                                        │  nothing lands
 ```
 
-The compare is per fingerprint, so wire cost tracks what changed, not fleet size:
+### Buckets
+
+`teams` and `keys` are each split into 256 buckets (`pathway.snapshot.bucket_of`). The bucket of a record is the first 2 hex characters of the SHA-256 of its id: the team name, or the `key_hash`. Grove hashes each bucket independently. Thus one new key causes a push of one bucket, not of all keys.
+
+Grove compares each hash separately. Thus the cost on the wire follows what changed, not the size of the fleet.
 
 ```
         desired (computed)      held (grove:state_hash)
@@ -95,209 +130,750 @@ The compare is per fingerprint, so wire cost tracks what changed, not fleet size
         keys:3f  7d90…          keys:3f  9f3a…     DIFFERS → ship bucket 3f only
         keys:ef  dd44…          keys:ef  dd44…     same → skip
 
-  minted key hashes into ONE bucket → one ~25 KB push, not the population.
-  wiped Redis → held column empty → every row differs → full re-push next tick.
+  minted key hashes into ONE bucket → one bucket in the push, not the population.
+  wiped Redis → held column empty → every row differs → full re-push next run.
 ```
 
-Every builder sorts by an immutable unique id (`key_hash`, doc name, deployment id) before
-hashing — same DB state must serialize identically whatever order the query returns, or the
-fleet gets re-pushed over row order. Order means nothing on the wire; it exists for the hash.
+Each builder sorts its records before it hashes them. See [Constraints](#constraints).
+
+## Redis keys
 
 | Redis key | Written by | Holds |
 |---|---|---|
-| `key:<sha256(secret)>` | state push (keys) + the agent | the whole policy: `team`, `group` (comma list: its team's groups of its geography, and its own), `allow`/`deny` (its team's rows that reach its geography; a model of ours reaches every geography), `geography`, `budget` (its cap) and `budget_window`; the agent's own `spent:<YYYY-MM>`, this month's spend |
-| `team:<Grove Team>` | state push (teams) | what is the team's, read beside each of its keys: `limited`, `log_payloads`, `cap_message`, and its rate limit rows (its Tier's, else the default tier's, else the defaults, with the team's own laid over them; a row at 0 is no limit there) as `limits`, counted per model for the team as a whole, or as `key_limits`, counted under each of its keys on its own with every model together (those rows name no model), by its Tier's Limits Count Per (each scope has its own table of rows) |
-| `model_group:<name>` | state push (groups) | the model grant for everyone in it |
-| `deploy:<model>` | state push (routes) | every placement of one model |
-| `grove:state_hash` | state push | per-section/bucket hashes of what the box holds |
-| `usage:<prefix>:<YYYY-MM-DD>` | the agent | a key's live counters for one UTC day it was served, the `day` its Usage Record carries: `p:<pricing>:<counter>` and `p:<pricing>:cost`, what the pull lands and bills; the `m:<metric>:<model>` fields beside them are the gateway's own and the pull does not read them |
-| `drained:<drain>:<prefix>:<day>`, `drain:unacked` | the agent's drain, or a key push that moves the key's team | a key's day bucket set aside under a drain id (the push stamps its set-aside `team`, the team charged, and Grove lands it there), re-sent until Grove acks that pair; kept for `usage_retention` after |
-| `sticky:<session>` | the agent | session → engine, for prefix-cache reuse |
-| `inflight:<engine>` | the agent | what is running right now |
-| `health:<target>` | the agent | consecutive failures behind passive ejection (60s TTL) |
+| `key:<sha256(secret)>` | State push (keys) and pathway | The policy of one key, and its spend counter. See [Key record](#key-record). |
+| `team:<Grove Team>` | State push (teams) | What belongs to the team: its settings and its rate limit rows. See [Team record](#team-record). |
+| `model_group:<name>` | State push (groups) | The model grant for everyone in the group: `models`, a comma list of model keys. |
+| `deploy:<model>` | State push (routes) | The route rows of one model key. See [Route table of a gateway](#route-table-of-a-gateway). |
+| `grove:state_hash` | State push | The hashes of what the box holds, per section and bucket. |
+| `usage:<prefix>:<YYYY-MM-DD>` | pathway | The live counters of one key for one UTC day. See [Usage buckets](#usage-buckets). |
+| `drained:<drain>:<prefix>:<day>`, `drain:unacked` | pathway | One day bucket of a key, set aside under a drain id, and the set of the buckets that Grove has not acknowledged. See [Drained buckets](#drained-buckets). |
+| `sticky:<session>` | pathway | The engine that a session maps to, for prefix-cache reuse. |
+| `inflight:<engine url>` | pathway | The requests that run on one engine URL at this moment. |
+| `health:<target>` | pathway | The consecutive failures behind passive ejection. The TTL is 60 seconds. |
+| `pk:<key id>` | pathway | The counters of one provider key. See [Provider key counters](#provider-key-counters). |
+| `lim:<holder>:<metric>:<window>:<bucket>` | pathway | One rate limit counter. `<holder>` is `team:<team>:<model>` or `key:<prefix>`. |
+| `adjust:<id>` | pathway | The mark of a spend adjustment that the store applied. pathway keeps it for 7 days. |
 
-Access is pushed as **two** records: a group edit is one record however many members, and the key
-carries everything else — the agent resolves the two at request time, unioning every group the key
-names before applying its allow/deny. The policy is the team's (`Grove Team.model_groups`, `allow`,
-`deny`; a key is revoked and minted again at will, the team is not), and a key's record carries the
-slice that reaches its geography: a Model Group and a vendor's doc are one geography's, a model of
-ours is every key's. A key may add groups of its own on top of the team's (`Grove API Key.model_groups`,
-`provision_key(model_groups=)`): a product's trial catalog, cleared at a hand-over. The team is not a
-record on the box: what is the team's (its models, payload
-logging, suspension) is stamped on each of its keys, so a team edit is one record per key.
+### Key record
 
-A model id is always `<provider>/<name>` (`frappe/qwen3.5-4b`) — the Model's **key**, not its doc
-name, which is a hash; `<name>` is a Model ID record, one per id whoever serves it. One key, one
-route key, one grant — the bare form was deliberately broken,
-because routing keys on `deploy:<key>` while access is matched against the string the caller *sent*,
-so a route key with no matching grant is a 403 before routing is ever consulted. A key may be several
-docs, one per provider record: `openai/gpt-5` under the `in` record and under the `eu` record are two
-Models, each with its own upstream id and pricing, and a gateway's table carries only its own
-geography's. A Link (pricing, replica, grant row) names a doc; everything on the wire — routes,
-grants, usage buckets, `available_models` — names the key. A grant row names a doc: a vendor's reaches
-the id for the team's keys in that doc's geography, ours for every key; availability is by geography.
+`key:<sha256(secret)>` holds the policy of one key. Grove pushes only the keys whose status is `active`. A revoked key is absent from its bucket, so the push deletes its record. Grove sends these fields:
 
-What a model takes and gives is two multi-selects on the Model, **Input Modalities** and **Output
-Modalities**, each a list of `Modality` records (`Text`, `Image`, `Audio`, `Video`, `File`; `Text`,
-`Image`, `Embeddings`, `Transcription` for a speech-to-text model's transcript), each marked as an
-input, an output or both, seeded from the catalog. A record's name starts with a capital, however
-it was typed; the gateway, the engine and `available_models` get it lowercased (`text`). A list
-left blank is `Text`.
-There is no single `modality` word any more: everything that read it reads the lists. Every row of
-`deploy:<key>` carries both as `input_modalities` and `output_modalities`; the gateway reads which
-surfaces the model answers on off the outputs (`text` for chat, `embeddings` for `/v1/embeddings`,
-`transcription` for `/v1/audio`); the inputs it only carries. `available_models` answers
-the two lists per model, the Model ID's `display_name` and the provider's `provider_display_name`
-(the id and the name when blank) for a dashboard to show,
-and whether its provider keeps nothing of a request (`zero_data_retention`, the Self Hosted one
-always). An engine we launch is `--language-model-only` when it is text in and
-text out, and a pooling model (`--runner pooling`) when it gives `embeddings`. A vendor's embedding
-model answers on `/openai` alone and is priced on `prompt_tokens` alone — the only counter its
-usage carries.
+- `status`: always `active`.
+- `prefix`: the name of the Grove API Key. The usage buckets carry it.
+- `team`
+- `group`: a comma list. It holds the groups of the key's team and the key's own groups, and of both only the groups that are in the key's geography.
+- `allow` and `deny`: the model keys of the Allow and Deny rows of the key's team that reach the key's geography. A self-hosted model is a model that Grove's own engines serve. It reaches every geography.
+- `geography`
+- `budget`: the cap of the key, in nano-USD.
+- `budget_window`: `total` if the **Key Cap Window** of the team is Total. If not, `month`.
 
-The provider is not only a prefix. Give a `Model Provider` a Base URL and a key and its published
-models route straight to that vendor — a `kind: "provider"` row naming the provider as the placement,
-with no deployment, no pod and no capacity of ours to divide. The record's enabled `Model Provider Key`
-documents used for API calls ride the row as `credentials` (`[{id, secret}]`, the id being the key's name, oldest
-first) with the record's **Key Selection** (`round_robin`); `internal_key` stays blank on a provider row and is the
-single-key spelling only an engine row uses. The row also carries `denied_tools`: every `Denied Tool`
-row under the vendor's Provider Name, sorted — a `tools[].type` or a top-level request field the
-vendor would run on its own side and bill outside the token counts, which nothing meters. The gateway
-answers a request that names one with a 400 before the dial (`route`, from the client's own bytes),
-so a search or a code run never reaches the vendor. One doctype for all geographies, keyed by the
-name and not by a Model Provider link, because the list is the vendor's. Always written, so a row
-deleted here is a change the next tick pushes; delete the row once a tool is priced, and drop it from
-the catalog too or the next migrate puts it back. The gateway takes the keys in turn — one cursor per
-vendor across all its models, so the limits the keys share are drawn on evenly — swaps a key the
-vendor answers 429 for the next (each tried once, then once more round), skips one answering
-401/402/403 for the rest of that request — an exhausted account reported under a 400 or 429
-(Anthropic's "credit balance", OpenAI's `insufficient_quota`) counts as the 402 it is — and answers
-such a refusal with its own 502 `upstream unavailable` — neither the vendor's words nor which
-refusal it was, both of which go to its error log. It counts what every key answered: `requests`, `ok`, `rate_limited`, `unauthorized`, `unpaid`,
-`forbidden` (`rejected` is those three together), `failed` (a 5xx, no status at all, or a good answer the vendor
-began and did not finish), `last_used`, `last_rate_limited`. A hop the client left before the vendor answered is
-counted nowhere (the access line has it); one it left in the middle of an answer counts as that answer. Every 6
-hours `grove.pathway.key_stats.pull_all` reads them off every store into **Provider Key Stats**, one row
-per key per store with what it answered since the pull before, in one `stats` JSON field (the
-`last_*` seconds as site time; a key the store did not dial leaves no row). The gateway clears the
-counters as it answers, so a pull that does not land loses those 6 hours. Kept 90 days.
-**Fetch Models** asks the vendor's `/v1/models` on one front — the OpenAI one with a Bearer when set
-(a dual vendor's Anthropic shim, DeepSeek's, has no list), else Anthropic's with `x-api-key` and the
-version header, paged with `after_id` — hides what the record already holds, then asks for our id
-for each ticked one — a Model ID, prefilled with the vendor's slug, picked from the site's or typed
-new and made — and adds them as unpublished Models, the vendor's spelling kept as `Upstream Model ID`
-where ours differs (`org/Model` → `org-model`).
-What the vendor is *asked* for is the route's `upstream_model`, which the control plane computes in
-one place (`_upstream_model`):
+pathway writes one field of its own: the spend counter. It is `spent:<YYYY-MM>`, the spend of this month. For a key with `budget_window` `total`, it is `spent:total`. A push never clears it.
 
-| | sent upstream |
+### Team record
+
+`team:<Grove Team>` holds what belongs to the team. pathway reads it beside each key of the team. It has these fields:
+
+- `limited`: the **Suspended** value of the team.
+- `log_payloads`
+- `cap_message`
+- `limits` and `key_limits`: the rate limit rows of the team. Grove fills one of them and sends the other one blank.
+
+Grove takes the base rows from one source:
+
+1. The Tier of the team.
+2. If the team has no Tier, the **Default Tier** of Grove Settings.
+3. If there is no default tier, `DEFAULT_LIMITS` in `access.py`: 20 requests per minute and 100,000 total tokens per minute.
+
+Grove then lays the team's own rows over the base rows. A team row replaces the base row that has the same model, metric and window. A row with the value 0 means no limit for that row.
+
+A gateway gets only the rows that reach its Geography. A row with no model, or with a self-hosted model, reaches every Geography. A row with a vendor model reaches the Geography of that Model doc.
+
+Each row goes out as `metric:window:value`, with `:<model key>` after it if the row names a model. The rows are a comma list.
+
+The rows go out as `limits` or as `key_limits`. The **Limits Count Per** field of the Tier selects which one. Each scope has its own table of rows. With no tier, the rows go out as `limits`.
+
+| Field | How pathway counts |
 |---|---|
-| `Upstream Model ID` set on the Model | that string, whatever the route kind — the only thing that reaches a container image advertising its own name |
-| a vendor, no override | the bare id (`claude-4-5`) — our namespace is not theirs |
-| anything we run | **nothing** — blank, because the engine's `--served-model-name` IS the full Grove id |
+| `limits` | Per model, for the team as a whole. |
+| `key_limits` | Under each key of the team on its own, with every model together. These rows name no model. |
 
-Access, routing, metering and `/v1/models` all key on the id the caller sent, so the rewrite never
-desyncs a grant from a route, and usage lands against the Grove model whatever the vendor calls it.
+### Usage buckets
+
+`usage:<prefix>:<YYYY-MM-DD>` holds the live counters of one key for one UTC day on which pathway served the key. This day is the `day` that the Usage Record of the key carries.
+
+| Field | Use |
+|---|---|
+| `request_count` | The usage pull reads it as the number of requests of the key. |
+| `p:<pricing>:<counter>` and `p:<pricing>:cost` | The usage pull records and bills these fields. `<pricing>` is the name of the Model Pricing that the gateway charged. |
+| `team` | The team that the key record named when pathway counted the requests. See [Drained buckets](#drained-buckets). |
+| Every other field | Flat counters of the gateway, such as `total_tokens`, `cost`, `key_spent` and `key_balance`. The usage pull does not read them. |
+
+### Drained buckets
+
+`drained:<drain>:<prefix>:<day>` holds one day bucket of a key, set aside under a drain id. `drain:unacked` is the set of the pairs of drain id and bucket that Grove has not acknowledged. pathway sets a bucket aside in 2 cases:
+
+- A usage drain (`GET usage`). pathway sets every live bucket aside under one new drain id.
+- The first request that pathway counts for a key after a push moved the key to another team. pathway sets the old bucket aside under a drain id of its own. Then it starts a new bucket that carries the new `team`. The push itself writes only the key record.
+
+Every bucket carries `team`, and Grove records the usage of a bucket under that team.
+
+pathway sends the bucket again until Grove acknowledges that pair of drain id and bucket. After the acknowledgement, pathway keeps the bucket for `usage_retention`.
+
+## Access and models
+
+### Access records
+
+Grove pushes access as 2 records: the group record and the key record.
+
+- An edit of a group changes one record, for any number of members.
+- The key record carries everything else.
+
+pathway resolves the 2 records at request time. It takes the union of every group that the key names. Then it applies the allow and deny rows of the key.
+
+The policy belongs to the team: `Grove Team.model_groups`, `allow`, `deny`. A key can be revoked and minted again at any time. A team cannot.
+
+The record of a key carries the part of the policy that reaches the geography of the key. A Model Group and a Model doc of a vendor each belong to one geography. A self-hosted model belongs to every key.
+
+A key can add groups of its own to the groups of the team. Set them with `Grove API Key.model_groups` or `provision_key(model_groups=)`. An example is the trial catalog of a product. A hand-over of the key clears these groups.
+
+The model policy of the team is not in the team record. Grove stamps it on each key of the team. Thus an edit of the models of a team changes one record per key. The other values of the team (suspension, payload logging, the cap message, the rate limit rows) are in the [Team record](#team-record).
+
+### Model ids
+
+A model id always has the form `<provider>/<name>`, for example `frappe/qwen3.5-4b`. This id is the key of the Model. It is not the doc name of the Model, which is a hash. `<name>` is a Model ID record. There is one Model ID record per id, whichever provider serves it.
+
+A model has one key. The route key and the grant both use that key. The bare form of the id, without the provider, does not work. Routing uses `deploy:<key>`, and pathway matches access against the string that the caller sent. Thus a route key with no matching grant gets a 403 before pathway looks at the routes.
+
+One key can have several Model docs, one per provider record. For example, `openai/gpt-5` under the `in` record and under the `eu` record are 2 Models. Each has its own upstream id and pricing. The table of a gateway carries only the Models of its own geography.
+
+| What | Names |
+|---|---|
+| A Link: pricing, replica, grant row | A doc |
+| Routes, grants, rate limit rows, `available_models` | The key |
+| A usage bucket | The name of the Model Pricing (`p:<pricing>:...`). Grove resolves it to the model key for the Usage Record. |
+
+A grant row names a doc. The doc of a vendor reaches the id for the team's keys in the geography of that doc. A self-hosted doc reaches the id for every key. Availability is by geography.
+
+### Route table of a gateway
+
+`gateway_routes` in `pathway/routes.py` builds the table of one Geography from these sources:
+
+- The Active Model Replicas whose Inference Server is in the Geography. Model Deployment has no geography field.
+- The Running Pods that have a model and an engine URL, only for the **Pod Geography** of Grove Settings.
+- The vendor rows of the Model Providers of the Geography. See [Provider row](#provider-row).
+
+Grove then keeps only the rows of a Model that is **Published** and has an Enabled Model Pricing (`published_routes`). Thus a gateway never holds a route for a model without a price. Each row carries that pricing as `pricing`, with `id`, `rates` and `counters`. The table of an ingress has no such filter and no pricing.
+
+### Modalities
+
+The Model has 2 multi-select fields: **Input Modalities** and **Output Modalities**. Each field is a list of `Modality` records. Each `Modality` record is marked as an input, an output, or both (**Is Input**, **Is Output**). The catalog seeds these records:
+
+| `Modality` | Input | Output |
+|---|---|---|
+| `Text` | Yes | Yes |
+| `Image` | Yes | Yes |
+| `Video` | Yes | No |
+| `File` | Yes | No |
+| `Embeddings` | No | Yes |
+
+The catalog does not seed `Audio` or `Transcription`. An operator adds them for a speech-to-text model. `Transcription` is the transcript of such a model.
+
+The name of a record starts with a capital letter, whatever the operator typed. The gateway, the engine and `available_models` get the name in lowercase (`text`). A blank list means `Text`.
+
+Each row of `deploy:<key>` carries both lists as `input_modalities` and `output_modalities`. The gateway reads the outputs to find the paths that the model answers on. The gateway reads the inputs only for a fallback model. It passes over a fallback that does not take an image or a file that the request carries.
+
+| Output | Paths that need it |
+|---|---|
+| `text` | `/v1/chat/completions`, `/v1/messages` |
+| `embeddings` | `/v1/embeddings` |
+| `transcription` | `/v1/audio/transcriptions`, `/v1/audio/translations` |
+
+The gateway answers 404 on one of these paths if the model does not give the output that the path needs. A row with no output list answers on every path.
+
+`api.catalog.available_models(team, geography)` lists the published models that the policy of the team reaches in the geography. A blank geography means the default geography. The list does not count the own groups of a key. It returns these values for each model:
+
+- `name`: the model key.
+- `model_id`: the id without the provider.
+- `input_modalities` and `output_modalities`.
+- `display_name`: the `display_name` of the Model ID, for a dashboard to show. If it is blank, the value is the id.
+- `provider`: the provider name.
+- `provider_display_name`: for a dashboard to show. If it is blank, the value is the provider name.
+- `zero_data_retention`: whether the provider keeps nothing of a request. The Self Hosted provider always keeps nothing.
+- `geography`: the geography of the provider record.
+- `dialects`: the client surfaces that reach the model, `openai`, `anthropic` or both.
+
+Grove starts a vLLM engine with these flags:
+
+- `--language-model-only`, if the model takes only text and gives only text.
+- `--runner pooling` (a pooling model), if the model gives `embeddings`.
+
+A model that gives no text answers only on `/openai` (`get_dialects` in `pathway/routes.py`). The catalog prices the 2 embedding models of OpenAI on `prompt_tokens` only.
+
+## Vendor routes
+
+### Provider row
+
+The provider is more than a prefix of the model id. Grove can dial a `Model Provider` that has a base URL and at least one enabled key for API calls. The base URL is the **OpenAI Base URL**, the **Anthropic Base URL**, or both. The models of such a record that are Published and have an Enabled Model Pricing route directly to that vendor. The route is a `kind: "provider"` row, and `vendor` on the row is the provider name. Grove writes one row per model for each base URL that is set, with `dialect` `openai` or `anthropic`. The row has no placement of Grove: `deployment` and `server` are blank, and `capacity` is 0.
+
+The row carries these values:
+
+- `engine_url`: the base URL of that front.
+- `credentials`: the enabled `Model Provider Key` documents of the record whose `used_for` is not `Billing`, as `[{id, secret}]`. The id is the name of the key. The oldest key is first.
+- The **Key Selection** of the record (`round_robin`).
+- `internal_key`: blank on a provider row. It is the single-key form, and only an engine row uses it.
+- `headers`: the **Extra Headers** rows of the record.
+- `upstream_model`. See [Upstream model id](#upstream-model-id).
+- `denied_tools`: every `Denied Tool` row under the **Provider Name** of the vendor, sorted. See [Denied tools](#denied-tools).
+
+### Denied tools
+
+A `Denied Tool` row names a `tools[].type` or a top-level request field. The vendor would run that tool on its own side and bill it outside the token counts. Nothing meters such a charge.
+
+If a request names a denied tool, the gateway answers 400 before it dials the vendor. The `route` stage makes this check on the bytes that the client sent. Thus a search or a code run never reaches the vendor.
+
+`Denied Tool` is one doctype for all geographies. Its key is the **Provider Name**, not a Model Provider link, because the list belongs to the vendor.
+
+Grove always writes `denied_tools` on the row. Thus a deleted `Denied Tool` row is a change that the next projection run pushes.
+
+When a tool gets a price, do these steps:
+
+1. Delete its `Denied Tool` row.
+2. Remove it from the catalog. If you do not, the next migrate inserts the row again.
+
+[Denied tools in the catalog](#denied-tools-in-the-catalog) says which tools the catalog lists.
+
+### Provider keys
+
+The gateway uses the keys in turn. Each gateway process has one cursor per list of keys, and every model of one Model Provider record carries the same list. Thus requests draw evenly on the limits that the keys share.
+
+| Vendor answer | Gateway action |
+|---|---|
+| A rate limit (429) | It uses the next key. It tries each key once, then goes around the keys one more time. |
+| A rejected key (401), an exhausted account (402), or a refusal of the model or the region (403) | It skips that key for the rest of the request. |
+
+An exhausted account that the vendor reports under a 400 or a 429 counts as a 402. Examples are the "credit balance" message of Anthropic and `insufficient_quota` of OpenAI.
+
+If no key is left, the gateway looks at the last refusal. For a rejected key or an exhausted account, it answers with its own 502 `upstream unavailable`. The client gets neither the words of the vendor nor which refusal it was. Both go to the error log of the gateway. The gateway relays a refusal of the model or the region as the vendor sent it.
+
+### Provider key counters
+
+The gateway counts what each key answered in these counters: `requests`, `ok`, `rate_limited`, `unauthorized`, `unpaid`, `forbidden`, `rejected`, `failed`, `last_used`, `last_rate_limited`.
+
+- `rejected` is `unauthorized`, `unpaid` and `forbidden` together.
+- `failed` counts a 5xx, no status at all, or a good answer that the vendor started and did not finish.
+- If the client leaves before the vendor answers, the gateway counts the hop nowhere. The access line has it.
+- If the client leaves in the middle of an answer, the gateway counts the hop as that answer.
+
+### Provider Key Stats
+
+Every 6 hours `grove.pathway.key_stats.pull_all` reads the counters from every store into Provider Key Stats. It writes one row per key per store. The row holds what the key answered since the previous pull, in one `stats` JSON field. The `last_*` seconds are stored as site time. A key that the store did not dial leaves no row.
+
+The gateway clears the counters when it answers the pull. Thus a pull that Grove does not record loses those 6 hours of counters. Nothing deletes the rows. See [Log retention](#log-retention).
+
+### Fetch Models
+
+**Fetch Models** adds the models of a vendor as unpublished Models:
+
+1. Grove asks `/v1/models` of the vendor on one front. If the **OpenAI Base URL** is set, Grove asks it with a Bearer token. If not, Grove asks the Anthropic front with `x-api-key` and `anthropic-version`, in pages of up to 1,000 that continue with `after_id`.
+2. The dialog lists only the models that the record does not hold.
+3. The operator ticks models. For each ticked model, the dialog asks for the Grove id, which is a Model ID. The field is prefilled with the id of the vendor, with each `/` replaced by `-`. The operator picks a Model ID of the site, or types a new one, which Grove creates.
+4. Grove adds the ticked models as unpublished Models. If the Grove id differs from the spelling of the vendor, Grove keeps that spelling as `Upstream Model ID`. For example, `org/Model` becomes `org-model`.
+
+Grove asks only one front because the Anthropic shim of a dual vendor, such as DeepSeek, has no list.
+
+### Upstream model id
+
+The model name that pathway asks the upstream for is the `upstream_model` of the route. Grove computes it in one place (`upstream_model` in `pathway/routes.py`):
+
+| Case | Sent upstream |
+|---|---|
+| `Upstream Model ID` is set on the Model | That string, for every route kind. It is the only thing that reaches a container image that advertises its own name. |
+| A vendor, with no override | The bare id (`claude-4-5`), because the namespace of Grove is not the namespace of the vendor. |
+| A self-hosted model | Nothing. The value is blank, because the `--served-model-name` of the engine is the full Grove id. |
+
+Access, routing, metering and `/v1/models` all use the id that the caller sent. Thus the rewrite never separates a grant from a route. Usage is recorded against the Grove model, whatever name the vendor uses.
 
 ## Prices and caps
 
-Live in [`billing/`](billing/README.md): the counter table, sell prices, the monthly caps, what a
-drain is audited for, the Revenue report, and the Vendor Reconciliation report that sets what Grove
-charged beside what the vendor billed.
+These topics are in [`billing/`](billing/README.md):
+
+- The counter table.
+- The sell prices.
+- The monthly caps.
+- What Grove audits in a usage drain.
+- The Revenue report.
+- The Vendor Reconciliation report, which sets what Grove charged beside what the vendor billed.
 
 ## The catalog (`catalog/`)
 
-Providers, vendor models and their prices, and the tier ladder with its rate limits, ship in `catalog/catalog.json`, not in `fixtures/`: a
-migrate deletes and re-inserts every fixture doc, which wipes its API key and resets what the
-operator set. The file is authored, not dumped from a site: the counter table, `Main`, and the
-vendors we sell — openai (`gpt-6-luna`, `gpt-6-sol`), anthropic (`claude-sonnet-5-5`), baseten
-(`deepseek-v4.1-flash`), morph (`glm-5.3-flash`, `deepseek-v4.1-flash-1017`, `ergo`) and deepseek's own front
-(no model of its own yet) — at the vendors' list prices (2026-10-03, Morph's 2026-12-02) — and the
-fleet skeleton: the `aws` account and `ap-south-1`. A provider entry carries its `display_name` and
-its `extra_headers` rows; a model entry its Model ID's `display_name`, which fills a blank one and
-never overwrites what an operator set. Before a vendor or a model is added, walk
-[`docs/provider_onboarding_checklist.md`](../docs/provider_onboarding_checklist.md).
+`catalog/catalog.json` holds the providers, the vendor models and their prices, and the tier ladder with its rate limits. These records are not in `fixtures/`. A migrate deletes every fixture doc and inserts it again. That removes the API key of the doc and resets what the operator set.
 
-- `seed.insert_missing()` runs after install and after every migrate. It inserts a geography,
-  cloud account (keyless, for the operator to fill), region or model the site has no doc
-  named for, a provider the site has no record named for in any geography, and a `Denied Tool`
-  pair the site lacks, and a tier the site has none named for (`insert_tier`, after the models so
-  a row's model key can be checked). It never deletes and never updates: what a site holds is
-  the operator's.
-- `denied_tools` is what a vendor bills outside the token counts, and only that: Anthropic's web
-  search ($10 per 1,000 searches) and code execution (container hours), OpenAI's `web_search_options`
-  and the Responses API's priced hosted tools (web search, file search, code interpreter, image
-  generation). A server tool priced in tokens alone — Anthropic's web fetch, tool search and MCP
-  connector, OpenAI's `mcp` — is not listed and goes through; so does a client-run tool. DeepSeek's
-  Anthropic front runs web search (probed 2026-10-09: `server_tool_use` blocks came back) and its
-  price list names no rate for it, and Baseten charges for its tools, so both carry the two web
-  search types.
-- A geography lands with `endpoint` and `fleet_zone` blank, for the operator to fill, and is the
-  default only when the site has none. Until then a box in it serves :80 in the clear and
-  `api.keys.provision_key` refuses it.
-- A model group the site has no doc named for lands with the models the file lists for it, by key,
-  in the geography those models landed in, and is that geography's default only when it has none.
-  The file ships one, `catalog`, granting every model in it. A model added to the file later does
-  not join a group the site already holds.
-- Pricing is loaded per model, by hand: **Load Pricing** on the Model form (`Model.load_pricing`)
-  inserts the catalog's rates as a Disabled `Model Pricing`. Shown while the catalog prices the
-  model and no pricing names it. Enabling and publishing stay the operator's call.
-- `bench --site <site> execute grove.catalog.export.write` rewrites the file from the site: every
-  provider once (no API key, a vendor's geography set to `Main`), every denied tool, vendor models only,
-  each with the rows of its Enabled pricing, the one geography `Main`, every cloud account's type
-  (no key), every region, every tier with its spend limit and rows, and every model group with the exported models it grants (no `is_default`, no geography).
+### Catalog files
 
-## Scheduled jobs (`hooks.py`)
+| File | Content |
+|---|---|
+| `catalog.json` | The records that a site starts with. See [Content of the file](#content-of-the-file). It holds no secret and no `published` value. |
+| `seed.insert_missing` | Inserts what the site does not have. It runs after install and after every migrate. See [Seed](#seed). |
+| `export.write` | Rewrites the file from a site. You run it by hand. See [Export](#export). |
+
+### Content of the file
+
+The file holds:
+
+- The counter table.
+- The `Modality` records.
+- The geography `Main`.
+- The provider records: the vendors that Grove sells, and the Self Hosted provider `frappe`.
+- The vendor models with their rates.
+- The fleet skeleton: the `aws` account and `ap-south-1`.
+- The denied tools of each vendor.
+- The model group `catalog`.
+- The tiers with their rate limits, and the default tier.
+
+The vendors and their models are:
+
+| Vendor | Models |
+|---|---|
+| openai | `gpt-6-luna`, `gpt-6-sol`, `text-embedding-3-small`, `text-embedding-3-large` |
+| anthropic | `claude-sonnet-5-5` |
+| baseten | `deepseek-v4.1-flash` |
+| morph | `glm-5.3-flash`, `deepseek-v4.1-flash-1017`, `ergo` |
+| deepseek, its own front | No model of its own yet. |
+| frappe (Self Hosted) | No model in the file. |
+
+A provider entry carries its `display_name`, its base URLs and its `extra_headers` rows. A model entry carries the `display_name` of its Model ID. This value fills a blank `display_name` and never overwrites what an operator set.
+
+Before you add a vendor or a model, go through [`docs/provider_onboarding_checklist.md`](../docs/provider_onboarding_checklist.md).
+
+### Seed
+
+`seed.insert_missing()` runs after install and after every migrate. It inserts only what the site does not have:
+
+| Record | Inserted when |
+|---|---|
+| Usage Counter | The site has no counter with that `counter_name`. |
+| `Modality`, Geography, cloud account, region | The site has no doc with that name. The cloud account has no key, and the operator fills it. |
+| Provider | The site has no record with that `provider_name` in any geography. |
+| `Denied Tool` pair | The site does not have the pair. |
+| Model | The site has no Model with that provider record and Model ID. See [Seeded models](#seeded-models). |
+| Model Group | The site has no group with that name. See [Seeded model groups](#seeded-model-groups). |
+| Tier | The site has no tier with that name. `insert_tier` runs after the models, so that it can resolve the model key of a row. |
+| **Default Tier** in Grove Settings | The field is blank. |
+
+The seed never deletes. It fills only 2 blank values: the **Default Tier**, and the `display_name` of a Model ID. It changes nothing else that a site holds, because that belongs to the operator.
+
+### Seeded models
+
+The seed inserts a model under the provider record of the geography that the provider entry names. If the entry names no geography, that is the default geography. If the site has no record of the provider there and has exactly one record of that provider, the seed uses that record. If the site has several records and none there, the seed stops with an error.
+
+### Denied tools in the catalog
+
+`denied_tools` lists what a vendor bills outside the token counts, and only that:
+
+| Vendor | Listed |
+|---|---|
+| anthropic | Web search: `web_search_20250305`, `web_search_20260209`. Code execution: 4 `code_execution_<date>` versions. |
+| openai | `web_search_options`, `web_search`, `web_search_preview`, `file_search`, `code_interpreter`, `image_generation`. |
+| deepseek, baseten | The 2 web search types of Anthropic. |
+| morph | Nothing. |
+
+A server tool that is priced in tokens alone is not listed, and the gateway lets it through. Examples are the web fetch, tool search and MCP connector of Anthropic, and the `mcp` of OpenAI. A tool that the client runs also goes through.
+
+DeepSeek and Baseten carry the 2 web search types for these reasons:
+
+- The Anthropic front of DeepSeek runs web search. A probe on 2026-10-09 got `server_tool_use` blocks back. The price list of DeepSeek names no rate for it.
+- Baseten charges for its tools.
+
+[Denied tools](#denied-tools) says what the gateway does with the list.
+
+### Seeded geographies
+
+The seed inserts a geography with `endpoint` and `fleet_zone` blank, for the operator to fill. The geography is the default only if the site has no default. Until the operator fills the fields, a box in the geography serves port 80 without encryption. `api.keys.provision_key` refuses the geography until then.
+
+### Seeded model groups
+
+If the site has no doc with the name of a model group, the seed inserts the group. The group gets the models that the file lists for it, by key. It is in the geography where those models were inserted. It is the default group of that geography only if the geography has none.
+
+The file has one group, `catalog`. It grants 8 of the 9 models in the file. The model that it does not grant is `morph/deepseek-v4.1-flash-1017`. A model that you add to the file later does not join a group that the site already holds.
+
+### Pricing from the catalog
+
+The operator loads pricing for each model by hand. **Load Pricing** on the Model form (`Model.load_pricing`) inserts the rates of the catalog as a Disabled `Model Pricing`. The button shows while the catalog prices the model and no pricing names the model. The operator decides when to enable the pricing and when to publish the model.
+
+### Export
+
+Run `bench --site <site> execute grove.catalog.export.write` to rewrite the file from the site. The file then holds:
+
+- The counter table and the `Modality` records.
+- Every provider once per provider name, with no API key. The geography of a vendor is set to `Main`.
+- Every denied tool.
+- Vendor models only, one entry per model key, each with the rows of its Enabled pricing. An entry never has a `published` value.
+- The one geography `Main`.
+- The name and the type of every cloud account, with no key.
+- Every region, moved to `Main`.
+- Every tier, with its spend limit, its **Limits Count Per** value and its rows.
+- The default tier.
+- Every model group, with the exported models that it grants. A group has no `is_default` and no geography.
+
+If the site holds one model key in several geographies, the file gets the doc of the default geography.
+
+## Layout
+
+| File or folder | Owns |
+|---|---|
+| `pathway/run.py` | `Target` and `SyncRun`, which every run shares. Every path that reaches a box goes through this file. See [Sync runs](#sync-runs). |
+| `hooks.py` | The scheduled jobs, the `auth_hooks` entry, the seed after install and after migrate, and the log retention. See [Scheduled jobs](#scheduled-jobs). |
+| `pathway/projection.py` | `Projection`: every push to every box. If a push left no Pathway Sync row, the push did not happen. |
+| `pathway/usage.py` | `Usage` reads the usage drain of each store and writes one Usage Record per key, per usage drain and per UTC day. See [Usage pull](#usage-pull). |
+| `pathway/reconcile.py` | `Reconciler` writes the Usage Records of one team for one usage drain and one UTC day, and audits the charge of the gateway. |
+| `pathway/key_stats.py` | `KeyStats` reads the provider key counters of each store into Provider Key Stats. See [Provider Key Stats](#provider-key-stats). |
+| `pathway/data_models.py` | The types of a usage pull answer: `Drain`, `DrainAnswer`. |
+| `billing/` | Its own Frappe module: usage counters, sell prices, monthly caps, usage records, the Revenue report and the Vendor Reconciliation report. See [`billing/README.md`](billing/README.md). |
+| `infrastructure/` | Its own Frappe module: machines, servers, networks, geographies, and what builds and changes a box (provider clients, plays, certificates, datum tokens, resizes). See [`infrastructure/README.md`](infrastructure/README.md). |
+| `catalog/` | What a site starts with. See [The catalog (`catalog/`)](#the-catalog-catalog). |
+| `pathway/snapshot.py` | The desired state that Grove pushes to a box, and the hash gate that decides which sections go. |
+| `pathway/routes.py` | The `deploy:<model>` tables. A gateway gets the table of its Geography. An ingress gets the table of the boxes that it owns. |
+| `access.py` | The model grants and the rate limit rows of a team, as the push carries them. `get_reachable_models` lists what a team can call. |
+| `grove/doctype/` | The doctypes of the Grove module: teams, keys, models, providers, tiers, sync logs. See [`grove/doctype/README.md`](grove/doctype/README.md). |
+| `placement/` | The choice of a box and its GPUs for a replica. See [`placement/README.md`](placement/README.md). |
+| `playbooks/` | The Ansible plays and roles that build a box. See [`playbooks/README.md`](playbooks/README.md). |
+| `serving/` | One class per engine kind: what starts the engine, what environment it needs, and what proves that it serves. See [`serving/README.md`](serving/README.md). |
+| `naming.py` | The name of a Machine and its `short_name`. See [Machine names](#machine-names). |
+| `monitoring.py` | The scrape targets that a Monitoring Agent pulls. |
+| `log_relay.py` | The stream of an engine log onto an open form. |
+| `failure.py` | `@reports_failure`: a long job that dies reports the error on its doc and raises it again. With `mark_broken=True`, it also sets the status Broken on a doc that is Installing or Provisioning. |
+| `notifications.py` | What Desk counts as open for a doctype. |
+| `api/` | The whitelisted endpoints that the control clients (Central, Press) call. See [Control client API](#control-client-api). |
+| `auth.py` | `hook` keeps every signed-in caller that is not an operator inside `/api/method/grove.api.`. See [Site access](#site-access). |
+| `grove/page/usage/` | The Usage page (`/app/usage`, System Manager). See [Usage page](#usage-page). |
+| `utils.py` | Small helpers: slugs, playbook paths, checks of labels and hostnames, UTC dates. |
+| `public/js/` | Form scripts that several doctypes share, such as the maintenance buttons. |
+| `fixtures/` | One fixture: the Role `Grove Control`. |
+| `patches/` | Data patches. |
+| `tests/` | Tests that are not about one doctype. See [`tests/README.md`](tests/README.md). |
+
+### Machine names
+
+`naming.py` gives a Machine the name `<prefix><n>-<region>.<geography zone>`, for example `gw2-ap-south-1.local.frappe.dev`. The **Machine Type** selects the prefix: `gw`, `ing`, `inf`, `mon` or `store`. The number comes from a series per prefix and region that never uses a number again. The server doc of the Machine takes the same name.
+
+If the Geography of the Region has no `fleet_zone`, the name has no domain.
+
+The `short_name` of a Machine is the first label of its name. It is the DNS label under the zone. Grove also passes it to the plays as `gateway_id` or `ingress_id`, and a route row for an ingress carries it as `deployment` and `server`.
+
+### Control client API
+
+`api/` holds the whitelisted endpoints that the control clients (Central, Press) call. There is one module per subject:
+
+| Module | Subject |
+|---|---|
+| `control` | Enrollment |
+| `teams` | Teams |
+| `keys` | Keys |
+| `catalog` | Geographies, models |
+| `usage` | Usage, figures, pulls |
+
+Each endpoint has 2 gates. Neither gate replaces the other.
+
+1. `control.for_control_clients` checks the role.
+2. Grove checks what the endpoint gives out or changes against the doc permissions of the caller. It uses `frappe.get_list`, a load with `check_permission`, or a plain save. The check runs before the endpoint reads a cache, sums in SQL, asks a store, or writes without a save.
+
+`tests/test_api_permissions.py` tests each gate with the other gate off.
+
+`create_control_client_key` has only the role gate, because it touches only the User of the caller.
+
+A control client reaches these endpoints and nothing else on the site. See [Site access](#site-access).
+
+What belongs to one client only is not code in Grove. Examples are the trial policy of Press and the pool of pre-minted trial keys of Central. The client sends it with each mint (`keys.provision_key`): the title, the geography, the cap, the expiry, and the model groups of the key. `provision_key` has no parameter for **Expiry From First Use**.
+
+The endpoints that change keys refuse a suspended team: `provision_key`, `update_key`, `update_caps`, `revoke_key` and `revoke_keys`. `transfer_key` does not have this check.
+
+`keys.transfer_key` gives the key of a trial to the team that converted. For what moves, see [Transfer](grove/doctype/README.md#transfer) in `grove/doctype/README.md`.
+
+### Site access
+
+`hook` in `auth.py` is an `auth_hooks` entry. Only an operator has full access to the site.
+
+| Caller | Access |
+|---|---|
+| An operator (System Manager) | The whole site. |
+| Every other signed-in caller: a control client, or a user with any other role or no role | Only the paths under `/api/method/grove.api.`. Grove refuses every other path. |
+| A guest | Frappe decides. Frappe serves a guest only what is whitelisted for guests. |
+
+The reason for the hook is that Frappe lets any signed-in user call everything that is whitelisted. The hook keeps these for operators: the whitelisted methods of Grove itself, `/api/resource`, `frappe.client`, Desk buttons and pages.
+
+The control role has write permission on `Grove Team` and `Grove API Key` so that the endpoints run under permission checks. No endpoint writes a field that belongs to the operator (`suspended_at_grove`), so the field stays out of the reach of a client.
+
+Grove whitelists these calls for guests: `control.create_control_client` (enrollment), `teams.team_webhook` (it checks its own HMAC signature), and `monitoring.targets` (it checks its own token). A test fixes this list.
+
+### Usage page
+
+The Usage page is at `/app/usage` and needs the System Manager role. It shows:
+
+- The usage of the whole fleet by team, key and model over a window.
+- Each team against its tier.
+- Each key against its cap. The figure is the spend of this UTC month. For a key of a Total team, it is the spend since the mint, as far back as the Usage Records go.
+- Each gateway with its row in the last projection run and in the last usage pull, and the state of the 2 pause switches.
+- The counters of every vendor key, under their requests per UTC day of the pull. The requests are stacked by outcome, key or provider.
+
+The page reads all of this from `money_rows`, `key_rows`, `month_spent_by`, Pathway Sync and Provider Key Stats. Only **Gateway check** dials the boxes (`peek` in `usage.py`, which calls `pathway.usage.peek_team`), and only when the operator clicks the button. It sets what the boxes count for each key of one team beside what the Usage Records of Grove hold.
+
+The page is a Frappe UI page (`"type": "Frappe UI"` in `usage.json`). `usage.vue` is beside `usage.json`, and `bench build` builds it. The reads are in `usage.py`, and each read needs the System Manager role.
+
+The pickers of the page are frappe-ui Selects that use one `filter_options` read. They are not Links that search, because the Combobox of frappe-ui closes when an option gets focus inside a shadow root.
+
+The Grove Team form and the Grove API Key form link to the page with a filter.
+
+## Operation
+
+### Scheduled jobs
+
+`hooks.py` schedules these jobs:
 
 | When | Job | Note |
 |---|---|---|
-| `*/1` | `pathway.projection.sync_projection` | stamp-bounded and hash-gated: rebuilds only the team and key buckets a save moved since the stores' `last_synced_at`, reads every box's hashes, pushes each box only what it does not already hold; a fleet in sync logs nothing and builds no key record. Also sends each store the spend adjustments it is owed (Pending `Gateway Spend Adjustment` rows) |
-| `*/5` | `cloud_provider.reconcile.sync_all` | the provider owns whether a pod is up; this closes the drift |
-| `0 */6` | `pathway.key_stats.pull_all` | one Provider Key Stats row per key per store: what it answered since the last pull, cleared on the gateway as it is read |
-| hourly | `pathway.usage.pull_all` | a store is drained once, through its first writer that answers; recorded, billed, then what landed is acked. A failed pull loses nothing: the box re-sends every unacked pair. Also Gateway Server → **Pull Usage**, Stuck Usage → **Pull Now**, and `api.usage.pull_usage(team)` for one team, which answers its `figures` afresh (2 an hour per team, counted in the site cache; the rest are not limited) |
-| `*/5` | `gateway_store.backup_all` | one `redis-cli --rdb` snapshot per Active store, over SSH, into its Geography's backup bucket (Store Backups tab) under `gateway-store/<store>/<utc stamp>.rdb`, the doc's Last Backup Key pointing at it; nothing loads one back yet (the restore is to be redrafted), so a lost disk still costs the usage since the last pull and every key's spend counter. Skipped in a Geography with no backup bucket; prune with a bucket lifecycle rule |
-| hourly | `grove_api_key.revoke_expired` | every live key past its `expires_at` (its rule counted from the mint, or from its first usage record when it was minted to expire from first use) is revoked; the next tick prunes it off the boxes |
-| hourly | `tls.renew_fleet_certificate`, `cloud_provider.schedule.run_due_pods` | renew runs certbot only when it says the certificate is due, and pushes only when the certificate changed |
-| hourly | `datum.refresh_tokens` | re-runs `vector.yml` on every Active Gateway Server, Store and Ingress Server with `is_vector_setup` whose `datum_token_expires_at` (Central's `expires_in` at the mint; blank is unknown) is within a day, so the datum token Vector pushes with (Central-signed, no revocation) is minted again before it runs out; one job per box |
+| `*/1` | `pathway.projection.sync_projection` | Pushes to each box the state that the box does not hold. See [Projection run](#projection-run). |
+| `*/1` | `datum.push_roster` | Posts one roster sample per Machine to datum. See [Roster](playbooks/README.md#roster). |
+| `*/5` | `cloud_provider.reconcile.sync_all` | Reads each live Pod and Machine from its provider again. Then it corrects the security group ingress of each Network. |
+| `*/5` | `gateway_store.backup_all` | Takes one snapshot of each Active store into a backup bucket. See [Store backup](#store-backup). |
+| `0 */6` | `pathway.key_stats.pull_all` | Writes one Provider Key Stats row per key per store. See [Provider Key Stats](#provider-key-stats). |
+| `hourly` | `grove_api_key.revoke_expired` | Revokes every live key that is past its `expires_at`. See [Key expiry](#key-expiry). |
+| `hourly` | `datum.refresh_tokens` | Mints the datum token of a box again before the token expires. See [Datum token refresh](#datum-token-refresh). |
+| `hourly_long` | `pathway.usage.pull_all` | Reads the usage drain of each store, records it and bills it. See [Usage pull](#usage-pull). |
+| `hourly_long` | `tls.renew_fleet_certificate` | Runs `certbot renew` for each Geography that holds a certificate. Grove pushes the certificate to the boxes only if it changed. |
+| `hourly_long` | `cloud_provider.schedule.run_due_pods` | Starts or terminates each Pod that has a daily window (`provision_at`, `terminate_at`). |
 
-Nothing else pushes. A doctype hook, a provision and a pod lifecycle all just write state; the
-tick carries it within a minute. The only manual paths are Gateway Server → **Full Sync**, Ingress
-Server → **Sync Replicas**, and **Force Sync All** on the Pathway Sync list.
+`hooks.py` also sets these:
 
-Grove Settings → **Pause Projection** stops the scheduled push (Start Maintenance on a Gateway or Ingress Server offers to tick it, End Maintenance to untick it); **Pause Usage Pull** stops the
-hourly usage pull and 6-hourly key stats read (`SyncRun.pause_field`). The manual paths above still work.
+- `catalog.seed.insert_missing` runs after install and after each migrate. See [Seed](#seed).
+- `default_log_clearing_doctypes` names 5 doctypes for Log Settings. See [Log retention](#log-retention).
 
-There is no separate backstop job: the hashes live on the box, so losing the store means losing
-them, which the very next tick reads as a box with no key hash and rebuilds everything for. All
-Projection runs serialize on one MariaDB advisory lock, so a slow run cannot land a stale write
-after a newer one.
+### Log retention
 
-**Boxes are dialled one at a time**, a store's writers in turn, and rows land in the order asked.
-A run (`SyncRun`) resolves its units first (`units()`, `Target.resolve`), dials each (`work()`:
-`Target.dial`, `in_turn`) and records its answer the moment it arrives (`settle()`). A usage drain
-that cannot be recorded fails its own row and acks nothing, so the box sends it again.
+`default_log_clearing_doctypes` in `hooks.py` names 5 doctypes, each with a number of days. Log Settings clears a doctype only if its controller defines `clear_old_logs`. Three of the 5 controllers define it:
 
-### The projection tick
+| Doctype | Days | What `clear_old_logs` deletes |
+|---|---|---|
+| Pathway Sync | 60 | Each run that is more than 60 days old, with its rows. |
+| Stuck Usage | 90 | Each resolved row that was resolved more than 90 days ago. An open row stays. |
+| Usage Record | 90 | Each record that was served and that landed more than 90 days ago. A record that a Cost Discrepancy names stays. |
 
-Every minute, bounded by a stamp. Each Gateway Store, each gateway not yet on one and each Ingress
-Server carries `last_synced_at`: the read time of the last tick it took a push from or already
-held. A stale stamp means the box is unreachable or rejecting pushes; the failed Pathway Sync rows
-say why.
+The number of days is the default. An operator can change it in Log Settings.
 
-**A store is reached through its writers.** Each tick (and each usage pull) reaches a gateway not
-yet on a store directly, and a Gateway Store through the gateways marked **Gateway Store
-Writer**, tried in name order until one succeeds — every failed attempt still writes its row.
-Other gateways on the store are never pushed: they read what the writer wrote. A store with Active
-gateways but no Active writer writes a failed row naming the store; nothing is handed over
-automatically. The first gateway set up on or moved onto a store is marked for you.
+The hook also names Pod Activity and Provider Key Stats, each with 60 days. Their controllers do not define `clear_old_logs`. Thus nothing deletes their rows.
 
-## Gotchas worth knowing before you touch something
+### Projection run
 
-- **One bad user holds only themselves back.** Each touched user lands in its own savepoint. A user
-  whose share cannot be recorded (an unknown pricing id, a priced counter this Grove does not know
-  because the gateway is newer, a bug) is rolled back alone and left unacknowledged, so the gateway
-  keeps it and re-sends it every pull; everyone else is acked. Grove
-  logs it as one open **Stuck Usage** row per user and store — keys, first and last failure,
-  attempts, last error and payload — updated each failing pull and resolved by the pull that lands
-  it. **Pull Now** on the row pulls just that user. The usage itself lives only on the gateway
-  until then, so a Redis flush loses it; Log Settings clears resolved rows after 90 days.
+`pathway.projection.sync_projection` runs every minute. A stamp bounds its work, and the hashes gate what it sends:
+
+1. It reads the hashes of every box.
+2. It rebuilds only the team buckets and key buckets that a save moved since the oldest `last_synced_at` of the stores, less 120 seconds. See [Sync stamp](#sync-stamp) and [Full rebuild](#full-rebuild).
+3. It pushes to each box only what the box does not hold. See [Hash gate](#hash-gate).
+4. It sends each store the spend adjustments that the store is owed. These are the Pending `Gateway Spend Adjustment` rows.
+
+If the fleet is in sync, the run writes no Pathway Sync doc and builds no key record.
+
+#### Full rebuild
+
+The run rebuilds every bucket of a section in these cases:
+
+- A gateway unit has no `last_synced_at`, or its box holds no bucket hash.
+- A save moved more than 32 buckets of the section (`FULL_ABOVE`).
+- For `teams`: a Tier or Grove Settings was saved since the stamp.
+- The run is a manual push. See [Manual pushes](#manual-pushes).
+
+Apart from the [manual paths](#manual-pushes), nothing else pushes. A doctype hook, a provision and a pod lifecycle only write state. The projection run carries that state to the boxes within 1 minute.
+
+### Sync stamp
+
+Each Gateway Store, each gateway that is not yet on a store, and each Ingress Server carries `last_synced_at`. The stamp is the read time of the last projection run in which the box took a push or already held the state. A stale stamp means that the box is unreachable or rejects pushes. The failed Pathway Sync rows say why.
+
+### Store writers
+
+A projection run and a usage pull reach a store through its writers:
+
+- A gateway that is not yet on a store: the run dials it directly.
+- A Gateway Store: the run dials the gateways marked **Gateway Store Writer**. It tries them in name order until one succeeds. Every failed attempt still writes its row.
+- The other gateways on the store: the run never pushes to them. They read what the writer wrote.
+
+If a store has Active gateways and no Active writer, the run writes a failed row that names the store. A run does not hand the writer role to another gateway.
+
+Grove sets **Gateway Store Writer** when a provision or a **Deploy Agent** of a gateway succeeds (`record_store`):
+
+- A writer that stays on its store stays a writer.
+- A gateway becomes a writer if its store has no Active writer at that moment.
+
+### Usage pull
+
+`pathway.usage.pull_all` runs every hour. `Usage` in `pathway/usage.py` does the work:
+
+1. It reads the usage drain of each store once, through the first writer of the store that answers. For a pull of one team, it reads only the keys of that team, from the stores of the geographies of those keys.
+2. It writes one Usage Record per key, per usage drain and per UTC day, and bills it.
+3. It acknowledges the usage that it recorded.
+
+Grove selects the team for each usage hash in this order:
+
+1. The team that the box stamped on the hash (`team`). This is the team that the record of the key named when pathway counted the requests. Thus a key that moves to a different team leaves its earlier usage with the team that was charged.
+2. If the hash has no stamp, the team of the key.
+
+If Grove does not hold the key, Grove acknowledges the hash and does not record it.
+
+The answer of a store also carries dead lines. A dead line is usage that a box spooled while its store was down and then could not replay. Grove records a dead line as usage under the drain id `dead:<request id>`.
+
+Grove records usage only under a Gateway Store. The row of a gateway that is on no store fails.
+
+`reconcile.py` records each team that the usage pull touches:
+
+- Grove prices the records and inserts the ones that it does not hold. One record is one drain id, one key and one UTC day.
+- Grove starts the expiry of each key that expires from first use. See [Key expiry](#key-expiry).
+- Grove audits the charge of the gateway.
+- Grove forgets the figures of the team.
+
+You can also start a usage pull by hand:
+
+- **Pull Usage** on a Gateway Server.
+- **Pull Now** on a Stuck Usage row.
+- `api.usage.pull_usage(team)`, for one team. It answers `{sync, figures}`, with the `figures` of the team read afresh.
+
+`api.usage.pull_usage` is limited to 5 pulls per hour per team (`PULLS_PER_HOUR`). Grove counts the pulls in the site cache, and the hour starts at the first pull. Grove refuses the next pull with a rate limit error. The other paths are not limited.
+
+A scheduled usage pull waits up to 30 seconds for a run in flight, then skips. A manual usage pull waits up to 60 seconds.
+
+For failures, see [Failed usage pull](#failed-usage-pull) and [Usage that Grove cannot record](#usage-that-grove-cannot-record).
+
+### Store backup
+
+`gateway_store.backup_all` runs every 5 minutes. It takes one `redis-cli --rdb` snapshot of each Active store, over SSH. The snapshot goes into the backup bucket of the store's Geography (**Store Backups** tab) under `gateway-store/<store>/<utc stamp>.rdb`. The **Last Backup Key** of the doc points at the snapshot.
+
+Nothing in Grove loads a snapshot back. Thus a lost disk still loses the usage since the last usage pull and the spend counter of every key.
+
+The job skips a Geography that has no backup bucket. Grove does not delete old snapshots. Use a bucket lifecycle rule to prune them. If the snapshot of one store fails, Grove logs the error, reports it on the store, and continues with the next store.
+
+### Key expiry
+
+`grove_api_key.revoke_expired` runs every hour. It revokes every live key that is past its `expires_at`. The expiry rule (**Expiry**: 1, 7, 14 or 30 days, or Never) counts from the mint. If the key has **Expiry From First Use**, the rule counts from the usage pull that lands its first Usage Record. The next projection run deletes the key from the boxes.
+
+### Datum token refresh
+
+`datum.refresh_tokens` runs every hour. It runs `vector.yml` again on every Active Gateway Server, Gateway Store and Ingress Server that has `is_vector_setup` and meets one of these conditions:
+
+- Its `datum_token_expires_at` is within 1 day.
+- Its `datum_token_expires_at` is blank. A blank value means that the expiry is unknown.
+
+`datum_token_expires_at` is the time of the mint plus the `expires_in` that Central gave.
+
+Thus Grove mints the datum token again before it expires. Vector pushes with this token. Central mints the token. Grove does not store the token of a box. The refresh is one job per box.
+
+### Manual pushes
+
+These are the only manual paths:
+
+- **Full Sync** on a Gateway Server.
+- **Sync Replicas** on an Ingress Server.
+- **Force Sync All** on the Pathway Sync list.
+
+A manual push sends the whole snapshot and skips the hash gate. It waits up to 60 seconds for a run in flight.
+
+**Check State** on a Gateway Server shows which sections a run would push. It pushes nothing.
+
+### Pause switches
+
+Grove Settings has 2 switches (`SyncRun.pause_field`):
+
+| Switch | Stops |
+|---|---|
+| **Pause Projection** | The scheduled push. |
+| **Pause Usage Pull** | The hourly usage pull and the 6-hourly key stats read. |
+
+**Start Maintenance** on a Gateway Server or an Ingress Server offers to tick **Pause Projection**, if it is not ticked. **End Maintenance** offers to untick it, if it is ticked. A switch stops only the scheduled runs. The manual paths still work while a switch is on.
+
+While **Pause Projection** is on, a lowered cap does not reach the boxes. For this reason Grove refuses each action that reads the spend counters of the stores (`peek_team`):
+
+- A raise of the cap of a live key, if the **Key Cap Window** of the team is not Total.
+- A mint with a cap above 0, for the same teams.
+- **Gateway check** on the Usage page.
+
+### Sync runs
+
+`pathway/run.py` holds what every run shares:
+
+- `Target` is the admin API of one box.
+- `SyncRun` is one run. It takes the lock, dials the boxes in turn, and records the rows in the order asked.
+
+A Pathway Sync doc is the log of one run. Its `sync_type` is `Projection`, `Usage` or `Key Stats`. Its `trigger` is `Scheduled` or `Manual`.
+
+A run dials one box at a time. It dials the writers of a store in turn. A run (`SyncRun`) has these steps:
+
+1. It stops if it is a scheduled run and its pause switch is on.
+2. It takes the lock. If it cannot, it stops.
+3. It resolves its units (`units()`, `Target.resolve`). A unit is one store with its writers, one gateway on no store, or one ingress.
+4. It reads what the work needs before it dials a box (`prepare()`).
+5. It dials each unit (`work()`: `Target.dial`, `in_turn`) and settles the answer of the unit at the moment the answer arrives (`settle()`).
+6. It writes the rows on one Pathway Sync doc in the order of the units (`record()`). If no unit left a row, it writes no doc.
+
+The status of the doc is Success if every unit that left a row succeeded, Failed if none did, and Partial for the rest.
+
+Runs of one sync type serialize on one MariaDB advisory lock (`Pathway Sync.acquire_lock`). The name of the lock is `grove_pathway_sync:<sync_type>:<site>`. Thus a slow run cannot write stale state after a newer run of that type. Runs of different types do not wait for each other.
+
+## Failure behavior
+
+| Failure | Behavior |
+|---|---|
+| A store is dead. | Its gateways fail closed. See [Gateway Store](#gateway-store). |
+| A store is lost or wiped. | The next projection run rebuilds everything for it. See [Lost store](#lost-store). |
+| A box is unreachable or rejects pushes. | Its `last_synced_at` goes stale. See [Sync stamp](#sync-stamp). |
+| A store has no Active writer. | The run writes a failed row that names the store. See [Store writers](#store-writers). |
+| A usage pull fails. | Nothing is lost. See [Failed usage pull](#failed-usage-pull). |
+| Grove cannot record the usage of one team. | Only that team waits. See [Usage that Grove cannot record](#usage-that-grove-cannot-record). |
+| Grove does not record a key stats pull. | Those 6 hours of counters are lost. See [Provider Key Stats](#provider-key-stats). |
+| A vendor refuses a provider key. | The gateway uses another key. If no key is left, it answers 502 or relays the refusal. See [Provider keys](#provider-keys). |
+
+### Lost store
+
+There is no separate repair job. The hashes are on the box, so a lost store also loses the hashes. The next projection run reads this as a box with no key hash and rebuilds everything for it.
+
+A lost disk also loses data that Grove cannot push again. See [Store backup](#store-backup).
+
+### Failed usage pull
+
+A failed usage pull loses nothing. The box sends every pair again that Grove did not acknowledge.
+
+If Grove cannot record the answer of a store at all, Grove rolls back, the row of that gateway fails, and Grove acknowledges nothing. Thus the box sends the usage again.
+
+A failed acknowledgement also loses nothing. The box sends the usage again, and Grove does not insert a record that it already holds for that drain id, key and UTC day.
+
+### Usage that Grove cannot record
+
+One team whose usage fails holds back only that team. Grove records each team that a usage pull touches in its own savepoint.
+
+Grove cannot record the share of a team in these cases:
+
+- The pricing id is unknown.
+- This Grove does not know a priced counter, because the gateway is newer.
+- There is a bug.
+
+Then Grove does this:
+
+1. It rolls back that team alone.
+2. It does not acknowledge the usage of that team. Thus the gateway keeps the usage and sends it again with every usage pull.
+3. It acknowledges the usage of every other team.
+4. It logs one open Stuck Usage row per team and store. The row holds the keys, the first and last failure, the attempts, the last error and the payload.
+
+Each failing usage pull updates the row. The usage pull that records the usage resolves the row. **Pull Now** on the row pulls only that team.
+
+Until then the usage is only on the gateway, so a Redis flush loses it. Log Settings clears a resolved row 90 days after it was resolved. See [Log retention](#log-retention).
+
+A dead line that Grove cannot read is a different case. Grove keeps the line in a Stuck Usage row of its own (`dead_line`) and acknowledges it, so that row is the only copy. **Mark Resolved** closes such a row.
+
+## Constraints
+
+Sort the records before you hash them:
+
+- Each builder sorts its records by an immutable unique id before it hashes them. The ids are the `key_hash` of a key, the name of a team or a group, and the `deployment` of a route row.
+- The same database state must serialize to the same bytes, whatever order the query returns. If it does not, Grove pushes to the fleet again because of row order.
+- The order means nothing on the wire. It exists only for the hash.
+
+Other rules, with the section that holds the detail:
+
+- Only the projection run and the manual paths push. Other code only writes state. See [Projection run](#projection-run) and [Manual pushes](#manual-pushes).
+- When a tool gets a price, remove it in 2 places. See [Denied tools](#denied-tools).
+- Before you add a vendor or a model, go through the checklist. See [Content of the file](#content-of-the-file).
