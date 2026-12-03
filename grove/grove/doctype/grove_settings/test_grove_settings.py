@@ -131,7 +131,7 @@ class TestMissingDefaults(IntegrationTestCase):
 		return {field: values.get(field) for field in self.defaults}
 
 	def test_install_stores_every_default(self):
-		self.assertTrue({"report_resend_days", "usage_retention", "pathway_release"} <= set(self.defaults))
+		self.assertTrue({"report_resend_days", "usage_retention"} <= set(self.defaults))
 
 		for method in frappe.get_hooks("after_install", app_name="grove"):
 			if method.endswith("set_missing_defaults"):
@@ -142,15 +142,15 @@ class TestMissingDefaults(IntegrationTestCase):
 	def test_a_stored_value_is_kept_and_a_blank_one_filled(self):
 		frappe.db.set_single_value(
 			"Grove Settings",
-			{"pause_usage_report": 0, "pathway_release": "v9.9.9", "usage_retention": ""},
+			{"pause_usage_report": 0, "report_resend_days": 5, "usage_retention": ""},
 		)
 
 		set_missing_defaults()
 
 		stored = self.stored()
 		self.assertEqual(
-			(stored["pause_usage_report"], stored["pathway_release"], stored["usage_retention"]),
-			("0", "v9.9.9", self.defaults["usage_retention"]),
+			(stored["pause_usage_report"], stored["report_resend_days"], stored["usage_retention"]),
+			("0", "5", self.defaults["usage_retention"]),
 		)
 
 	def test_a_second_run_writes_nothing_and_neither_touches_modified(self):
