@@ -21,11 +21,7 @@ fixtures = [
 	{"dt": "Role", "filters": [["name", "in", ["Grove Control"]]]},
 ]
 
-# The seed writes Grove Settings before its defaults apply, so they are stored after it.
-after_install = [
-	"grove.catalog.seed.insert_missing",
-	"grove.grove.doctype.grove_settings.grove_settings.set_missing_defaults",
-]
+after_install = "grove.catalog.seed.insert_missing"
 after_migrate = ["grove.catalog.seed.insert_missing"]
 
 scheduler_events = {
