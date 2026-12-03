@@ -14,6 +14,7 @@
   "suspended",
   "suspended_at_grove",
   "last_reported_at",
+  "awaiting_first_request",
   "section_access",
   "model_groups",
   "column_break_access",
@@ -60,6 +61,14 @@
    "fieldname": "last_reported_at",
    "fieldtype": "Datetime",
    "label": "Last Reported At",
+   "read_only": 1
+  },
+  {
+   "default": "1",
+   "description": "No usage of the team's keys has landed yet. Cleared when the first does, and never set again.",
+   "fieldname": "awaiting_first_request",
+   "fieldtype": "Check",
+   "label": "Awaiting First Request",
    "read_only": 1
   },
   {

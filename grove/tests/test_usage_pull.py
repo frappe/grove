@@ -145,6 +145,14 @@ class TestADrainIsOneRecordPerKey(PullCase):
 			(self.model, None, 2, 10),
 		)
 
+	def test_a_teams_first_landed_usage_clears_awaiting_first_request(self):
+		from grove.api.usage import figures
+
+		team = self.grove_team("first-request@grove.test")
+		self.assertTrue(figures(team)["awaiting_first_request"])
+		self.pull({self.key(team): {"request_count": "1"}}, "d-first")
+		self.assertFalse(figures(team)["awaiting_first_request"])
+
 	def test_a_blank_day_lands_on_the_drains_own_day_and_never_twice(self):
 		key = self.key()
 		for _ in range(2):

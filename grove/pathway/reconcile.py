@@ -59,6 +59,8 @@ class Reconciler:
 		frappe.db.bulk_insert("Usage Record", FIELDS, [[row[field] for field in FIELDS] for row in rows])
 		if rows:
 			start_expiry([row.api_key for row in rows])
+			if frappe.db.get_value("Grove Team", team, "awaiting_first_request"):
+				frappe.db.set_value("Grove Team", team, "awaiting_first_request", 0, update_modified=False)
 		for row in rows:
 			self.audit(row)
 		forget_figures(team)

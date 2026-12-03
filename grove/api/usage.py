@@ -88,6 +88,7 @@ def figures(team: str):
 				)
 			),
 			"usage": usage([team], period="This Month"),
+			"awaiting_first_request": bool(frappe.db.get_value("Grove Team", team, "awaiting_first_request")),
 		},
 	)
 

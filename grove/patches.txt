@@ -29,3 +29,4 @@ grove.patches.v1_0.drop_key_limit_rows
 grove.patches.v1_0.move_tier_limits_per_key
 grove.patches.v1_0.settle_limit_scope_and_tables
 grove.patches.v1_0.fill_pathway_versions
+grove.patches.v1_0.set_awaiting_first_request
