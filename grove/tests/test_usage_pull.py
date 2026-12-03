@@ -14,6 +14,7 @@ from frappe.core.doctype.log_settings.log_settings import _supports_log_clearing
 from frappe.tests import IntegrationTestCase
 from frappe.utils import getdate
 
+from grove.billing.doctype.model_pricing.test_model_pricing import enabled_pricing
 from grove.billing.doctype.stuck_usage.stuck_usage import StuckUsage
 from grove.billing.pricing import committed
 from grove.grove.doctype.model_id.model_id import ensure_model_id
@@ -59,6 +60,7 @@ class PullCase(IntegrationTestCase):
 			.name
 		)
 		cls.model = frappe.db.get_value("Model", doc, "model_key")
+		cls.pricing = enabled_pricing(doc, completion_tokens=0).name
 		gateway_module = "grove.infrastructure.doctype.gateway_server.gateway_server"
 		with unittest.mock.patch(f"{gateway_module}.GatewayServer.set_admin_url"):
 			machine = frappe.get_doc(
@@ -121,8 +123,8 @@ class TestADrainIsOneRecordPerKey(PullCase):
 		key = self.key()
 		drained = {
 			"request_count": "2",
-			f"m:completion_tokens:{self.model}": "10",
-			f"m:request_count:{self.model}": "2",
+			f"p:{self.pricing}:completion_tokens": "10",
+			f"p:{self.pricing}:request_count": "2",
 		}
 		self.assertEqual(self.pull({key: drained}), (1, {"d1": {key: [self.today]}}, [], 0))
 		[doc] = self.records(key)
@@ -142,7 +144,7 @@ class TestADrainIsOneRecordPerKey(PullCase):
 		[entry] = self.detail(doc)
 		self.assertEqual(
 			(entry["model"], entry["pricing"], entry["requests"], entry["completion_tokens"]),
-			(self.model, None, 2, 10),
+			(self.model, self.pricing, 2, 10),
 		)
 
 	def test_a_teams_first_landed_usage_clears_awaiting_first_request(self):
@@ -171,7 +173,7 @@ class TestADrainIsOneRecordPerKey(PullCase):
 			"prompt_tokens_above_272k": "300000",
 			"cached_tokens_above_272k": "1000",
 		}
-		self.pull({key: {"request_count": "1", **{f"m:{c}:{self.model}": v for c, v in counters.items()}}})
+		self.pull({key: {"request_count": "1", **{f"p:{self.pricing}:{c}": v for c, v in counters.items()}}})
 		[doc] = self.records(key)
 		self.assertEqual(doc.total_tokens, 300107)
 
@@ -189,19 +191,6 @@ class TestADrainIsOneRecordPerKey(PullCase):
 		self.assertEqual(
 			sorted((r.drain_id, r.request_count) for r in self.records(key)), [("d1", 1), ("d2", 3)]
 		)
-
-	def test_a_name_grove_does_not_know_gets_no_entry(self):
-		key = self.key()
-		self.pull(
-			{
-				key: {
-					"request_count": "1",
-					f"m:completion_tokens:{self.model}": "4",
-					"m:completion_tokens:MD-00007": "6",
-				}
-			}
-		)
-		self.assertEqual([e["model"] for e in self.detail(self.records(key)[0])], [self.model])
 
 	def test_a_hash_the_box_stamped_with_a_team_lands_under_it_and_one_without_under_the_keys(self):
 		"""The box stamps a counter with the team the key's record named when it counted."""
@@ -305,7 +294,7 @@ class TestDeadLines(PullCase):
 	def test_a_readable_line_lands_as_usage_under_its_own_drain(self):
 		key = self.key()
 		dead = [
-			self.line("r1", prefix=key, fields={"request_count": 1, f"m:completion_tokens:{self.model}": 7})
+			self.line("r1", prefix=key, fields={"request_count": 1, f"p:{self.pricing}:completion_tokens": 7})
 		]
 		self.assertEqual(self.pull({}, dead=dead), (1, {}, ["r1"], 0))
 		[doc] = self.records(key)
@@ -365,7 +354,7 @@ class TestAStuckTeamHoldsOnlyItselfBack(PullCase):
 	def test_the_failed_team_is_rolled_back_logged_and_left_unacknowledged(self):
 		other = self.grove_team("usage-stuck-2@grove.test")
 		bad, good = self.key(), self.key(other)
-		drained = {"request_count": "1", f"m:completion_tokens:{self.model}": "9"}
+		drained = {"request_count": "1", f"p:{self.pricing}:completion_tokens": "9"}
 		with self.failing(self.team):
 			self.assertEqual(
 				self.pull({bad: drained, good: drained}, drain_id="d7"),

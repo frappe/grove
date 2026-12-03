@@ -23,10 +23,9 @@ def table(*extra):
 	return CounterTable([*seed.read()["counters"], *extra])
 
 
-def book(models=(), pricings=None, counters=None):
+def book(pricings=None, counters=None):
 	return PriceBook(
 		counters or table(),
-		set(models),
 		{
 			name: frappe._dict(model=model, rates={c: D(r) for c, r in rates.items()})
 			for name, (model, rates) in (pricings or {}).items()

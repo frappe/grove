@@ -293,26 +293,18 @@ def keep_dead_line(line, gateway_store):
 
 
 def parse_drain(h, table):
-	"""One drained hash split three ways: the key's request count, the per-(model, counter)
-	quantities the reports read, and the counters and cost per pricing (`p:`, what the gateway
-	charged). A priced counter not in `table` is refused, not dropped, and so is an `f:` tag, which
-	only a gateway from before every key was charged writes: this Grove and the gateway disagree,
-	and the team waits as Stuck Usage until they do not."""
+	"""One drained hash split two ways: the key's request count, and the counters and cost per
+	pricing (`p:`, what the gateway charged). A priced counter not in `table` is refused, not
+	dropped: this Grove and the gateway disagree, and the team waits as Stuck Usage until they do
+	not. Any other field is ignored, an older gateway's `m:` per-model twins among them."""
 	requests = int(h.get("request_count", 0) or 0)
-	counters, pricings = {}, {}
+	pricings = {}
 	for k, v in h.items():
-		if k.startswith("m:"):
-			metric, _, model = k[2:].partition(":")  # model may contain ':' — keep the rest
-			# Unbilled: only zero-cost report entries read m:, and total_tokens has no counter here.
-			if model and metric in table:
-				counters.setdefault(model, {})[metric] = int(v or 0)
-		elif k.startswith("f:"):
-			raise ValueError(f"{k}: the gateway still tags unbilled usage — is it older than Grove?")
-		elif k.startswith("p:"):
+		if k.startswith("p:"):
 			pricing, _, counter = k[2:].partition(":")
 			if counter not in table and counter != "cost":
 				raise ValueError(f"{k}: not a counter Grove prices — is Grove older than the gateway?")
 			# The gateway writes no p: without a pricing id (PricedFields), so a blank one has nothing to bill.
 			if pricing:
 				pricings.setdefault(pricing, {})[counter] = int(v or 0)
-	return frappe._dict(requests=requests, counters=counters, pricings=pricings)
+	return frappe._dict(requests=requests, pricings=pricings)
