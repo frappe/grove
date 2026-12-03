@@ -234,23 +234,6 @@ class TestADrainIsBilledAtGrovesPrice(CreditsCase):
 
 
 class TestWhatTheGatewayDidNotCharge(CreditsCase):
-	def test_untagged_usage_of_a_known_model_is_recorded_and_bills_nothing(self):
-		team, key = self.team(cap=1)
-		self.pull(
-			{
-				key: {
-					"completion_tokens": "100000",
-					"request_count": "1",
-					f"m:completion_tokens:{self.model_key}": "100000",
-				}
-			}
-		)
-		self.assertEqual(self.state(team), (D("0"), 0))
-		[entry] = frappe.parse_json(frappe.db.get_value("Usage Record", {"api_key": key}, "usage"))
-		self.assertEqual(
-			(entry["pricing"], entry["completion_tokens"], entry["grove_cost"]), (None, 100_000, 0)
-		)
-
 	def test_an_unbilled_tag_leaves_the_teams_share_stuck(self):
 		"""`f:` is what a gateway from before every key was charged wrote; landing it as charged
 		would bill what the box never counted, so the team waits as Stuck Usage."""

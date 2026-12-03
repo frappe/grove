@@ -1,8 +1,7 @@
 """One team's share of a drain, landed: the records and the audit of the box's charge. Grove bills
 its own price: each pricing the gateway tagged a request with is priced here at that pricing's
 rates. The gateway's own cost sits beside it; where the two differ beyond the gateway's truncation,
-a Cost Discrepancy says so. A model the gateway served without a pricing lands in the same record
-at no cost."""
+a Cost Discrepancy says so."""
 
 from decimal import Decimal
 
@@ -52,7 +51,7 @@ class Reconciler:
 		go in as one statement however many keys: a store's hourly drain is a lakh of them."""
 		lock_team(team)
 		rows = [
-			self.row(team, prefix, self.priced(drain.pricings) + self.unpriced(drain), drain.requests)
+			self.row(team, prefix, self.priced(drain.pricings), drain.requests)
 			for prefix, drain in parsed_by_key.items()
 			if not self.has_landed(prefix)
 		]
@@ -107,15 +106,6 @@ class Reconciler:
 			for pricing, counts in pricings.items()
 		]
 
-	def unpriced(self, drain):
-		"""One entry per model key Grove knows that the gateway served without a pricing."""
-		priced = {self.book.pricing(pricing).model_key for pricing in drain.pricings}
-		return [
-			self.entry(model, None, counts, Decimal(0), Decimal(0))
-			for model, counts in drain.counters.items()
-			if model in self.book.models and model not in priced
-		]
-
 	def entry(self, model, pricing, counts, gateway_cost, grove_cost):
 		"""`model` is the key — what the bucket, the report and the customer name."""
 		return {
@@ -142,14 +132,13 @@ class Reconciler:
 		person to decide. A dead line's is decided here: the box charged none of it, so a live key's
 		counter is owed the whole price, sent by the next tick. A revoked key's counter is gone with
 		it: billed, owed nothing."""
-		priced = [entry for entry in row.entries if entry["pricing"]]
 		if self.is_dead:
 			if frappe.db.get_value("Grove API Key", row.api_key, "status") != "active":
 				return
-			for entry in priced:
+			for entry in row.entries:
 				self.discrepancy(row, entry, Decimal(0), entry["grove_cost"]).adjust_gateway()
 			return
-		for entry in priced:
+		for entry in row.entries:
 			gateway, grove = entry["gateway_cost"], entry["grove_cost"]
 			if abs(gateway - grove) > self.book.counters.tolerance(entry["requests"]):
 				self.discrepancy(row, entry, gateway, grove)
