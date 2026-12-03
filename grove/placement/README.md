@@ -1,49 +1,50 @@
-# `placement/` — which box a replica goes on
+# grove/placement: which box gets a Model Replica
 
-A policy is a sort key over `Candidate`s: one tuple per policy in `POLICIES` (`base.py`), lower
-wins, and `ModelDeployment.ranked_placements` is the one place that dispatch happens.
+## Purpose
 
-**Ranking imports no frappe.** A `Candidate` arrives already measured against one deployment's
-shape, so `base.py` tests pure: no site, no mocking, no fixtures. `lease.py` is the exception and
-says why below.
+This package ranks the boxes that can take a new Model Replica, and it keeps two placements off one card. It does not decide whether a box can take the Model Replica. `ModelDeployment._rejection` decides that.
 
-| File | What it is |
-|---|---|
-| `base.py` | `fitting_gpus` and `POLICIES`: the three sort keys. |
-| `data_models.py` | `Candidate`, one box measured against one deployment, and `BoxClaims`, one box's cards and replicas. |
-| `lease.py` | The Redis hint that keeps two placements off one card. Advisory; owns nothing. |
+Main sections:
 
-Cards are addressed by **GPU docname** throughout — `fitting_gpus` returns them, a `Candidate`
-carries them, the lease keys on them and a replica pins them. A CUDA index is operator vocabulary
-and is resolved exactly once, in `cards_at`, where someone typed it. Why that split exists, and why
-a rented box identifies its cards by slot: `grove/infrastructure/doctype/gpu/README.md`.
+- [How ranking works](#how-ranking-works)
+- [Card addresses](#card-addresses)
+- [Admission is separate from ranking](#admission-is-separate-from-ranking)
+- [Policies](#policies)
+- [Tuple order](#tuple-order)
+- [Candidate field `has_local_weights`](#candidate-field-has_local_weights)
+- [Concurrent placements on one card](#concurrent-placements-on-one-card)
+- [Layout](#layout)
+- [Operation](#operation): add a preference or a policy
+- [Failure behavior](#failure-behavior)
+- [Constraints](#constraints)
 
-## Adding a preference
+## How ranking works
 
-One more element in a policy's tuple, at the position its priority deserves. Lower wins. It may
-read nothing but the `Candidate` — a preference that needed a query is reading something the caller
-should have measured and put on the Candidate instead, where it is measured once for the whole
-fleet rather than once per box.
+A policy is a sort key over `Candidate`s. `POLICIES` in `base.py` holds one tuple per policy. The lower value wins. `ModelDeployment.ranked_placements` is the only place that selects the policy.
 
-## Adding a policy
+## Card addresses
 
-One entry in `POLICIES`. The policy string is the `Model Deployment.placement_policy` Select option,
-verbatim and lowercase; an unknown one raises rather than defaulting. `find_placement` does not
-change.
+All code addresses a card by its GPU docname:
 
-## Scoring orders; it does not admit
+- `fitting_gpus` returns docnames.
+- A `Candidate` holds docnames.
+- The lease key contains the docname.
+- A Model Replica pins docnames.
 
-A policy ranks boxes that can **already** take the replica. What makes a box viable — the engine
-image's architecture, enough free cards, the deployment's `gpu_type` and `min_vram_gb`, and the
-engine's own `placement_errors` — is decided in `ModelDeployment._rejection` and is deliberately
-not pluggable.
+A CUDA index is a term for operators. Grove resolves it exactly once, in `cards_at`, at the place where an operator typed it. For the reason for this split, and for why a rented box identifies its cards by slot, see [`grove/infrastructure/doctype/gpu/README.md`](../infrastructure/doctype/gpu/README.md).
 
-That split is the safety property. A "policy" that could skip the architecture check would produce
-a container Docker pulls happily and then fails at exec, deep inside a play, with nothing in the
-output naming the cause — which is exactly what `_validate_engine_architecture` exists to stop. A
-policy can only ever choose badly among boxes that would all have worked.
+## Admission is separate from ranking
 
-## The three policies
+A policy ranks only the boxes that can already take the Model Replica. `ModelDeployment._rejection` decides whether a box is viable. This decision is not pluggable, on purpose. A box is viable when it passes these checks:
+
+- The architecture of the engine image matches the box.
+- The box has enough free cards.
+- The cards meet the `gpu_type` and `min_vram_gb` of the Model Deployment.
+- The engine reports no `placement_errors`.
+
+This split is the safety property. If a policy could skip the architecture check, Docker would pull the container without an error. The container would then fail at exec, deep inside a play. Nothing in the output would name the cause. `_validate_engine_architecture` exists to stop exactly this failure. With the split, the worst that a policy can do is choose badly among boxes that all work.
+
+## Policies
 
 | Policy | Order | For |
 |---|---|---|
@@ -51,147 +52,149 @@ policy can only ever choose badly among boxes that would all have worked.
 | `pack` | warm box → tightest fit → fewest replicas | batch work; region is not weighed at all, so replicas gather |
 | `spread` | thinnest region → emptiest box → warm box → fewest replicas | maximum separation |
 
-Tightest fit (`surplus`) and emptiest box (`-surplus`) are bin-packing's best fit and worst fit,
-which is easy to get backwards: **best fit consolidates, worst fit distributes.** Taking the
-tightest box means the partly-used one keeps winning until it is full; taking the emptiest means
-the next replica finds a different box emptiest and lands there instead. `pack` is built on the
-tightest fit for exactly that reason.
+Tightest fit (`surplus`) and emptiest box (`-surplus`) are the best fit and the worst fit of bin packing. It is easy to reverse them. Best fit consolidates, and worst fit distributes:
 
-Every policy ends in `active_replicas`, which breaks a remaining tie, so two boxes alike in
-everything a policy reads still order deterministically — otherwise placement wanders between them
-run to run. `test_every_policy_ends_in_a_total_order` pins it.
+- With the tightest box, the partly used box wins each time until it is full.
+- With the emptiest box, the next Model Replica finds that a different box is emptiest, and goes there.
 
-## The tuple is the tiebreak
+For this reason, `pack` uses the tightest fit.
 
-A policy's key is one number per preference, in the policy's order, and the winner is the `min`.
-So a later element only speaks where every earlier one ties — `balanced` puts the warm box first,
-which means an emptier box never wins over a warm one, it only breaks a tie between two warm ones.
+Every policy ends in `active_replicas`, which breaks a tie that remains. Thus two boxes that are equal in everything that a policy reads still have a deterministic order. Without it, placement would move between the two boxes from run to run. `test_every_policy_ends_in_a_total_order` checks this.
 
-Ordering is therefore expressed by the tuple's order and nothing else. There is no weighting, no
-normalisation and no arithmetic between elements, because a weighted sum makes "why did it pick
-that box" unanswerable at 3am, and every one of these preferences is a strict tiebreak in practice
-rather than a quantity to trade off.
+## Tuple order
 
-## What a Candidate carries, and why it is precomputed
+The key of a policy is one number per preference, in the order of the policy. The winner is the `min`. Thus a later element has an effect only where every earlier element ties. For example, `balanced` puts the warm box first. An emptier box never wins over a warm box. It only breaks a tie between two warm boxes.
 
-`has_local_weights` is the sharp one. It means *a sibling replica of the same Model is already on
-this box*, derived from control-plane state alone — never read back off a box, which is Grove's
-rule for desired state.
+Thus only the order of the tuple expresses the ranking. There is no weighting, no normalisation and no arithmetic between elements. There are two reasons:
 
-It deliberately does **not** consult `Compile Cache`. That doctype registers the shared S3 bucket,
-keyed on image digest, GPU and TP; a hit says any box with that image can pull the cache, not that
-this box holds anything. Using it would score every box identically and mean nothing.
+- With a weighted sum, nobody can answer "why did it pick that box" during an incident.
+- In practice, each of these preferences is a strict tiebreak. It is not a quantity to trade against the others.
 
-It is also false for a Model with `weights_s3_uri` set. Those weights stream from S3 the same way
-everywhere, so no box is warmer than another, and letting the warm-box element speak would pile
-every replica onto one box for no gain.
+## Candidate field `has_local_weights`
 
+`has_local_weights` means that a sibling Model Replica of the same Model is already on this box. Grove derives it only from its own state. Grove never reads it back from a box. This is the Grove rule for desired state.
 
----
+It does not read `Compile Cache`, on purpose. That doctype registers the shared S3 bucket, with a key of image digest, GPU and TP. A hit means that any box with that image can pull the cache. It does not mean that this box holds anything. With `Compile Cache`, every box would get the same score, and the score would mean nothing.
 
-# Two placements, one card
+It is also false for a Model that has `weights_s3_uri` set. Those weights stream from S3 in the same way on every box, so no box is warmer than another. If the warm-box element had an effect here, every Model Replica would go to one box for no gain.
 
-Ranking decides *which* box. This decides what happens when two placements pick the same one at the
-same time. Three layers, and only the middle one is authoritative:
+## Concurrent placements on one card
 
-| Layer | Where | Owns | Losing it costs |
+Ranking decides which box. This section describes what happens when two placements pick the same card at the same time. There are three layers. Only the middle layer, `GPU.held_by`, is authoritative.
+
+| Layer | Where | Owns | Cost if lost |
 |---|---|---|---|
-| Lease | Redis, `grove:gpu_lease:<gpu>`, TTL `60s` | nothing — a hint that someone is mid-placement | a rival blocks instead of skipping; still correct |
-| **`GPU.held_by`** | **MariaDB, a column on the card** | **the card** | **two engines on one card** |
-| `Model Replica GPU` | MariaDB, child row | which cards this replica was *given* — config for the run script | a wrong `--tensor-parallel-size` |
+| Lease | Redis, `grove:gpu_lease:<gpu>`, TTL `60s` | Nothing. It is a hint that a placement is in progress. | A rival blocks and does not skip. The result is still correct. |
+| `GPU.held_by` | MariaDB, a column on the card | The card | Two engines on one card |
+| `Model Replica GPU` | MariaDB, child row | Which cards this Model Replica was given. This is config for the run script. | A wrong `--tensor-parallel-size` |
 
-## The claim is a compare-and-swap
+### Claim by compare-and-swap
 
-The card owns its claim, so taking one is a single conditional `UPDATE`:
+The card owns its claim. Thus a claim is a single conditional `UPDATE`:
 
 ```sql
-update `tabGPU` set held_by = %(replica)s where name = %(gpu)s and (held_by is null or held_by = '')
+update `tabGPU` set held_by = %(replica)s, modified = now()
+where name = %(gpu)s and (held_by is null or held_by = '')
 ```
 
-`UPDATE` reads CURRENT rows rather than the transaction's snapshot, so only one caller can see
-`held_by` empty however stale its own view is. The read-back that follows says who won.
-`add_replica` treats a `False` as "the card went to someone else" and moves to the next box
-`ranked_placements()` already ranked. **No lock is taken anywhere.**
+- `UPDATE` reads CURRENT rows, not the snapshot of the transaction. Thus only one caller can see an empty `held_by`, however stale its own view is.
+- The read-back that follows shows which caller won.
+- `add_replica` treats a `False` as "the card went to someone else". It moves to the next box that `ranked_placements()` already ranked.
+- The claim takes no lock at any point.
 
-The claim is a column rather than a row of its own because a row would have to be NAMED after the
-card it holds — and a UUID makes an unreadable docname, a CUDA index cannot express a MIG slice,
-and a truncated UUID trades a silent, data-dependent collision for brevity. A column needs no name,
-cannot outlive the card, and goes when a scan prunes it.
+For the reason that the claim is a column and not a row of its own, see [Claim](../infrastructure/doctype/gpu/README.md#claim).
 
-This is the Kubernetes/Nomad shape — decide on a possibly-stale view, let one authoritative write
-be the truth, requeue the loser. Nomad's docs put it plainly: schedulers run "without locking or
-reservations", and the leader rejects conflicting plans. Mesos is the counter-example worth
-knowing: it *did* lock resources into exclusive offers, deadlocked gang-scheduled jobs through
-resource hoarding, and filed MESOS-1607 to move "from mutual exclusion toward optimistic
-competition".
+Kubernetes and Nomad use the same design:
 
-The one lock is the **engine port**, and it is the exception that shows why the card is not one.
-A port is not a column a compare-and-swap can own — it is the lowest gap in a set of siblings — so
-`_assign_engine_port` locks the Inference Server row (`for_update`) and reads the siblings with a
-locking read, since a plain `SELECT` would answer from the transaction's snapshot and still miss the
-port a rival just committed. The rival waits milliseconds for the insert to commit, then sees it.
+1. Decide on a view that can be stale.
+2. Let one authoritative write be the truth.
+3. Put the loser back in the queue.
 
-## Why a lease exists at all
+The Nomad documentation says that schedulers run "without locking or reservations", and that the leader rejects conflicting plans. Mesos is the opposite example. It locked resources into exclusive offers. Resource hoarding then caused deadlocks in gang-scheduled jobs. Mesos filed MESOS-1607 to move "from mutual exclusion toward optimistic competition".
 
-Two facts about a database claim, both measured on a real bench, not assumed:
+### Engine port lock
 
-1. **An uncommitted claim blocks rivals rather than rejecting them.** InnoDB locks the unique index
-   entry for an in-flight `INSERT`, so a second placement on the same card does not fail fast — it
-   waits out the winner's *entire transaction*, holding a connection. Frappe commits at the end of
-   the request, so that was once the whole of `add_replica` including `setup()`. `_place` now
-   commits immediately after claiming, before anything slow, which shrinks the window to the insert.
-2. **A committed claim is still invisible under `REPEATABLE READ`.** MariaDB's default here. A
-   transaction that read before the claim committed keeps its snapshot and re-reads free. So no
-   isolation level makes an in-flight placement visible, and `READ COMMITTED` would only help
-   *after* the commit.
+The engine port is the one lock. It is the exception that shows why the card does not need a lock. A port is not a column that a compare-and-swap can own. It is the lowest gap in a set of siblings. Thus `_assign_engine_port` does two things:
 
-The lease covers both. It is written **before** the row and read outside any transaction, so a
-rival sees it immediately, skips the card, and never queues.
+1. It locks the Inference Server row (`for_update`).
+2. It reads the siblings with a locking read. A plain `SELECT` would answer from the snapshot of the transaction and would miss a port that a rival just committed.
 
-## Authoritative versus advisory, and why the split
+The rival waits some milliseconds for the insert to commit, and then sees the port.
 
-Losing the lease is survivable; losing the claim is not. Redis here is `allkeys-lru` with
-`appendonly no` and `save ""` — any key evictable, nothing persisted. If it is flushed, placement
-degrades to the behaviour it had before leases existed: correct, just blocking. If *ownership*
-lived there, a flush would report every card in the fleet free and the next placement would
-double-book all of them, silently.
+### Purpose of the lease
 
-So the hint lives where losing it is cheap, and ownership lives where it is durable and
-transactional with the replica that holds it.
+Two facts about a database claim make the lease necessary. Both were measured on a real bench, not assumed.
 
-## When a claim is held
+1. An uncommitted claim blocks rivals. It does not reject them.
+   - InnoDB locks the GPU row for an in-flight `UPDATE`.
+   - Thus a second placement on the same card does not fail fast. It waits for the entire transaction of the winner and holds a connection.
+   - Frappe commits at the end of the request. Without an earlier commit, the wait would be all of `add_replica`, including `setup()`.
+   - Thus `_place` commits immediately after the claim, before anything slow. This limits the wait to the update.
+2. A committed claim is still invisible under `REPEATABLE READ`, which is the MariaDB default here.
+   - A transaction that read before the claim was committed keeps its snapshot. When it reads again, it still sees the card as free.
+   - Thus no isolation level makes an in-flight placement visible. `READ COMMITTED` would help only after the commit.
+
+The lease covers both facts. Grove writes the lease before the row and reads it outside any transaction. Thus a rival sees the lease immediately, skips the card, and never waits in a queue.
+
+### Authoritative and advisory data
+
+Grove can lose a lease safely. Grove cannot lose a claim safely.
+
+- Redis here is `allkeys-lru` with `appendonly no` and `save ""`. Redis can evict any key, and it persists nothing.
+- If Redis is flushed, placement stays correct, but rivals block.
+- If ownership were in Redis, a flush would report every card in the fleet as free. The next placement would then double-book all of them, with no error.
+
+Thus the hint is in a place where its loss is cheap. Ownership is in a place that is durable and transactional with the Model Replica that holds it.
+
+### When a Model Replica holds a claim
 
 `CLAIM_HOLDING_STATUSES` = `Draft` + `GPU_CLAIMING_STATUSES` (`Provisioning`, `Active`, `Broken`).
 
-`Draft` holding is the point: a replica takes its cards the moment its row exists, before anything
-is deployed. `Provisioning` holds because `deploy_model` checks the claim *before* it flips the
-status. `Inactive` releases — a stopped container holds no VRAM — and `start()` re-takes them,
-failing loudly if a sibling won meanwhile. `Broken` keeps them, because `--restart unless-stopped`
-means a crash-looping engine comes back onto its cards.
+- `Draft` holds. This is the main point: a Model Replica takes its cards at the moment that its row exists, before any deploy.
+- `Provisioning` holds, because `deploy_model` checks the claim before it changes the status.
+- `Broken` keeps the cards. With `--restart unless-stopped`, an engine in a crash loop comes back onto its cards.
+- `Inactive` releases, because a stopped container holds no VRAM. `start()` takes the cards again. It fails with a clear error if a sibling took them in the meantime.
 
-Status moves by `db.set_value`, which never runs `validate`, so claims are settled by
-`sync_gpu_claims()` after each transition rather than in the controller.
+The status changes through `db.set_value`, which never runs `validate`. Thus the controller does not settle the claims. `sync_gpu_claims()` settles them after each status change.
 
-## Failure modes
+## Layout
+
+| File | Owns |
+|---|---|
+| `base.py` | `fitting_gpus` and `POLICIES`: the three sort keys. |
+| `data_models.py` | `Candidate`: one box measured against one Model Deployment. `BoxClaims`: the cards and Model Replicas of one box. |
+| `lease.py` | The Redis hint that keeps two placements off one card. It is advisory and owns nothing. |
+
+## Operation
+
+### Add a preference
+
+1. Add one element to the tuple of the policy, at the position that its priority needs. The lower value wins.
+2. Make the element read only the `Candidate`.
+
+A preference that needs a query reads a value that the caller must measure and put on the `Candidate`. There, Grove measures it once for the whole fleet, and not once per box.
+
+### Add a policy
+
+1. Add one entry to `POLICIES`.
+2. Use the `Model Deployment.placement_policy` Select option as the policy string, verbatim and in lowercase.
+
+An unknown policy string raises an error. It does not fall back to a default. `find_placement` does not change.
+
+## Failure behavior
 
 | What happens | Result |
 |---|---|
-| Redis flushed or evicted | leases vanish; rivals block on the insert again; correctness unaffected |
-| Worker dies mid-placement | lease expires by TTL; the savepoint rolled the replica back |
-| Worker dies after the claim, before releasing | card stranded — `release_if_stale` frees it when someone next wants it |
-| Draft replica abandoned | cards held until it is deleted; the allocation panel names the holder |
-| Two placements, same card | one wins the compare-and-swap; the other takes the next ranked box |
+| Redis is flushed, or evicts the leases | The leases are gone. Rivals block on the locked GPU row. Correctness is not affected. |
+| A worker dies in the middle of a placement | The lease expires by TTL. The savepoint rolled the Model Replica back. |
+| A worker dies after the claim and before the release | The card stays held. `release_if_stale` frees it when the next placement wants it. |
+| A Draft Model Replica is abandoned | Its cards stay held until it is deleted. The allocation panel names the holder. |
+| Two placements pick the same card | One wins the compare-and-swap. The other takes the next ranked box. |
 
-## Traps
+## Constraints
 
-- **`leased()` uses `get`, never `exists`.** `RedisWrapper` leaves `set`/`get`/`delete` as the raw
-  client but overrides `exists()` to run the name through `make_key` (which prefixes `db_name`). Mix
-  them and the lease is written and read under different keys, so every card reports free and the
-  skip does nothing. That bug passed every unit test and was only caught against live Redis.
-- **`LEASE_TTL = 60` is a guess.** It has to outlive a placement plus the stale-read window of a
-  transaction that started just before it. Nothing measures either.
-- **Lease keys are not namespaced per site.** Keyed on the card's docname, which is unique across
-  a fleet but not across benches: one Grove site per bench is fine, two would share these keys and a
-  name colliding across them would have one site skip the other's cards.
-- **No fairness.** Optimistic competition has no notion of it — slab 4's autoscaler placing in a
-  loop will beat an operator's button press every time. Omega's documented downside, unsolved here.
+- Ranking imports no frappe. A `Candidate` arrives already measured against the shape of one Model Deployment. Thus the tests of `base.py` are pure: no site, no mocking, no fixtures. `lease.py` is the exception: see [Purpose of the lease](#purpose-of-the-lease).
+- `leased()` uses `get`, never `exists`. `RedisWrapper` leaves `set`/`get`/`delete` as the raw client. It overrides `exists()` to run the name through `make_key`, which adds the `db_name` prefix. If you mix them, Grove writes and reads the lease under different keys. Then every card reports free, and the skip does nothing. Unit tests do not find this error. Only a test against live Redis finds it.
+- `LEASE_TTL = 60` is an estimate. The TTL must be longer than a placement plus the stale-read window of a transaction that started immediately before it. No code measures either time.
+- Lease keys have no namespace per site. The key contains the docname of the card. The docname is unique across a fleet but not across benches. One Grove site per bench is safe. Two sites would share these keys. If one name existed on both sites, one site would skip the cards of the other.
+- There is no fairness. Optimistic competition has no concept of fairness. The autoscaler of slab 4 places in a loop, so it wins against the button press of an operator every time. This is the documented disadvantage of Omega, and this code does not solve it.

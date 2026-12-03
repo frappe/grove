@@ -1,176 +1,169 @@
-# GPUs — what a card is, and how it is named
+# grove/infrastructure/doctype/gpu: card identity and names
 
-`GPU` is the source of truth for what hardware exists;
-`Machine GPU` is a read-only mirror the Machine form draws, and `Model Replica GPU` is which cards
-a replica was given. Both fetch from the card, so neither can disagree with it.
+## Purpose
 
-Placement, leasing and the claim race live next door in `grove/placement/README.md`. This file is
-about **identity**: which string names a card, and what happens when the answer changes.
+`GPU` is the source of truth for the hardware that exists. This file is about identity: which string names a card, and what happens when the answer changes. It does not cover placement, leasing or the claim race. For those, see [`grove/placement/README.md`](../../../placement/README.md).
+
+Main sections:
+
+- [Doctypes](#doctypes)
+- [Claim](#claim)
+- [Identifiers](#identifiers)
+- [Scan reconciliation](#scan-reconciliation)
+- [GPU Type catalogue](#gpu-type-catalogue)
+- [Card order](#card-order)
+- [Interconnect](#interconnect)
+- [Capability checks](#capability-checks)
+- [Not built](#not-built)
+
+## Doctypes
 
 | Doctype | Owns |
 |---|---|
-| `GPU` | One physical card or MIG slice. `device_id`, `gpu_index`, `gpu_type`, and `held_by` — the claim. |
-| `GPU Type` | One record per card type. THE VRAM figure, and every spelling the fleet has reported. |
-| `GPU Type Alias` | One reported spelling (child). |
-| `Machine GPU` | The Machine form's grid (child). A mirror; the scan rewrites it. |
+| `GPU` | One physical card or MIG slice. It holds `device_id`, `gpu_index`, `gpu_type` and `held_by`. `held_by` is the claim. |
+| `GPU Type` | One record per card type. It holds the one VRAM figure for the type, and every spelling that the fleet has reported. |
+| `GPU Type Alias` | Child table. One reported spelling. |
+| `Machine GPU` | Child table. The grid on the Machine form. The scan rewrites it. |
 
-## The claim is a field
+`Machine GPU` is a read-only mirror that the Machine form shows. `Model Replica GPU` holds the cards that a Model Replica was given. Both fetch their values from the card, so neither can disagree with it.
 
-`held_by` on the card, taken by compare-and-swap — not a row of its own.
+## Claim
 
-A claim row would have to be **named after the card it holds**, and every candidate is bad: a UUID
-makes an unreadable docname, a CUDA index cannot express a MIG slice, and a truncated UUID trades a
-silent, data-dependent collision for brevity. A column needs no name. It also cannot outlive the
-card, cannot name a card that does not exist, and goes when a scan prunes the row.
+The claim is the `held_by` field on the card. A Model Replica takes it by compare-and-swap. The claim is not a row of its own.
 
-That last property is why the reconcile rules below matter so much: **deleting a GPU row deletes a
-claim**, and strands every `Model Replica GPU` pointing at it.
+A claim row would need a name that comes from the card that it holds. Every candidate name is bad:
 
-## Two identifiers, two jobs
+- A UUID makes a docname that a person cannot read.
+- A CUDA index cannot express a MIG slice.
+- A truncated UUID is shorter, but it can collide silently, and the collision depends on the data.
 
-A card carries both, and they are not interchangeable.
+A column needs no name. A column also has these properties:
+
+- It cannot exist longer than the card.
+- It cannot name a card that does not exist.
+- It goes away when a scan prunes the row.
+
+The last property is the reason that the [scan reconciliation](#scan-reconciliation) rules are important. If a `GPU` row is deleted, its claim is deleted too. Every `Model Replica GPU` row that points at it is then left without a target.
+
+## Identifiers
+
+A card has two identifiers. They have different jobs, and you cannot use one in place of the other.
 
 | | `device_id` | `gpu_index` |
 |---|---|---|
 | Is | `GPU-70d1…`, `MIG-41b3…`, or a bare index as a placeholder | the CUDA slot: 0, 1, 2 |
-| For | **identity and addressing** — the container runtime, the lease, the claim, every pin | **humans**: grids, the Add Replica dialog, error messages, ordering |
+| For | identity and addressing: the container runtime, the lease, the claim, every pin | people: grids, the **Add Replica** dialog, error messages, ordering |
 | Stable across | a reseat, a re-scan, a reorder | a stop/start on rented hardware |
 
-### How a card is actually pinned
+### How Grove pins a card
 
-`docker run --gpus '"device=<device_id,…>"'` (`vllm-container-run.sh.j2`). The container toolkit
-accepts "a comma-separated list of GPU UUID(s) or index(es)"; inside the container CUDA renumbers
-whatever it was given to `0..N-1`.
+Grove pins a card with `docker run --gpus '"device=<device_id,…>"'`. The template is `vllm-container-run.sh.j2`. The container toolkit accepts "a comma-separated list of GPU UUID(s) or index(es)". Inside the container, CUDA gives the devices new numbers, `0..N-1`.
 
-**Not** `CUDA_VISIBLE_DEVICES`, and that is worth keeping:
+Grove does not use `CUDA_VISIBLE_DEVICES`. Keep it this way, for two reasons:
 
-- vLLM crashed on UUIDs there until recently — `device_id_to_physical_device_id` did
-  `int(physical_device_id)` (vllm-project/vllm#32569). Going through the runtime means vLLM only
-  ever sees plain indexes, whatever engine image is pinned.
-- `CUDA_DEVICE_ORDER` defaults to `FASTEST_FIRST` while `nvidia-smi` enumerates by PCI bus, so on a
-  mixed box an index means two different cards depending on who is asked. A UUID does not.
+- Older vLLM versions crash on a UUID in that variable. `device_id_to_physical_device_id` called `int(physical_device_id)` (vllm-project/vllm#32569). Through the runtime, vLLM sees only plain indexes, with any engine image that is pinned.
+- `CUDA_DEVICE_ORDER` has the default `FASTEST_FIRST`, but `nvidia-smi` lists cards by PCI bus. Thus on a box with mixed cards, one index means two different cards, depending on which tool you ask. A UUID does not.
 
 ### `device_id` forms
 
 | Form | When |
 |---|---|
-| `GPU-<uuid>` | a whole card, from `nvidia-smi --query-gpu=…,uuid` |
-| `MIG-<uuid>` | a slice — **driver R470+**. Below that the runtime wants `MIG-<GPU-UUID>/<GI>/<CI>`, so a short form there addresses nothing |
-| `0`, `1` | **placeholder**: no driver has been asked yet. Written by `aws.py` at provision, where AWS has no UUID to give |
+| `GPU-<uuid>` | A whole card, from `nvidia-smi --query-gpu=…,uuid`. |
+| `MIG-<uuid>` | A slice, on driver R470+. Below that, the runtime wants `MIG-<GPU-UUID>/<GI>/<CI>`, so the short form addresses nothing there. |
+| `0`, `1` | A placeholder: no driver has been asked yet. `aws.py` writes it at provision, where AWS has no UUID to give. |
 
-A placeholder is a slot standing in for an identity, and `is_placeholder_device_id` is the one
-place that judgement lives: bare digits, nothing else.
+A placeholder is a slot number that is used in place of an identity. Only `is_placeholder_device_id` makes this decision. Its rule: the value contains only digits.
 
-## Reconciling a scan
+## Scan reconciliation
 
-`plan_reconcile(existing, scanned, slot_is_identity)` is pure and decides everything;
-`reconcile_gpus` only executes. Two passes:
+`plan_reconcile(existing, scanned, slot_is_identity)` is a pure function and makes every decision. `reconcile_gpus` only applies the result. `plan_reconcile` makes two passes:
 
-1. **Exact `device_id`.** A real UUID matches only itself, so two cards that swapped slots keep
-   their own rows.
-2. **By slot.** A card matched here is *upgraded in place* — same row, new `device_id` — so the
-   claim and every replica pin survive.
+1. Match by exact `device_id`. A real UUID matches only itself. Thus two cards that swapped slots keep their own rows.
+2. Match by slot. Grove upgrades a card that matches here in place: the same row gets a new `device_id`. Thus the claim and every Model Replica pin stay.
 
-Who is eligible for pass 2 is the whole design:
+The design depends on which cards can match in pass 2:
 
-- a **placeholder**, always. It was never an identity, so the first real scan is the same card seen
-  properly for the first time.
-- **every card, on a rented box** (`slot_is_identity`, set from `Machine.cloud_provider`).
+- A placeholder can always match. It was never an identity. The first real scan sees the same card correctly for the first time.
+- On a rented box, every card can match. This is `slot_is_identity`, which Grove sets from `Machine.cloud_provider`.
 
-### Why rented hardware is different
+### Rented hardware
 
-Stopping and starting an EC2 instance migrates it to another underlying host — AWS's own remedy for
-a sick GPU is to do exactly that. It comes back with a **different physical card at the same
-index**. The UUID that was identity yesterday names silicon this account no longer has.
+A stop and start of an EC2 instance moves the instance to a different underlying host. AWS recommends this same action as the fix for a faulty GPU. The instance comes back with a different physical card at the same index. The UUID that was the identity before the stop now names a card that this account no longer has.
 
-Without the slot rule, that scan prunes the old row and inserts a new one. The card is fine; the
-bookkeeping is not:
+Without the slot rule, that scan prunes the old row and inserts a new row. The card is good, but the records are wrong:
 
-- the replica's `Model Replica GPU.gpu` dangles at a deleted record, so the replica cannot be saved
-- if it is deployed, `gpu_count` comes from the child rows while the device list comes from cards
-  that still exist — vLLM is handed one device and told to shard across two
+- `Model Replica GPU.gpu` of the Model Replica points at a deleted record. Thus the Model Replica cannot be saved.
+- If the Model Replica is deployed, `gpu_count` comes from the child rows, but the device list comes from the cards that still exist. Thus vLLM gets one device and an instruction to shard across two.
 
-On bare metal the opposite is true, so the strict rule stays: a UUID that stops answering means the
-card was pulled, and absorbing a stranger into its row would repoint a replica at silicon nobody
-chose. `test_gpu_reconcile.py` pins both directions against the same input — that pair is what makes
-this a property of the box rather than a global loosening.
+On bare metal the opposite is true, so the strict rule stays. A UUID that stops answering means that the card was removed. If Grove put a different card into that row, a Model Replica would point at a card that nobody selected.
 
-Slot identity is not a licence to keep everything: a card at a slot the scan no longer reports is
-still pruned, or an instance resized to fewer GPUs would offer cards it does not have.
+`test_gpu_reconcile.py` tests both directions against the same input. That pair of tests makes the slot rule a property of the box, and not a looser rule for all boxes.
 
-## `GPU Type` — the catalogue
+Slot identity does not keep every card. Grove still prunes a card at a slot that the scan no longer reports. If it did not, an instance resized to fewer GPUs would offer cards that it does not have.
 
-Three sources name one card three ways (`Tesla T4`, `T4`, `NVIDIA T4`) and each writes its own VRAM,
-so one T4 read 15 GB and another 16. `ensure_gpu_type()` collapses them: strip the vendor word, collapse
-whitespace, keep the rest as written.
+## GPU Type catalogue
 
-- **The name IS the display.** Nothing is slugified — a slug would put
-  `rtx-pro-6000-blackwell-server-edition` in every grid. There is no `display_name` and no `vendor`.
-- **An alias beats derivation.** Aliases are matched *before* the name is derived, which is the only
-  route by which `NVIDIA H100 80GB HBM3` reaches `H100`. The table learns every spelling it meets.
-- **`vram_gb` is seeded once and never overwritten.** The sources disagree, so last-write-wins would
-  make the figure depend on which box was rescanned most recently. Correct it here and the fleet
-  follows.
-- **A MIG slice resolves to its own type**, not its parent's. Calling it an A100 would offer a
-  replica 80 GB that does not exist.
-- `ensure_gpu_type()` **creates on a miss** rather than raising: a scan meeting new silicon has to record it
-  and carry on, because failing leaves the box with no inventory at all.
+Three sources name one card in three ways (`Tesla T4`, `T4`, `NVIDIA T4`), and each source writes its own VRAM figure. Without one record, one T4 shows 15 GB and another T4 shows 16 GB. `ensure_gpu_type()` maps them to one record. It removes the GPU vendor word, collapses whitespace, and keeps the remaining text as written.
 
-## Ordering
+- The name is the display text. Grove does not make a slug from it, because a slug would put `rtx-pro-6000-blackwell-server-edition` in every grid. There is no `display_name` field and no `vendor` field.
+- An alias has priority over the derived name. Grove matches aliases before it derives the name. This is the only way that `NVIDIA H100 80GB HBM3` resolves to `H100`. The alias table records every spelling that Grove gets.
+- Grove sets `vram_gb` once and never overwrites it. The sources disagree. If the last write won, the figure would depend on which box had the most recent scan. Correct the figure on the `GPU Type` record, and the fleet follows.
+- A MIG slice resolves to its own type, not to the type of its parent card. If Grove called the slice an A100, it would offer a Model Replica 80 GB that does not exist.
+- If no record matches, `ensure_gpu_type()` creates one and does not raise an error. A scan that finds a new card type must record it and continue. A failure would leave the box with no inventory.
 
-`cards_on` orders by `machine, gpu_index`, and `fitting_gpus` returns cards **in the order it was
-given** rather than sorted. "Take the first N" therefore means the first N slots; sorting docnames
-would pin cards by hash.
+## Card order
+
+`cards_on` orders cards by `machine, gpu_index`. `fitting_gpus` returns cards in the order that it gets them, and does not sort them. Thus "take the first N" means the first N slots. A sort of docnames would pin cards by hash.
 
 ## Interconnect
 
-`Machine.gpu_interconnect` says how a box's cards reach each other: `PCIe`, `NVLink`, or `Mixed`.
-It is a **Machine** fact, not a `GPU Type` one — an H100 ships as SXM (NVLink) and as PCIe, and a
-PCIe A100 box may carry bridges between pairs only.
+`Machine.gpu_interconnect` shows how the cards of a box connect to each other: `PCIe`, `NVLink`, or `Mixed`. It is a fact about the Machine, not about the `GPU Type`. An H100 ships as SXM (NVLink) and as PCIe. A PCIe A100 box can have bridges between pairs of cards only.
 
-`scan_gpus.yml` runs `nvidia-smi topo -m` as a second task and `parse_interconnect` reads the
-GPU×GPU cells: `NV#` is an NVLink path, anything else (`PIX`/`PXB`/`PHB`/`NODE`/`SYS`) is a PCIe
-hop. Every pair linked → `NVLink`; none → `PCIe`; some → `Mixed`, which means a replica spanning
-the box still crosses PCIe. NIC rows, affinity columns and the legend are ignored.
+`scan_gpus.yml` runs `nvidia-smi topo -m` as a second task. `parse_interconnect` reads the GPU×GPU cells. It ignores NIC rows, affinity columns and the legend. `NV#` is an NVLink path. Any other value (`PIX`/`PXB`/`PHB`/`NODE`/`SYS`) is a PCIe hop.
 
-Blank means nobody has asked — the box was seeded from its instance type and never scanned — or
-the box has one card, which has no GPU-to-GPU path to describe. Nothing gates on it yet; it is
-there so an operator placing a multi-card replica can see what tensor parallel would run over.
+| Pairs with an NVLink path | Result |
+|---|---|
+| Every pair | `NVLink` |
+| No pair | `PCIe` |
+| Some pairs | `Mixed`. A Model Replica that spans the box still crosses PCIe. |
 
-## Not built yet
+A blank value has one of two meanings:
 
-- **MIG enumeration.** `scan_gpus.yml` queries `--query-gpu`, which reports the *parent*, so a MIG
-  box would look like one 80 GB A100 where there are seven 10 GB slices — the fit check passes and
-  the engine fails. Needs `nvidia-smi -L`, written against captured output from real hardware, plus
-  the driver-version check above. No MIG box in this fleet.
-Nothing else is outstanding here: the capability check below is built.
+- No scan has asked. Grove seeded the box from its instance type and never scanned it.
+- The box has one card, so there is no GPU-to-GPU path to describe.
 
-## What a card can RUN
+No check uses this field at this time. It lets an operator who places a multi-card Model Replica see the link that tensor parallel would use.
 
-Capacity and capability are different questions. A T4 has room for a 9 GB model and still cannot
-serve it: nearly every modern repo states `bfloat16`, that needs compute capability **8.0**, and
-vLLM does not fall back — it raises and exits, minutes into a play, on the box.
+## Capability checks
 
-`GPU Type.compute_capability` is the figure, read from `nvidia-smi --query-gpu=compute_cap` and
-seeded like `vram_gb` — once, never overwritten, so a correction survives a rescan. `Model.torch_dtype`
-is what the repo asks for, read by Fetch Architecture. `placement_errors` compares them, and the
-scheduler rejects the box before anything is pulled.
+Capacity and capability are different questions. A T4 has room for a 9 GB model and still cannot serve it. Almost every current model repo states `bfloat16`, and that needs compute capability 8.0. vLLM does not fall back to a different dtype. It raises an error and exits on the box, minutes after the play starts.
+
+Three values take part:
+
+- `GPU Type.compute_capability` is the figure of the card. Grove reads it from `nvidia-smi --query-gpu=compute_cap`. Grove sets it once, like `vram_gb`, and never overwrites it. Thus a correction stays after the next scan.
+- `Model.torch_dtype` is the dtype that the repo asks for. **Fetch Architecture** reads it.
+- `placement_errors` compares the two. The scheduler rejects the box before Grove pulls anything.
 
 | Check | Needs | Skipped when |
 |---|---|---|
 | weights in bfloat16 | cc ≥ 8.0 | the card is unscanned (0) or the Model has no dtype |
 | `kv_cache_dtype: fp8` | cc ≥ 8.9 | the card is unscanned (0) |
 
-**The remedy is the point.** `dtype` is an `OVERRIDABLE` knob, so the error names a fix that works:
-`float16` on the deployment, or on ONE replica when a single older box needs it. A check that could
-only refuse would just move the failure earlier.
+The error message names a fix that works. `dtype` is an `OVERRIDABLE` setting, so the fix is `float16` on the Model Deployment. If only one older box needs it, set `float16` on that one Model Replica. A check that can only refuse would only move the failure to an earlier time.
 
-`0` means nobody has asked the card, and an unknown skips the check — the same reading a blank CPU
-architecture gets. Refusing there would make every provider-seeded box unplaceable until someone
-SSHed into it.
+`0` means that no scan has asked the card. An unknown value skips the check, in the same way as a blank CPU architecture. If Grove refused in that case, no placement could use a box that the provider seeded until a person connected to it with SSH.
 
-Two fetch caveats, both learned the hard way: the dtype is on the **language model** in a multimodal
-repo (`text_config.dtype`) and transformers 4.57 renamed `torch_dtype` to `dtype`, so `config_dtype`
-reads both spellings in both places. And a card's fetched columns do not refresh when its TYPE
-changes, so `GPU Type.on_update` pushes them and a scan re-pulls them — otherwise correcting a
-figure here would never reach the cards the checks actually read.
+Two rules apply to the fetched values:
+
+- In a multimodal repo, the dtype is on the language model (`text_config.dtype`). Also, transformers 4.57 renamed `torch_dtype` to `dtype`. Thus `config_dtype` reads both spellings in both places.
+- The fetched columns of a card do not refresh when its `GPU Type` changes. Thus `GPU Type.on_update` writes them to the cards, and a scan reads them again. Without this, a corrected figure would never reach the cards, and the checks read the cards.
+
+## Not built
+
+MIG enumeration is not built.
+
+- `scan_gpus.yml` queries `--query-gpu`, which reports the parent card. Thus a MIG box would show one 80 GB A100 where there are seven 10 GB slices. The fit check would pass and the engine would fail.
+- The work needs `nvidia-smi -L`, written against captured output from real hardware. It also needs the driver version check in [`device_id` forms](#device_id-forms).
+- This fleet has no MIG box.
+
+Nothing else is outstanding here. The [capability check](#capability-checks) is built.

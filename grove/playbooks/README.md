@@ -1,220 +1,403 @@
-# `playbooks/` — how a box gets built
+# grove/playbooks: how a box is built
 
-One Ansible project per **kind of box**, named after the doctype whose boxes its playbooks run
-against. `grove.utils.ansible_project_dir("Gateway Server")` is literally
-`playbooks/gateway_server`, so a folder name is not a convention you can rename freely.
+## Purpose
 
-```
-playbooks/
-  gateway_server/     gateway.yml  deploy_agent.yml  deploy_tls.yml  retire_exporter.yml  config.yml  memory.yml  stop.yml   + config.json.j2, systemd/
-  ingress_server/     ingress.yml  deploy_agent.yml  config.yml
-  inference_server/   provision.yml  serve.yml  reconfigure.yml  container_state.yml  teardown.yml  deploy_tls.yml
-  machine/            grow_root.yml  scan_gpus.yml     — box-level, no role layered on yet
-  monitoring_agent/   agent.yml  config.yml  exporters.yml  push_targets.yml  vector.yml
-  gateway_store/      store.yml  stop.yml  ping.yml     — Redis only, shared by a Network's gateways
-  roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector
-```
+This folder holds the Ansible projects that build and change a box. There is one project per kind of box. Grove runs each play in-process from a doctype and records the run in Ansible Play and Ansible Task documents. Grove does not run a play from a shell, and the plays do not compile pathway.
 
-A project's own `roles/` is searched first, then `playbooks/roles/`. So a shared role is written once
-and named from anywhere, with no copy and no symlink to keep pointing.
+Main sections:
 
-Some plays deliberately live in a project that is not the doctype they run for, because they are the
-same work on either kind of box: `deploy_tls.yml` and `retire_exporter.yml` sit under `gateway_server/`
-and an **Ingress** Server runs them with `project="Gateway Server"` (a standalone Inference Server has its own, because
-its nginx needs a reload that pathway does not), and `exporters.yml` and `vector.yml` belong to Monitoring Agent but
-run against the fleet's boxes (`exporters.yml` on Inference Servers, `vector.yml` on Gateway Servers,
-Gateway Stores and Ingress Servers).
+- [How Grove runs a play](#how-grove-runs-a-play)
+- [Layout](#layout)
+- [Configuration](#configuration)
+- [Operation](#operation)
+- [Validation](#validation)
+- [Constraints](#constraints)
+- [Memory limit of pathway](#memory-limit-of-pathway)
+- [A store's Redis](#a-stores-redis)
+- [Monitoring](#monitoring)
 
-## How a play is actually run
+## How Grove runs a play
 
-Never from a shell. A doctype that stands on a box mixes in `AnsibleHost` and calls:
+Grove does not run a play from a shell. A doctype that has a box behind it mixes in `AnsibleHost` and calls `run_playbook`:
 
 ```python
 self.run_playbook("deploy_agent.yml", extravars={...})
 self.run_playbook("exporters.yml", project="Monitoring Agent")   # a shared play
 ```
 
-Callers name a playbook — never a path, a server type or a Machine. `project=` is only for a play
-that belongs to one doctype but runs against another's boxes.
+A caller names a playbook. A caller does not name a path, a server type or a Machine. Use `project=` only for a play that belongs to one doctype but runs against the boxes of a different doctype.
 
-`ansible_runner.run_play` then:
+Then `ansible_runner.run_play` does these steps:
 
-1. Loads the **Machine** behind the doc and refuses without a `public_ip`.
-2. Builds a **single-host inventory** from it (`ssh_user`, `ssh_port`).
-3. Pins `ansible_python_interpreter=/usr/bin/python3` when the Machine has a `cloud_provider`, because
-   cloud GPU images ship several pythons and auto-discovery lands on one without `python3-apt`/cffi,
-   which crashes the `apt` module. Extra-vars are highest precedence, and an explicit one still wins.
-4. Runs Ansible's `PlaybookExecutor` **in-process** with a custom stdout callback, which is what
-   writes the tracking docs live rather than after the fact.
+1. It loads the Machine behind the document. If the Machine has no `public_ip`, it refuses to run.
+2. It builds a single-host inventory from the Machine (`ssh_user`, `ssh_port`).
+3. If the Machine has a `cloud_provider`, it sets `ansible_python_interpreter=/usr/bin/python3`. See [Python interpreter](#python-interpreter).
+4. It runs the `PlaybookExecutor` of Ansible in-process with a custom stdout callback. The callback writes the tracking documents during the play, not after it.
 
-There is no `ansible-playbook` subprocess in this path. (`Ansible.run()` exists for ad-hoc use and is
-not what buttons call — it has no Frappe tracking.)
+This path has no `ansible-playbook` subprocess. `run_play` calls `Ansible.run()`, which returns the Ansible Play document and the return code of Ansible.
 
-## What you read afterwards
+### Python interpreter
 
-- **Ansible Play** — one run, its status and `rc`. `rc == 0` is success; the callers turn that into
-  Active or Broken.
-- **Ansible Task** — one row per task, created **as it starts**. Handler tasks included: without that
-  hook, a failure inside a handler produced a play that failed with no row saying why.
+Cloud GPU images ship more than one Python. Auto-discovery selects one that has no `python3-apt` or cffi, and that crashes the `apt` module. Thus Grove sets the interpreter for a Machine with a `cloud_provider`. Extra-vars have the highest precedence, and an explicit `ansible_python_interpreter` extra-var from the caller still wins.
 
-## Conventions in the plays themselves
+## Layout
 
-- **Idempotent, and honest about it.** `creates:` guards on anything expensive (a generated key,
-  predownloaded weights); a rendered script's *content* is what decides whether a container is
-  replaced.
-- **`extravars` write config files whole.** `agent.env` is generated from them, so a caller that omits
-  one variable does not leave the old value — it writes a **blank**. That is fatal for the admin token
-  and silently wrong for a hostname, which is why `tests/test_gateway_agent.py` asserts that every
-  variable a template renders is one the button passes.
-- **Restart vs reload is a real distinction.** Identity and secrets (`agent.env`) make it a different
-  process → restart. Tunables (`config.json`) are re-read on `SIGUSR1` → reload, so live token streams
-  are untouched. A new binary reloads too: `SIGHUP` forks a child that inherits the listening sockets
-  and serves at once while the old process drains, so Deploy Agent is not a traffic event. A changed
-  `agent.env` still restarts — the child reads its environment from systemd, not from the parent.
-- **A certificate renewal is a file copy.** `deploy_tls.yml` ships the fleet wildcard and nothing else;
-  pathway watches the file's mtime and uses the new one on the next handshake. The one restart is a box
-  set up before its Geography had a certificate: pathway decides at startup whether to open :443, so the
-  first certificate writes the TLS lines into `agent.env` and restarts once; every later run finds them.
-- **`systemctl reload-or-restart`, not the systemd module's `state: reloaded`.** That refuses on an
-  inactive unit — and a box with a stopped gateway is the likeliest one to be having a binary shipped
-  to it, so the deploy would fail on the handler with the fix already on disk, unstarted.
-- **Reconcile the *running* state, not just the file.** A `blockinfile` that already matches reports
-  unchanged and never notifies its handler again, so a setting can sit correct in the config and inert
-  in the process for the life of the box. See "enforce persistence on the running redis" in
-  `roles/redis`, which a Gateway Store runs.
-- **Pathway's memory cap is one number, in a drop-in.** `roles/pathway_memory` writes
-  `pathway.service.d/memory.conf` with `MemoryMax`: the limit the Update Memory Limit button was
-  given, or 0 for the box's RAM less a 512 MB reserve for everything else on it. Setup writes it
-  too; on a live box the button runs `gateway_server/memory.yml` (Ingress Servers too), and the doc
-  records the limit only once the play succeeds. The same file sets `GOMEMLIMIT` to 90% of the cap.
-  `MemoryMax` lands on the running process at the `daemon-reload`; `GOMEMLIMIT` is environment, so
-  it is read at pathway's next restart, which the role causes only when passed
-  `pathway_memory_restart: true` — Resize Server does, on a box in maintenance with nothing in
-  flight, because its RAM just changed.
-- **Non-fatal cleanup is guarded, not assumed.** Stopping OpenResty on a box that never had it uses
-  `failed_when: false`.
-- **The binary is downloaded, never compiled.** The agent lives in its own repo; `install_gateway_agent`
-  fetches a release with a `sha256:` checksum. Which release is the server's own Pathway Version (typed
-  before Provision, moved by a Pathway Update), so a rollback is a Pathway Update naming the older tag
-  — not a control-plane release. The one exception is a dev deploy:
-  `scripts/dev_deploy_pathway.py` builds a pathway working tree into `<bench>/builds/` and ships it to
-  one Gateway Server through the same play. `agent_version` still names the box's release, and the
-  next Deploy Agent or Provision puts that release back.
+There is one Ansible project per kind of box. Each project has the name of the doctype whose boxes its playbooks run against. `grove.utils.ansible_project_dir("Gateway Server")` returns `playbooks/gateway_server`. Thus a folder name is not a free choice, and you cannot rename a folder freely.
 
-## Resizing a box
+```
+playbooks/
+  gateway_server/     gateway.yml  deploy_agent.yml  deploy_tls.yml  retire_exporter.yml  config.yml  memory.yml  stop.yml   + config.json.j2, logrotate, systemd/
+  ingress_server/     ingress.yml  deploy_agent.yml  config.yml   + config.json.j2, logrotate, systemd/
+  inference_server/   provision.yml  serve.yml  reconfigure.yml  container_state.yml  teardown.yml  deploy_tls.yml  mirror_weights.yml
+  machine/            grow_root.yml  scan_gpus.yml     - box-level, no role layered on yet
+  monitoring_agent/   agent.yml  config.yml  exporters.yml  push_targets.yml  vector.yml
+  gateway_store/      store.yml  stop.yml  ping.yml     - Redis only, shared by a Network's gateways
+  roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector
+```
 
-`Server Resize` (see `doctype/README.md`) runs the plays around a Machine stop/start. The two
-`stop.yml`s stop the service through systemd — pathway's SIGTERM drains, redis's saves the RDB and
-fsyncs the AOF — so the box is stopped idle and AWS's graceful-stop timer never races a drain. Neither
-is `redis-cli SHUTDOWN`: the packaged unit has `Restart=always`. Both units are enabled and come back
-on boot; `gateway_store/ping.yml` is the wait for redis to answer, `redis-cli ping` until `PONG`.
-Pathway holds no usage to flush: each request lands in the store as it ends, or on the box's disk
-spool when the store refuses.
+Ansible searches the `roles/` folder of the project first, and then `playbooks/roles/`. Thus a shared role exists in one place, and any project can name it. No copy and no symlink are necessary.
+
+### Plays that run on the boxes of a different doctype
+
+Some plays are in the project of one doctype but run on the boxes of a different doctype. This is deliberate, because the work is the same on each kind of box.
+
+| Play | Project | Runs on |
+|---|---|---|
+| `deploy_tls.yml` | `gateway_server/` | Gateway Server and Ingress Server |
+| `retire_exporter.yml` | `gateway_server/` | Gateway Server and Ingress Server |
+| `exporters.yml` | Monitoring Agent | Inference Server |
+| `vector.yml` | Monitoring Agent | Gateway Server, Gateway Store and Ingress Server |
+
+An Ingress Server runs the two `gateway_server/` plays with `project="Gateway Server"`. A standalone Inference Server has its own `deploy_tls.yml`, because its nginx needs a reload and pathway does not.
+
+## Configuration
+
+A play takes its values as extra-vars. The doctype button passes them. A play writes each config file whole from them: see [Extra-vars write config files whole](#extra-vars-write-config-files-whole).
+
+This table lists the variables that this document names:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ansible_python_interpreter` | `/usr/bin/python3` if the Machine has a `cloud_provider` | The Python that Ansible uses on the box. See [Python interpreter](#python-interpreter). |
+| `admin_token` | None. It is required. | The admin token for `agent.env`. See [Run a play by hand](#run-a-play-by-hand). |
+| `pathway_memory_restart` | Not passed | If `true`, `roles/pathway_memory` restarts pathway. See [Memory limit of pathway](#memory-limit-of-pathway). |
+| `redis_version` | `~=8.12.0` | The Redis release line that `roles/redis` installs. See [A store's Redis](#a-stores-redis). |
+| `vector_redis_password` | Not passed | The password of the store. If it is passed, `vector.yml` installs `redis_exporter`. See [Redis metrics of a store](#redis-metrics-of-a-store). |
+| `vector_unshipped_lines` | Set per box type in `vector_variables` | Rules for log lines that stay on the box. See [Log lines](#log-lines). |
+
+## Operation
+
+### Run a play from Grove
+
+Use the buttons of the doctype. A button passes the extra-vars and records what happened. To read the result, see [Validation](#validation).
+
+### Run a play by hand
+
+Use a shell only if you must. Then do these steps:
+
+1. Run the play from the bench, so that the paths resolve.
+2. Pass the same extra-vars that the button passes. `admin_token` is the most important one.
+
+If `admin_token` is absent, the play stops at an assertion. Thus the play does not leave a box that crash-loops.
+
+### Resize a box
+
+Server Resize runs plays before and after a Machine stop and start. For the doctype, see [`grove/infrastructure/README.md`](../infrastructure/README.md).
+
+| Play | What it does |
+|---|---|
+| `gateway_server/stop.yml` | It stops pathway through systemd. On SIGTERM, pathway does a connection drain. |
+| `gateway_store/stop.yml` | It stops Redis through systemd. On SIGTERM, Redis saves the RDB and fsyncs the AOF. |
+| `gateway_store/ping.yml` | It waits for Redis to answer. It runs `redis-cli ping` until the answer is `PONG`. |
+
+Notes about the two `stop.yml` plays:
+
+- Each play stops its service before the Machine stops, so the box is idle at that time. Thus the graceful-stop timer of AWS does not run at the same time as a connection drain.
+- `gateway_store/stop.yml` does not use `redis-cli SHUTDOWN`, because the `store-redis` unit has `Restart=always`.
+- Both units are enabled, so they start again on boot.
+- pathway holds no usage to flush. Each request goes to the store when it ends, or to the disk spool of the box if the store refuses it.
+
+## Validation
+
+After a play runs, read these documents:
+
+| Document | Content |
+|---|---|
+| Ansible Play | One run, with its status and `rc`. `rc == 0` means success. The callers turn the result into **Active** or **Broken**. |
+| Ansible Task | One row per task. Grove creates the row when the task starts. |
+
+Handler tasks get an Ansible Task row too. Without that hook, a failure in a handler gives a failed play with no row that shows the cause.
+
+`tests/test_gateway_agent.py` checks the variables of the templates. See [Extra-vars write config files whole](#extra-vars-write-config-files-whole).
+
+## Constraints
+
+Obey these rules when you write or change a play.
+
+### Make each play idempotent
+
+A play must be idempotent. Put a `creates:` guard on each expensive step, such as a generated key or predownloaded weights. The content of a rendered script decides whether a play replaces a container.
+
+### Extra-vars write config files whole
+
+A play writes each config file whole from `extravars`. For example, a play generates `agent.env` from them. If a caller omits one variable, the play does not keep the old value. It writes a blank value. A blank admin token is fatal. A blank hostname is wrong and gives no error.
+
+Thus `tests/test_gateway_agent.py` asserts that the button passes every variable that a template renders.
+
+### Restart or reload
+
+A restart and a reload are different actions. Use the correct one for each change:
+
+| Change | Action | Reason |
+|---|---|---|
+| `agent.env` (identity and secrets) | Restart | The change makes pathway a different process. |
+| `config.json` (tunables) | Reload | pathway reads the file again on `SIGUSR1`. Live token streams continue. |
+| A new binary | Reload | pathway hands over to a child process on `SIGHUP`. |
+
+On `SIGHUP`, pathway forks a child. The child inherits the listening sockets and serves immediately, while the old process does a connection drain. Thus **Deploy Agent** does not interrupt traffic.
+
+A changed `agent.env` still causes a restart, because the child reads its environment from systemd, not from the parent.
+
+### Certificate renewal is a file copy
+
+`deploy_tls.yml` ships the fleet wildcard certificate and nothing else. pathway watches the mtime of the file and uses the new certificate on the next handshake.
+
+A restart occurs in one case: a box that was set up before its Geography had a certificate. pathway decides at startup whether to open `:443`. Thus the first certificate run writes the TLS lines into `agent.env` and restarts pathway one time. Each later run finds the lines there.
+
+### Use `systemctl reload-or-restart`
+
+Use `systemctl reload-or-restart`. Do not use `state: reloaded` of the systemd module, because it refuses on an inactive unit. A box with a stopped gateway is the most likely box to receive a new binary. With `state: reloaded`, the deploy fails in the handler: the fix is on disk, but pathway is not started.
+
+### Reconcile the running state
+
+Reconcile the running state, not only the file. A `blockinfile` task that already matches reports unchanged and does not notify its handler again. Thus a setting can be correct in the config file but not active in the process for the life of the box.
+
+For an example, see the task "enforce persistence on the running redis" in `roles/redis`. A Gateway Store runs this role.
+
+### Guard cleanup that can fail
+
+Do not assume that a cleanup step succeeds. Put a guard on a cleanup step whose failure is not fatal. For example, the task that stops OpenResty uses `failed_when: false`, because some boxes never had OpenResty.
+
+### Download the pathway binary
+
+A play downloads the pathway binary. A play does not compile it. pathway is in its own repository. The role `install_gateway_agent` fetches a release and checks it with a `sha256:` checksum.
+
+The Pathway Version of the server selects the release. An operator types it before Provision, and a Pathway Update moves it. Thus a rollback is a Pathway Update that names the older tag. A rollback is not a Grove release.
+
+The one exception is a development deploy. `scripts/dev_deploy_pathway.py` builds a pathway working tree into `<bench>/builds/`. Then it ships the build to one Gateway Server through the same play.
+
+`agent_version` still names the release of the box. The next **Deploy Agent** or Provision puts that release back.
+
+## Memory limit of pathway
+
+The memory limit of pathway is one number in a systemd drop-in. `roles/pathway_memory` writes `pathway.service.d/memory.conf` with two settings:
+
+| Setting | Value | When it takes effect |
+|---|---|---|
+| `MemoryMax` | The limit that the **Update Memory Limit** button gives. A limit of 0 means the RAM of the box less a 512 MB reserve for everything else on it. | At the `daemon-reload`, on the running process. |
+| `GOMEMLIMIT` | 90% of the limit. | At the next restart of pathway, because it is an environment variable. |
+
+The role restarts pathway only if it gets `pathway_memory_restart: true`. **Resize Server** passes it, because the RAM of the box changed. At that time the box is in maintenance and has no request in flight.
+
+These operations write the drop-in:
+
+- Setup writes it.
+- On a live box, the **Update Memory Limit** button runs `gateway_server/memory.yml`. The button does the same on an Ingress Server.
+
+The document records the limit only after the play succeeds.
 
 ## A store's Redis
 
-`roles/redis` installs Redis from Redis's own APT repository (`packages.redis.io`), not Ubuntu's.
-`redis_version` in its defaults is pip's `~=`: `~=8.12.0` takes the newest 8.12.x the repository has,
-never 8.14. `tasks/repository.yml` adds the repository and picks that package; a
-line with nothing at the floor fails there, before anything is stopped. Two stores set up on different
-days can be on different patch releases, so a Gateway Store's `redis_version` is what the box reported
-(the role's last task), not the setting.
+`roles/redis` installs Redis from the APT repository of Redis (`packages.redis.io`), not from the Ubuntu repository.
 
-The packages are there for the binary. Redis itself runs as `store-redis`: Grove's own unit, as the
-`frappe` account, on Grove's own files:
+### Redis version
 
-| | Path |
-|---|---|
-| unit | `/etc/systemd/system/store-redis.service` |
-| config | `/etc/store-redis/redis.conf`, written whole by the role (`templates/redis.conf.j2`); what it does not set is Redis's own default |
-| data | `/var/lib/store-redis` |
-| log | `/var/log/store-redis/redis.log`, which Vector reads through the `frappe` group |
+`redis_version` in the role defaults uses the `~=` operator of pip. The value `~=8.12.0` selects the newest 8.12.x release that the repository has, and never 8.14.
 
-The packages' own `redis-server` unit is masked, before the install that would start it: left alone it
-comes up on 6379 at every boot and install, as `redis`, on the packages' config and data. A mask set by
-hand outlives package upgrades. Their `/etc/redis`, `/var/lib/redis` and `/var/log/redis` are not used:
-the install scripts chown those back to `redis` every time. A config or unit that changed restarts
-Redis; persistence is checked on the running server as well.
+`tasks/repository.yml` adds the repository and selects that package. If the repository has no release on that line at or above the floor version, the role fails there. The failure occurs before the role stops anything.
 
-Only Setup (`store.yml`) runs the role, so this is what a new store gets. A store set up before it keeps
-the packaged Redis: nothing moves it, and Setup is offered on a Pending or Broken store alone. The role
-is not for such a store. It copies no data, and with the packaged Redis still holding port 6379
-`store-redis` fails to start. For those stores the backups and log shipping still read the packaged
-paths (`CONFS`, `LOGS` in `gateway_store.py` name both), while `stop.yml`, which Server Resize runs,
-names `store-redis` and finds nothing to stop there.
+Two stores that were set up on different days can run different patch releases. Thus the `redis_version` of a Gateway Store is the version that the box reported, not the setting. The last task of the role reads it.
+
+### The `store-redis` unit
+
+The packages supply only the binary. Redis runs as `store-redis`. Grove owns this unit and its files, and the unit runs as the `frappe` account.
+
+| Item | Path | Notes |
+|---|---|---|
+| Unit | `/etc/systemd/system/store-redis.service` | |
+| Config | `/etc/store-redis/redis.conf` | The role writes the whole file from `templates/redis.conf.j2`. A setting that the file does not set has the Redis default. |
+| Data | `/var/lib/store-redis` | |
+| Log | `/var/log/store-redis/redis.log` | Vector reads it through the `frappe` group. |
+
+If the config or the unit changes, the role restarts Redis. The role also checks persistence on the running server.
+
+### The packaged `redis-server` unit
+
+The role masks the `redis-server` unit of the packages, before the install that starts it. Without the mask, that unit starts on port 6379 at every boot and every install. It runs as `redis`, on the config and data of the packages. A mask that is set by hand stays through package upgrades.
+
+Grove does not use the package directories `/etc/redis`, `/var/lib/redis` and `/var/log/redis`. The install scripts chown them back to `redis` every time.
+
+### Stores with the packaged Redis
+
+Only Setup (`store.yml`) runs the role. Thus a new store gets `store-redis`. A store that was set up before this role keeps the packaged Redis. Nothing moves such a store, and Setup is available only on a **Pending** or **Broken** store.
+
+The role is not for such a store:
+
+- The role copies no data.
+- The packaged Redis still holds port 6379, so `store-redis` fails to start.
+
+For such a store, these differences apply:
+
+- The backups and the log shipping still read the packaged paths. `CONFS` and `LOGS` in `gateway_store.py` name both sets of paths.
+- `stop.yml`, which Server Resize runs, names `store-redis` and finds nothing to stop there.
 
 ## Monitoring
 
-One vmagent per fleet (`monitoring_agent/agent.yml`), on its own box. It holds no target list: it asks
-Grove (`grove.monitoring.targets`, http_sd) for the boxes, engines and pods that name this agent and
-re-asks on the interval, so a deploy or a new box appears with nothing re-run. With **Push Targets
-Manually** ticked, Grove writes the lists onto the box instead (file_sd, `push_targets.yml`) for a Grove
-the box cannot reach — same entries and labels (`machine`, `region`, `server`, `engine`), but a snapshot
-that goes stale until Push Targets is pressed again. The agent box installs its own node_exporter, bound
-to localhost, since no Setup play would, and scrapes itself.
+Two tools collect metrics and logs from the boxes:
 
-Only inference boxes are scraped; a Gateway Server, Gateway Store or Ingress Server ships its host
-metrics with Vector instead (below) and carries no exporter the fleet scrapes (a store's redis exporter
-is bound to localhost and read by its own Vector). An inference box answers on one port and
-its exporters are re-published as paths behind it (`/metrics/node`, `/metrics/gpu`), so it needs nothing
-open but 22 and that port; the exporters still listen on 9100/9400, just not from outside. Every target
-is https on the box's TLS front with a self-signed certificate, so both scrape jobs skip verification:
-the scrape is encrypted, the box is not authenticated. Only the host job authenticates — the two
-exporter paths sit behind basic auth (the Scrape Password, rotated by the Inference Server's Update
-Scrape Auth button through `exporters.yml`), because an exporter answers anyone who reaches it. An
-engine's `/metrics` under `/e/<slug>/` is guarded by nothing, exactly as when its port was open: vLLM's
-auth middleware covers `/v1`, not `/metrics`.
+| Box | Tool |
+|---|---|
+| Inference Server | vmagent scrapes the exporters of the box. See [Target discovery](#target-discovery) and [Scraped boxes](#scraped-boxes). |
+| Gateway Server, Gateway Store, Ingress Server | Vector pushes host metrics and logs to datum. See [Vector and datum](#vector-and-datum). |
 
-### Vector → datum
+### Target discovery
 
-Every Gateway Server, Gateway Store and Ingress Server runs Vector (`monitoring_agent/vector.yml`, shared role
-`roles/vector`, pinned deb, the package's own unit). It pushes to **datum**, the write door in front of
-ClickHouse, at the two routes its Region's Monitoring tab names: `host_metrics` plus Vector's own
-`internal_metrics` by Prometheus remote write (`Metrics Endpoint`), and every
-`/var/log/pathway/*.log` (`payload.log` included — the box's 7-day rotation is not the retention
-story any more, datum's is; its lines run past Vector's 100 KiB default, so the file source reads up to 8 MiB a line, under datum's 12 MiB body) and `/var/log/redis/*.log` (Vector sits in `adm` for them) as datum log lines (`Logs Endpoint`: `ts`,
-`product: grove`, `service` = log directory, `source` = file name; pathway's slog JSON is parsed, so
-`level` is its `level` as written (pathway writes datum's names, `info`, `warning`, `error`: datum answers 422 to a batch
-holding a level it does not name, `warn` among them, and Vector drops that batch whole), `message` is its `msg` and every other key is an attribute, groups flattened with `_`,
-prompts and outputs whole, beside `host`, `server`, `machine`, `region`; a line that is not JSON keeps datum's
-8 KiB message cap and ships whole as attribute `line`; a line a `vector_unshipped_lines` rule matches, by file, key and
-values, stays on the box). Each box type names its own log files and rules in `vector_variables`: a pathway
-box its three logs, keeping `access.log` lines with `path` `/healthz`; a store redis's log. Batches stay under datum's 10,000
-cap and each sink flushes once a minute (datum takes 12 writes a minute per token and route); the logs sink also flushes at 32 MB and sends one request every 6 seconds, so a burst of large payload lines waits in the disk buffer and datum does not answer 429. Sink
-healthchecks are off (datum answers 405 to a GET), and each sink keeps a disk buffer because datum
-buffers nothing, dropping the newest event when it is full rather than stalling the sources. Host metrics arrive as `host_*` series, not node_exporter's `node_*` (cpu, disk, filesystem, load, host, memory,
-network, tcp; not the per-process and per-cgroup collectors, which were four fifths of the volume; snap
-loop devices and squashfs mounts and the loopback are excluded). On a Gateway
-Store the same play lays oliver006's `redis_exporter` (`roles/redis_exporter`, localhost 9121, the store's
-password from `vector_redis_password`, root-only env file, `DynamicUser` unit) and Vector scrapes it
-(`prometheus_scrape`) into the same remote write as `redis_*` series: memory against maxmemory, clients,
-evictions, ops, hit ratio, bgsave and AOF status. No password passed, no exporter and no scrape.
+Each fleet has one vmagent (`monitoring_agent/agent.yml`) on its own box. vmagent holds no target list. It asks Grove for the boxes, engines and pods that name this Monitoring Agent (`grove.monitoring.targets`, http_sd). It asks again on the interval. Thus a deploy or a new box appears without a new play run.
 
-The token is datum's: a JWT Central signs for one `resource_id` (`grove:<machine>`), good for as long
-as Central says (`expires_in`, 7 days today) with no revocation, addressed to the Region's `central_region`
-(Central's own name for it). Grove mints it from Central (`grove.infrastructure.datum.mint_token`, Grove Settings → Central)
-inside the job and stores only when it runs out (`datum_token_expires_at`); `grove.infrastructure.datum.refresh_tokens`,
-hourly, re-runs the play on every box with `is_vector_setup` whose token has a day or less left. Setup chains the play as its own job; **Install Vector** (then **Update
-Vector**) re-runs it by hand. A Gateway or Ingress Server set up before Vector shows **Migrate to Vector**
-instead until `is_vector_setup`: vector.yml, then `gateway_server/retire_exporter.yml` stops and removes the
-node_exporter and scrape htpasswd its old play installed — Vector first, so the box is never unwatched. `ship_host_metrics` off drops the `host_metrics` source and nothing else:
-an Atlas machine's Pilot already ships those, and nobody else ships the logs.
+If the site runs in developer mode (`is_pushing_targets`), Grove writes the lists onto the box instead (file_sd, `push_targets.yml`). This mode is for a Grove that the box cannot reach: the URL of a development site is a laptop. The entries and the labels are the same (`machine`, `region`, `server`, `engine`). However, the lists are a snapshot. They go stale until you press **Push Targets** again.
 
-The roster's token is the one Grove keeps: `Region.ensure_datum_token` holds it on the Region (`datum_token`,
-encrypted, with `datum_token_expires_at`) and asks Central again only with five minutes left, or after datum
-answers 401 — not once a minute.
+The Monitoring Agent box installs its own node_exporter, bound to localhost, because no Setup play installs one there. vmagent scrapes its own box.
 
-datum keeps no roster, so a quiet `resource_id` looks the same whether the box died or Grove took it
-down. Grove writes the roster itself, Atlas's way (`atlas_metal_server_info`): every minute
-`grove.infrastructure.datum.push_roster` posts one `grove_machine_info{machine, status, vector} 1` per Machine under
-`grove:region-<region>` to each Region's datum (the JSON route beside the remote-write one), `vector` 1 when a
-box with `is_vector_setup` pushes under `grove:<machine>`. Reader rule (Insights): expected = Machines
-whose latest roster row reads Active with vector 1; alert on one with no row of its own in the last few
-minutes. Stopped and Terminated drop out of expected; an Active box that never shipped is in it, so a
-broken pipeline shows. No per-action hook, so a new action (a resize job) needs nothing.
+### Scraped boxes
 
-## Running one by hand
+vmagent scrapes only Inference Servers. A Gateway Server, Gateway Store or Ingress Server ships its host metrics with Vector instead, and has no exporter that the fleet scrapes. See [Vector and datum](#vector-and-datum). The `redis_exporter` of a store is bound to localhost, and the Vector of that store reads it.
 
-Prefer the doctype buttons: they pass the extra-vars, and they record what happened. When you do need
-a shell, do it from the bench so the paths resolve, and pass the same extra-vars the button does —
-notably `admin_token`, or the play asserts its way out rather than leaving a crash-looping box.
+An Inference Server answers on one port. It publishes its exporters again as paths behind that port (`/metrics/node`, `/metrics/gpu`). Thus the box needs no open port except 22 and that port. The exporters still listen on ports 9100 and 9400, but not from outside the box.
+
+These rules protect the targets:
+
+- Every target is HTTPS on the TLS front of the box, with a self-signed certificate. Thus both scrape jobs skip verification. The scrape is encrypted, but the box is not authenticated.
+- Only the host job authenticates. The two exporter paths are behind basic auth, because an exporter answers any client that reaches it.
+- The basic auth password is the Scrape Password. The **Update Scrape Auth** button of the Inference Server rotates it through `exporters.yml`.
+- The `/metrics` of an engine, under `/e/<slug>/`, has no guard. The auth middleware of vLLM covers `/v1`, not `/metrics`.
+
+### Vector and datum
+
+Every Gateway Server, Gateway Store and Ingress Server runs Vector. The play is `monitoring_agent/vector.yml`, and the shared role is `roles/vector`. The role installs a pinned deb and uses the unit of the package.
+
+Vector pushes to datum, the write service in front of ClickHouse. It uses the two routes that the **Monitoring** tab of the Region names:
+
+| Region field | Data | Format |
+|---|---|---|
+| **Metrics Endpoint** | `host_metrics` and the `internal_metrics` of Vector | Prometheus remote write |
+| **Logs Endpoint** | The log files of the box. See [Log lines](#log-lines). | datum log lines |
+
+### Log lines
+
+Vector reads these files:
+
+- On a pathway box, every `/var/log/pathway/*.log`. `payload.log` is one of them. Vector is in the group of the Grove user to read them.
+- On a store, every `/var/log/store-redis/*.log` and `/var/log/redis/*.log` (`LOGS` in `gateway_store.py`). Vector is in the `adm` group to read the packaged path.
+
+The retention of the `payload.log` lines is the retention of datum, not the 7-day rotation on the box. A `payload.log` line can be longer than the 100 KiB default of Vector. Thus the file source reads up to 8 MiB per line, which is below the 12 MiB body that datum takes.
+
+Each box type names its log files and its rules in `vector_variables`:
+
+- A pathway box names its three logs. Its rule keeps `access.log` lines with `path` `/healthz` on the box.
+- A store names the log of Redis.
+
+A datum log line has `ts`, `product: grove`, `service`, `source`, `level`, `message` and attributes:
+
+- `service` is the log directory.
+- `source` is the file name.
+
+Vector parses the slog JSON of pathway:
+
+- `level` is the `level` of the line, as pathway wrote it.
+- `message` is the `msg` of the line.
+- Every other key is an attribute. Groups are flattened with `_`. Prompts and outputs ship whole.
+- The attributes also hold `host`, `server`, `machine` and `region`.
+
+pathway writes the level names of datum: `info`, `warning` and `error`. datum answers 422 to a batch that holds a level that it does not name, and `warn` is one of those. Vector then drops the whole batch.
+
+Some lines get special handling:
+
+- A line that is not JSON keeps the 8 KiB message cap of datum. Vector ships the whole line as the attribute `line`.
+- A line that a `vector_unshipped_lines` rule matches stays on the box. A rule matches by file, key and values.
+
+### Batches and buffers
+
+- Batches stay below the 10,000 cap of datum.
+- Each sink flushes one time per minute. datum takes 12 writes per minute for each token and route.
+- The logs sink also flushes at 32 MB and sends one request every 6 seconds. Thus a burst of large payload lines waits in the disk buffer, and datum does not answer 429.
+- Sink healthchecks are off, because datum answers 405 to a GET.
+- Each sink keeps a disk buffer, because datum buffers nothing. If the buffer is full, the sink drops the newest event and does not stall the sources.
+
+### Host metrics
+
+Host metrics arrive as `host_*` series, not as the `node_*` series of node_exporter.
+
+- The collectors are cpu, disk, filesystem, load, host, memory, network and tcp.
+- The per-process and per-cgroup collectors are off. They were four fifths of the volume.
+- Snap loop devices, squashfs mounts and the loopback are excluded.
+
+### Redis metrics of a store
+
+On a Gateway Store, the same play installs the `redis_exporter` of oliver006 with the role `roles/redis_exporter`:
+
+- The exporter listens on localhost, port 9121.
+- It takes the password of the store from `vector_redis_password`.
+- Its env file is for root only.
+- Its unit is a `DynamicUser` unit.
+
+Vector scrapes the exporter (`prometheus_scrape`) into the same remote write as `redis_*` series. The series are memory against maxmemory, clients, evictions, ops, hit ratio, bgsave and AOF status.
+
+If no password is passed, there is no exporter and no scrape.
+
+### Box token for datum
+
+The token that Vector sends is a datum token. It is a JWT that Central signs for one `resource_id` (`grove:<machine>`).
+
+- The token is valid for as long as Central says (`expires_in`, 7 days today). It cannot be revoked.
+- The token is addressed to the `central_region` of the Region. This is the name that Central uses for the Region.
+- Grove mints the token from Central inside the job (`grove.infrastructure.datum.mint_token`). The settings for Central are in the Central section of Grove Settings.
+- Grove stores only the time when the token runs out (`datum_token_expires_at`).
+- `grove.infrastructure.datum.refresh_tokens` runs every hour. It runs the play again on every box with `is_vector_setup` whose token has a day or less left.
+
+### Install, update and migrate Vector
+
+- Setup chains the play as its own job.
+- **Install Vector** runs the play again by hand. After the first install, the button is **Update Vector**.
+- A Gateway Server or Ingress Server that was set up before Vector shows **Migrate to Vector** instead, until `is_vector_setup` is set.
+
+**Migrate to Vector** does these steps:
+
+1. It runs `vector.yml`.
+2. It runs `gateway_server/retire_exporter.yml`. This play stops and removes the node_exporter and the scrape htpasswd that the old play installed.
+
+Vector comes first, so that the box is never without monitoring.
+
+If `ship_host_metrics` is off, Vector drops the `host_metrics` source and nothing else. The Pilot of an Atlas machine already ships host metrics, and nothing else ships the logs.
+
+### Roster
+
+datum keeps no roster. Thus a quiet `resource_id` looks the same if the box died or if Grove took the box down. Grove writes the roster itself, in the same way as Atlas (`atlas_metal_server_info`).
+
+Every minute, `grove.infrastructure.datum.push_roster` posts one `grove_machine_info{machine, status, vector} 1` per Machine to the datum of each Region:
+
+- The samples go under `grove:region-<region>`.
+- The samples go to the JSON route, which is beside the remote-write route.
+- `vector` is 1 if a box with `is_vector_setup` pushes under `grove:<machine>`.
+
+The rule for a reader (Insights) has two steps:
+
+1. The expected Machines are those whose latest roster row reads Active with `vector` 1.
+2. Alert on an expected Machine that has no row of its own in the last few minutes.
+
+Results of this rule:
+
+- A Stopped or Terminated Machine is not in the expected set.
+- An Active box that never shipped is in the expected set. Thus a broken pipeline shows.
+- There is no hook per action. Thus a new action, such as a resize job, needs no change.
+
+Grove keeps the token of the roster. `Region.ensure_datum_token` holds it on the Region (`datum_token`, encrypted, with `datum_token_expires_at`). It asks Central again only when five minutes are left, or after datum answers 401. It does not ask every minute.

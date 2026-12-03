@@ -1,28 +1,38 @@
-# `cloud_provider/` — talking to the outside
+# grove/infrastructure/cloud_provider: provider clients and DNS
 
-Thin clients over provider APIs, plus the two things built on top: provisioning and reconciliation.
-Nothing here reads or writes a doctype except `reconcile.py`.
+## Purpose
 
-| File | What it is |
-|---|---|
-| `base.py` | `CloudClient` — the contract, and `CloudClientError`. A `Cloud Provider` doc builds its own client (`client(region)`). |
-| `aws.py` | `EC2Client`. |
-| `runpod.py` | `RunPodClient`. |
-| `dns.py` | `Route53Client`, and the two-tier record design. **Deliberately not a `CloudClient`** — see below. |
-| `provisioner.py` | Turning a doc's wishes into a running instance. A spawn retries only the provider's create call, up to the Pod's `provision_retries`, `SPAWN_RETRY_DELAY` apart; every lifecycle call leaves a `Pod Activity` row, and `fail()` writes the terminal one. A pod whose engine answers its health path but fails the warmup request is left `Loading` with a blank `engine_url` — a Pod's Broken, since the route table needs both — and a Failure doc says why. That is for the bring-up only: `reconcile.sync_all` re-decides on the health path alone, so the pod flips back to Running; the Failure doc is what survives. |
-| `schedule.py` | The hourly job: keeps each Pod inside its daily Up From / Down From window — one scheduled spawn per window (`scheduled_for` marks the day, so a spawn that gave up or a Stop pressed by hand holds), a terminate whenever a live pod is outside it. Jobs are de-duplicated per pod. |
-| `reconcile.py` | The `*/5` job: the provider owns whether an instance is up, so this closes the drift lifecycle jobs leave behind. |
+This package holds thin clients for the provider APIs. It also holds the two features built on them: provisioning and reconciliation. The clients (`base.py`, `aws.py`, `runpod.py`, `dns.py`) do not read or write a doctype. `provisioner.py`, `schedule.py` and `reconcile.py` do.
 
-## Why Route53 is not a CloudClient
+## Provisioning
 
-`CloudClient` is **one account in one region**, and every method on it is abstract. Route53 is global,
-and adding its methods to that contract would break `RunPodClient`, which cannot implement any of
-them. So `Route53Client` stands alone and the doctype assembles its arguments.
+`provisioner.py` turns the settings of a document into a running instance.
 
-## Gateway DNS: one multivalue set per Geography
+- A spawn retries only the create call of the provider. It retries up to the `provision_retries` of the Pod, with `SPAWN_RETRY_DELAY` between attempts.
+- Each lifecycle call writes a `Pod Activity` row. `fail()` writes the final row.
 
-A Geography's gateways share one record set at its endpoint (`Geography.endpoint`, e.g. `eu.<zone>`),
-so each geography is its own set:
+The engine of a Pod can answer its health path and still fail the warmup request. In that case:
+
+- The Pod stays `Loading` with a blank `engine_url`. For a Pod, this is the same as Broken, because the route table needs a Running status and an `engine_url`.
+- A Failure document gives the cause.
+
+This applies to the bring-up only. `reconcile.sync_all` decides again from the health path alone, so the Pod changes back to Running. Only the Failure document remains.
+
+## Pod schedule
+
+`schedule.py` is the hourly job. It keeps each Pod inside its daily **Up From** / **Down From** window.
+
+- Inside the window, it schedules one spawn per window. `scheduled_for` marks the day. Thus a spawn that stopped its retries stays stopped, and a **Stop** that an operator pressed stays in effect.
+- Outside the window, it terminates a live Pod each time that it finds one.
+- Jobs are de-duplicated per Pod.
+
+## Route53 client
+
+`Route53Client` is not a `CloudClient`, on purpose. `CloudClient` is one account in one region, and each of its methods is abstract. Route53 is global. If its methods were in that contract, `RunPodClient` would break, because it cannot implement any of them. Thus `Route53Client` is a separate class, and the doctype assembles its arguments.
+
+## Gateway DNS records
+
+There is one multivalue set per Geography. The gateways of a Geography share one record set at its endpoint (`Geography.endpoint`, for example `eu.<zone>`). Thus each Geography is its own set:
 
 ```
 in.<zone>   A, MULTIVALUE ANSWER, one row per GATEWAY in that geography, each with its own check
@@ -30,34 +40,71 @@ in.<zone>   A, MULTIVALUE ANSWER, one row per GATEWAY in that geography, each wi
   SetId=gw2-ap-south-1  HealthCheckId=hc-2   → 13.y.y.y
 ```
 
-One record per IP is the escape from "one health check per record": a multivalue row carries a single
-value and a single check, and Route53 drops the unhealthy rows out of the answer. With **every** row
-unhealthy it still answers with up to eight of them, so the last gateway is never dropped from DNS —
-a gateway in maintenance still receives clients, and they get its 503 with Retry-After.
+Route53 permits one health check per record. One record per IP is the way around this limit:
 
-**Ownership.** A Gateway Server owns its own name record, its multivalue row and its endpoint health
-check, which is created once and kept on the box's current address (`GatewayServer.ensure_health_check`:
-**Sync DNS Records** after a stop/start moves it, else it would probe the old IP for good) and probes
-pathway's `/healthz` on :80. An ingress gets only its own name record.
+- A multivalue row holds one value and one health check.
+- Route53 removes the unhealthy rows from the answer.
+- If every row is unhealthy, Route53 still answers with up to 8 of them. Thus DNS never drops the last gateway.
+- A gateway in maintenance still receives clients. They get its 503 with Retry-After.
 
-## Rules Route53 enforces that the code is shaped around
+### Record ownership
 
-- **A DELETE must repeat the record exactly as written** — value, TTL, routing policy, health check.
-  A DELETE that does not match leaves the record in place, which is a black hole for whatever share
-  of customers resolve to a box that is gone. Rows whose old shape cannot be reconstructed are listed
-  and deleted **verbatim**.
-- **A routing policy cannot be UPSERTed into another one.** A box whose row at the shared name was
-  written as a latency record finds the *same* record set under a different policy: it is deleted and
-  written again in one change batch, not updated (`get_other_policy_deletes`). Two batches would leave
-  the name empty in between, and resolvers cache that NXDOMAIN for the zone's negative TTL (900s).
-- **A health check cannot be deleted while a record still names it.** Rows come off first, always.
-  Getting this backwards leaks a billed check on every terminate and nothing surfaces it.
-- **`CallerReference` is the idempotency token for a health check.** A crash between the create and
-  the `db_set` that remembers the id would orphan a billed check answering to nobody *and* block its
-  own retry forever, so `HealthCheckAlreadyExists` is recovered by scanning for the reference.
+A Gateway Server owns three items:
 
-`HEALTH_CHECK_INTERVAL` / `HEALTH_CHECK_FAILURES` beside `TTL` (the shared row's) are the whole failover knob: 30×3 + 60s
-TTL is ~150s of stale answers at base price; 10×2 is ~50s at +$1/mo per check. Changing them also
-needs `update_health_check` on the checks that already exist — nothing reconciles that.
-`NAME_TTL` (300s) is a box's own name: dialled by the control plane, never failed over. Since a DELETE
-repeats it, changing it needs **Sync DNS** on every live box first, or their deletes miss.
+- Its own name record.
+- Its multivalue row.
+- Its endpoint health check. The health check probes `/healthz` of pathway on port 80.
+
+Grove creates the health check once and keeps it on the current address of the box (`GatewayServer.ensure_health_check`). After a stop and start, use **Sync DNS Records** to move it. If you do not, it probes the old IP permanently.
+
+An ingress gets only its own name record.
+
+## Layout
+
+| File | Owns |
+|---|---|
+| `base.py` | `CloudClient`, which is the contract, and `CloudClientError`. A `Cloud Provider` document builds its own client with `client(region)`. |
+| `aws.py` | `EC2Client`. |
+| `runpod.py` | `RunPodClient`. |
+| `dns.py` | `Route53Client` and the DNS records. See [Route53 client](#route53-client) and [Gateway DNS records](#gateway-dns-records). |
+| `provisioner.py` | Turns the settings of a document into a running instance. See [Provisioning](#provisioning). |
+| `schedule.py` | The hourly job that keeps each Pod inside its daily window. See [Pod schedule](#pod-schedule). |
+| `reconcile.py` | The `*/5` job. The provider owns whether an instance is up, so this job closes the drift that lifecycle jobs leave. |
+
+## Configuration
+
+`HEALTH_CHECK_INTERVAL`, `HEALTH_CHECK_FAILURES` and `TTL` together are the only failover setting. `TTL` is the TTL of the shared row.
+
+- 30×3 + 60s TTL gives ~150s of stale answers at base price.
+- 10×2 gives ~50s at +$1/mo per check.
+
+If you change them, you must also call `update_health_check` on the health checks that already exist. No code reconciles that.
+
+`NAME_TTL` (300s) is the TTL of the own name of a box. Grove dials that name, and it never fails over. A DELETE repeats the TTL. Thus before you change `NAME_TTL`, use **Sync DNS Records** on every live box. If you do not, their deletes do not match.
+
+## Constraints
+
+Route53 enforces these rules, and the code follows them.
+
+### DELETE requests
+
+A DELETE must repeat the record exactly as written: the value, the TTL, the routing policy and the health check.
+
+- If a DELETE does not match, the record stays in place.
+- That record then sends a share of the customers to a box that no longer exists.
+- If Grove cannot construct the old shape of a row again, Grove lists the row and deletes it verbatim.
+
+### Routing policy changes
+
+An UPSERT cannot change one routing policy into another. A row of a box at the shared name can exist as a latency record. The box then finds the same record set with a different policy.
+
+- Grove deletes the row and writes it again in one change batch (`get_other_policy_deletes`). It does not update the row.
+- Two batches would leave the name empty between them. Resolvers cache that NXDOMAIN for the negative TTL of the zone (900s).
+
+### Health check deletion
+
+Route53 does not delete a health check while a record still names it. Always remove the rows first. If the order is wrong, every terminate leaves a billed health check, and nothing shows it.
+
+### Health check creation
+
+`CallerReference` is the idempotency token for a health check. A crash can occur between the create call and the `db_set` that stores the id. That crash would leave a billed health check that nothing uses. It would also block its own retry permanently. Thus Grove recovers from `HealthCheckAlreadyExists`: it scans for the reference.

@@ -1,74 +1,101 @@
-# `serving/` — what starts an engine
+# grove/serving: one class per engine kind
 
-One class per engine kind, behind one contract. A placement (Pod, Model Replica) asks an engine
-what to run, what environment it needs, what proves it serves, and what the routing side may hold
-it to — and never branches on `engine_kind` itself.
+## Purpose
 
-**Nothing here imports frappe.** The Model's launch config arrives as a plain mapping
-(`Model.launch_config`) and the placement's tuning as keyword arguments, so every test in this
-package is pure: no site, no mocking.
+This package holds one class per engine kind, behind one contract. A placement (a Pod or a Model Replica) asks an engine what to run, what environment it needs, and what proves that it serves. It also asks what the routing side can hold the engine to. A placement never branches on `engine_kind` itself.
 
-| File | What it is |
+## Engine contract
+
+Every member of `Engine` is either abstract or arithmetic that all engines really share. A member can be abstract only if every engine can answer it.
+
+`CustomEngine` answers most members with an empty value: `""`, `{}`, `[]` or `False`. These empty values are the design. They put the answer in the place that asks the question, so a caller does not branch on the engine kind.
+
+### `placement_errors`
+
+`placement_errors` is abstract, and `CustomEngine` returns `[]`. The rules of vLLM assume an engine that shards and loads the way vLLM does. The rules are:
+
+- The attention heads divide by the tensor-parallel size.
+- The whole model fits in VRAM.
+
+A "neutral" shared implementation would start to fail containers that serve correctly now.
+
+### `warmup_request`
+
+`warmup_request` is the one member that a custom image is asked to state. It does not answer this member with an empty value.
+
+- The value is on the Engine Image (`warmup_path`, `warmup_body`). The request that proves that an engine serves is a fact about the image, not about the placement.
+- Thus a Pod and a Model Replica of the same image warm up in the same way.
+- `VllmEngine` derives its own request and ignores both fields.
+- A custom image that names no path has no warmup. The health gate is then the whole proof.
+
+### `args` and `repo`
+
+Both are on the contract because the on-prem run script renders them into separate slots. It renders the positional argument without quotes and every flag with quotes. The quotes also stop the **Startup Command** of an operator from reaching the shell. Thus do not merge the two into one string.
+
+## Context length
+
+**Max Model Len** on a Pod or a Model Deployment is a `Data` field. `parse_context_length` in `base.py` converts the typed value to tokens.
+
+| Typed | Tokens |
 |---|---|
-| `base.py` | `Engine` — the contract, `EngineError`, and `engine_class` / `build_engine`. |
-| `vllm.py` | `VllmEngine` — an image whose entrypoint takes `vllm serve` arguments. |
-| `custom.py` | `CustomEngine` — an image that serves itself. |
+| `32k` | 32768 |
+| `128k` | 131072 |
+| `1m` | 1048576 |
+| a bare number | the same number |
 
-## Adding an engine
+The multiplier is 1024 and never 1000. 1024 gives the number that the `config.json` of a repo declares. It is also the only number that vLLM accepts without `VLLM_ALLOW_LONG_MAX_MODEL_LEN`. A bare number is already tokens, so a stored bare number reads back unchanged.
 
-One file, one entry in `engine_class`'s dict. `Pod`, `Model Replica` and `pathway/routes.py` do not
-change. The kind string is the `Engine Image.engine_kind` Select option, verbatim and lowercase.
+A Model Replica has the same field as an override of the field on its Model Deployment:
 
-## What belongs on the contract
+- Blank on the Model Replica means inherit: the Model Replica uses the value of the Model Deployment.
+- Blank on the Model Deployment asks for the engine default.
 
-Everything on `Engine` is either abstract or genuinely shared arithmetic, and the test for the
-former is whether **every** engine can answer it. `CustomEngine` answers most of them with an
-absence — `""`, `{}`, `[]`, `False` — and those absences are the design: they are what four
-`is_custom_engine` branches used to say, moved to where the question is asked.
+Thus the two fields work together and do not conflict.
 
-`placement_errors` is the sharp case. It is abstract, and `CustomEngine` returns `[]`, because
-vLLM's rules — attention heads dividing by tensor-parallel size, the whole model fitting in VRAM —
-assume an engine that shards and loads the way vLLM does. A "neutral" shared implementation would
-start failing containers that have been serving fine.
+Grove parses the value once, in `Engine.__init__`. Thus both placements get it from the one builder that they already share.
 
-`warmup_request` is the one thing a custom image is asked to state rather than answer with an
-absence, and it is stated on the **Engine Image** (`warmup_path`, `warmup_body`) — which request
-proves an engine serves is a fact about the image, not about where it is placed, so a Pod and a
-Model Replica of the same image warm up the same way. `VllmEngine` derives its own and ignores
-both fields; a custom image that names no path has no warmup, and the health gate is the whole
-proof.
+- Each `validate` writes the parsed number back to the field. Thus the stored value is the value that reaches `--max-model-len`. The suffix is only the way that the value was typed.
+- Blank stays blank. That is how a placement asks for the engine default.
+- A value that is not a context length raises `EngineError` while the document is saved. It does not reach `--max-model-len` and fail minutes later inside a play.
 
-`args` and `repo` are both on the contract because the on-prem run script renders them into
-*separate* slots: the positional unquoted, every flag quoted. That quoting is also what stops an
-operator's Startup Command reaching the shell, so the two must not be collapsed into one string.
+## Layout
 
-## Context length is typed, not looked up
+| File | Owns |
+|---|---|
+| `base.py` | `Engine`, which is the contract, `EngineError`, and `engine_class` / `build_engine`. |
+| `vllm.py` | `VllmEngine`: an image whose entrypoint takes `vllm serve` arguments. |
+| `custom.py` | `CustomEngine`: an image that serves itself. |
 
-`Max Model Len` on a Pod or a Model Deployment is a `Data` field, and `parse_context_length` in
-`base.py` turns what was typed into tokens: `32k` → 32768, `128k` → 131072, `1m` → 1048576. The
-multiplier is 1024 and never 1000 — that is the number a repo's `config.json` declares, and the
-only one vLLM accepts without `VLLM_ALLOW_LONG_MAX_MODEL_LEN`. A bare number is already tokens, so
-every placement saved before the suffix existed reads back unchanged.
+## Configuration
 
-A Model Replica carries the same field as an *override* of its deployment's, where blank means
-inherit — so blank on a replica falls through to the deployment, and blank on the deployment asks for
-the engine default. The two compose rather than colliding.
+`VLLM_LOGGING_LEVEL` is `INFO`.
 
-Parsed once, in `Engine.__init__`, so both placements get it from the one builder they already
-share, and each `validate` writes the parsed number back onto the field — what is stored is
-what reaches `--max-model-len`, and the suffix is only how it was typed. Blank stays blank:
-that is how a placement asks for the engine default. Anything that is not a context length raises `EngineError` while the doc is being saved,
-rather than being handed to `--max-model-len` and failing minutes later inside a play.
+- At INFO, vLLM logs the received request and the generated output. Only the prompt text needs DEBUG.
+- DEBUG also enables the size and alignment asserts of inductor, and the per-op skip lines of the custom-op dispatcher. These cost real throughput on a card whose kernels fall back.
+- To raise the level for one Model Deployment, add an **Environment Variables** row.
 
-## Order is load-bearing in `env()`
+## Operation
 
-`docker --env-file` is line-ordered and the on-prem template iterates `.items()`, so reordering the
-keys re-renders the env file, which fires `notify: recreate vllm container` and replaces every
-container in the fleet. `VllmEngine.env` inserts in the order the box already has, and a test pins
-it. Changing a *value* has the same effect on the deployments that hold it — each container is
-replaced by its next serve or reconfigure, not all at once — so treat a default here as fleet-wide.
+### Add an engine
 
-`VLLM_LOGGING_LEVEL` is `INFO`. vLLM logs the received request and the generated output at INFO;
-only the prompt text needs DEBUG. DEBUG also enables inductor's size/alignment asserts and the
-custom-op dispatcher's per-op skip lines, which cost real throughput on a card whose kernels fall
-back. Raise it per deployment with an Environment Variables row.
+1. Add one file for the engine class.
+2. Add one entry to the dict of `engine_class`.
+3. Use the `Engine Image.engine_kind` Select option as the kind string, verbatim and in lowercase.
+
+`Pod`, `Model Replica` and `pathway/routes.py` do not change.
+
+## Constraints
+
+### No frappe import
+
+No code here imports frappe. The launch config of the Model arrives as a plain mapping (`Model.launch_config`). The tuning of the placement arrives as keyword arguments. Thus every test in this package is pure: no site, no mocking.
+
+### Key order in `env()`
+
+The order of the keys in `env()` has an effect on the fleet.
+
+- `docker --env-file` is line-ordered, and the on-prem template iterates `.items()`.
+- If you change the order of the keys, the env file renders again. This fires `notify: recreate vllm container` and replaces every container in the fleet.
+- `VllmEngine.env` inserts the keys in the order that the box already has. A test checks this order.
+
+A change to a value has the same effect on the Model Deployments that hold it. Each container is replaced by its next serve or reconfigure, not all at the same time. Thus treat a default in this code as a fleet-wide setting.
