@@ -9,7 +9,6 @@ from frappe.utils import flt
 from grove.access import limits_in_force, team_limits
 from grove.api.control import for_control_clients
 from grove.api.teams import get_team
-from grove.billing.pricing import lock_team
 from grove.utils import utc_timestamp
 
 KEY_FIELDS = [
@@ -30,8 +29,6 @@ KEY_FIELDS = [
 def changes_keys(endpoint):
 	@functools.wraps(endpoint)
 	def wrapper(team: str, *args, **kwargs):
-		# Lock first, so a change waiting on another reads what that one committed.
-		lock_team(team)
 		if frappe.get_list("Grove Team", filters={"name": team, "suspended": 1}, limit=1):
 			frappe.throw("This team is suspended: this operation cannot be performed until that is lifted.")
 		return endpoint(team, *args, **kwargs)
@@ -92,11 +89,12 @@ def update_caps(team: str, caps: dict[str, float]):
 	from grove.pathway.usage import peek_team
 
 	team = get_team(team)
+	# Locked before the keys are read, so a batch waiting on another reads the caps that one saved.
+	team_doc = team_limits(team, for_update=True)
 	docs = [get_api_key(team, key) for key in caps]
 	if revoked := [doc.name for doc in docs if doc.status != "active"]:
 		frappe.throw(f"{', '.join(revoked)} is revoked.")
 	raised = any(flt(caps[doc.name]) > flt(doc.cap) for doc in docs)
-	team_doc = team_limits(team, for_update=True)
 	# A Total team has no spend limit: its caps are for life, the month binds nothing.
 	if raised and team_doc.key_cap_window != "Total":
 		proposed = {doc.name: flt(caps[doc.name]) for doc in docs}
