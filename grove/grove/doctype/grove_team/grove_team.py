@@ -28,6 +28,7 @@ class GroveTeam(Document):
 		from grove.grove.doctype.model_limit.model_limit import ModelLimit
 
 		allow: DF.TableMultiSelect[GroveModelRow]
+		awaiting_first_request: DF.Check
 		cap_message: DF.SmallText | None
 		deny: DF.TableMultiSelect[GroveModelRow]
 		key_cap_window: DF.Literal["Monthly", "Total"]
