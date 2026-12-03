@@ -35,7 +35,7 @@ These rules are mandatory for agents changing this repo:
 - Delete before adding when existing code can be simplified.
 - For UI, use Frappe UI and the Espresso design system by default.
 - Always add or update tests for behavior changes, and make sure they pass.
-- Build the minimum working change, then iterate. Delete before you add when existing code can be simplified.
+- Build the minimum working change, then iterate.
 - Keep comments and docstrings terse. Explain only what the code does not already make obvious.
 - Put detailed change explanation in commit messages or docs, not inline comments.
 - Keep one owner for state that can drift out of sync.
@@ -72,7 +72,7 @@ These rules are mandatory for agents changing this repo:
 
 ## Docs
 
-- Write for the reader who must use, change, or operate Central.
+- Write for the reader who must use, change, or operate Grove.
 - Use ASD-STE100 Simplified Technical English. Use short, direct sentences and one term for one thing.
 - Keep each Markdown prose paragraph on one source line. Do not use em dashes.
 - Describe current behavior only. Do not describe removed behavior or old interfaces.
