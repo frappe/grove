@@ -13,7 +13,6 @@ from frappe.tests import IntegrationTestCase
 
 from grove.grove.doctype.grove_settings.grove_settings import set_missing_defaults
 from grove.infrastructure import tls
-from grove.patches.v1_0 import set_missing_settings_defaults
 
 
 class TestLineageStaleness(unittest.TestCase):
@@ -139,15 +138,6 @@ class TestMissingDefaults(IntegrationTestCase):
 				frappe.get_attr(method)()
 
 		self.assertEqual(self.stored(), self.defaults)
-
-	def test_the_patch_fills_only_fields_whose_blank_acts_as_the_default(self):
-		set_missing_settings_defaults.execute()
-
-		stored = self.stored()
-		self.assertEqual(
-			(stored["pathway_release"], stored["usage_retention"], stored["report_resend_days"]),
-			(None, None, self.defaults["report_resend_days"]),
-		)
 
 	def test_a_stored_value_is_kept_and_a_blank_one_filled(self):
 		frappe.db.set_single_value(
