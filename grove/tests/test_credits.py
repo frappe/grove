@@ -234,19 +234,6 @@ class TestADrainIsBilledAtGrovesPrice(CreditsCase):
 
 
 class TestWhatTheGatewayDidNotCharge(CreditsCase):
-	def test_an_unbilled_tag_leaves_the_teams_share_stuck(self):
-		"""`f:` is what a gateway from before every key was charged wrote; landing it as charged
-		would bill what the box never counted, so the team waits as Stuck Usage."""
-		team, key = self.team(cap=1)
-		self.assertEqual(
-			self.pull(
-				{key: self.hash(20_000) | {f"f:{self.pricing}:cost": "1"}}, drain_id="credits-unbilled"
-			),
-			(1, {}, [], 1),
-		)
-		self.assertEqual(self.state(team), (D("0"), 0))
-		self.assertTrue(frappe.db.exists("Stuck Usage", {"team": team, "resolved": 0}))
-
 	def test_an_unknown_pricing_leaves_the_teams_share_stuck_and_unacknowledged(self):
 		team, key = self.team(cap=1)
 		self.assertEqual(

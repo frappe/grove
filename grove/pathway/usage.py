@@ -295,15 +295,12 @@ def keep_dead_line(line, gateway_store):
 def parse_drain(h, table):
 	"""One drained hash split two ways: the key's request count, and the counters and cost per
 	pricing (`p:`, what the gateway charged). A priced counter not in `table` is refused, not
-	dropped, and so is an `f:` tag, which only a gateway from before every key was charged writes:
-	this Grove and the gateway disagree, and the team waits as Stuck Usage until they do not. Any
-	other field is ignored, an older gateway's `m:` per-model twins among them."""
+	dropped: this Grove and the gateway disagree, and the team waits as Stuck Usage until they do
+	not. Any other field is ignored, an older gateway's `m:` per-model twins among them."""
 	requests = int(h.get("request_count", 0) or 0)
 	pricings = {}
 	for k, v in h.items():
-		if k.startswith("f:"):
-			raise ValueError(f"{k}: the gateway still tags unbilled usage — is it older than Grove?")
-		elif k.startswith("p:"):
+		if k.startswith("p:"):
 			pricing, _, counter = k[2:].partition(":")
 			if counter not in table and counter != "cost":
 				raise ValueError(f"{k}: not a counter Grove prices — is Grove older than the gateway?")
