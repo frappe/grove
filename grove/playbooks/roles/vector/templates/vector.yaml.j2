@@ -41,7 +41,7 @@ transforms:
       .tags.machine = "{{ vector_machine }}"
       .tags.region = "{{ vector_region }}"
   # datum's line: ts, product, service, level, source, message, attributes. pathway writes slog JSON, so its
-  # level and msg become datum's and every other key an attribute, groups flattened with _ (latency_total_ms);
+  # time, level and msg become datum's and every other key an attribute, groups flattened with _ (latency_total_ms);
   # a prompt or output ships whole. Only datum's own 8 KiB message cap applies, to a line that is not JSON.
   # A line a vector_unshipped_lines rule matches (file, key, values) stays on the box: the health check is most of access.log.
   datum_lines:
@@ -72,6 +72,8 @@ transforms:
           abort
         }
 {% endfor %}
+        # When pathway wrote the line, not when the file source read it: lines read together share that one.
+        .timestamp = parse_timestamp(parsed.time, "%+") ?? .timestamp
         del(parsed.time)
         del(parsed.level)
         del(parsed.msg)

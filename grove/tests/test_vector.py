@@ -86,6 +86,14 @@ class TestTheConfig(unittest.TestCase):
 		self.assertIn("attributes.line = line", plain)
 		self.assertIn("truncate(line, 8192)", plain)
 
+	def test_a_pathway_line_leaves_at_the_time_it_was_written(self):
+		# Lines the file source reads together share its read time to the millisecond.
+		source = config()["transforms"]["datum_lines"]["source"]
+		written = '.timestamp = parse_timestamp(parsed.time, "%+") ?? .timestamp'
+		self.assertIn(written, source)
+		self.assertLess(source.index(written), source.index("del(parsed.time)"))
+		self.assertIn('"ts": format_timestamp!(.timestamp, "%+")', source)
+
 	def test_a_line_leaves_at_the_level_pathway_wrote(self):
 		# pathway names its levels as datum takes them, so the role maps none.
 		transform = config()["transforms"]["datum_lines"]

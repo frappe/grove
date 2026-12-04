@@ -174,6 +174,7 @@ ClickHouse, at the two routes its Region's Monitoring tab names: `host_metrics` 
 `/var/log/pathway/*.log` (`payload.log` included — the box's 7-day rotation is not the retention
 story any more, datum's is; its lines run past Vector's 100 KiB default, so the file source reads up to 8 MiB a line, under datum's 12 MiB body) and `/var/log/redis/*.log` (Vector sits in `adm` for them) as datum log lines (`Logs Endpoint`: `ts`,
 `product: grove`, `service` = log directory, `source` = file name; pathway's slog JSON is parsed, so
+`ts` is its `time`, when the line was written (a line without one, and redis's, keep when Vector read it),
 `level` is its `level` as written (pathway writes datum's names, `info`, `warning`, `error`: datum answers 422 to a batch
 holding a level it does not name, `warn` among them, and Vector drops that batch whole), `message` is its `msg` and every other key is an attribute, groups flattened with `_`,
 prompts and outputs whole, beside `host`, `server`, `machine`, `region`; a line that is not JSON keeps datum's
