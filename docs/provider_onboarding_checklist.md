@@ -10,7 +10,8 @@ Each item says what to find out and where the answer lands: in Grove, or in path
 2. **Direct first, then through a gateway.** Direct shows what the vendor does; the gateway run
    shows what we record.
 3. **Every shape we sell, plain and streamed.** Chat and messages are two vendors as far as bugs go.
-4. **Per model, not per vendor.** A quirk, a default or a feature can belong to one model.
+4. **Per model, not per vendor.** A quirk, a default or a feature can belong to one model: a
+   vendor's models can run on different engines or pools.
 5. **Date every finding**, and write "not checked" where it was not. An empty cell reads as fine.
 6. **pathway ships first.** A gateway refuses a push naming a vendor, field, quirk, metric or window
    it does not know.
@@ -24,7 +25,10 @@ Each item says what to find out and where the answer lands: in Grove, or in path
 - [ ] A key test that proves the key: a real call. Name a model that does not exist: 401 is a dead
       key, 400/404 a live one, and it costs nothing. `/v1/models` may answer any bearer (Morph's does).
 - [ ] Is there a separate admin or billing key? → `Model Provider Key.used_for`.
-- [ ] Where spend is read: host, path, how far behind, how many decimals, per key or per account.
+- [ ] Where spend is read: host, path, how many decimals, per key or per account, per request or
+      only a total per day and model. How far behind: measured. Read it seconds after a request,
+      and again after the refresh time its page states: the figure must not move. Morph's page
+      says 30 minutes; a request showed within 10 seconds and did not move (2026-12-02).
 - [ ] Is the account used by anything else (another Grove site, hand probes)? Then spend will not
       reconcile. One account per site if it can be had.
 - [ ] Caps on the account itself: member budgets, monthly limits, prepaid credit, RPM/TPM per key or
@@ -41,6 +45,9 @@ Each item says what to find out and where the answer lands: in Grove, or in path
       and embeddings only. Confirm nothing we mean to sell lives elsewhere.
 - [ ] `/v1/models` lists what **Fetch Models** needs. Note ids that must never be an upstream id: a
       router (`auto`), an alias that moves (`*-latest`).
+- [ ] Headers on the answer that name what serves the model: engine, pool, region (Morph:
+      `x-morph-backend`, `x-morph-region`, `x-morph-ingress`). Models on different pools can
+      differ in every A5 and A7 answer, and an open engine's source shows which options exist.
 
 ### A3. Residency, retention, isolation
 
@@ -82,10 +89,23 @@ match), on each shape, plain and streamed. Keep every raw `usage`.
       and whether the first count is the count or an estimate. Send a prompt of few tokens for
       its length (one word repeated): an estimate off the length reads high. pathway takes
       each prompt counter from the last usage line that carries one, for every upstream, so an
-      estimate on the first line is safe only when the last line carries the count.
-      `stream_options.include_usage` and `continuous_usage_stats`: taken, ignored or 400 →
-      `UsagePerChunk`.
-- [ ] A stream cut by the client: does the vendor bill it, and what do we meter?
+      estimate on the first line is safe only when the last line carries the count. A short
+      prompt can read low instead (13 for 46).
+- [ ] Usage on every chunk, per model. Chat: send `stream_options.include_usage` with
+      `continuous_usage_stats`: taken, ignored or 400 → `UsagePerChunk`. The open engines that
+      have the option all use that name, so a model that ignores it has no other spelling to
+      try: only the vendor can turn it on (Morph's GLM models, 2026-12-02). With it on, the
+      client's chunks carry `usage` too. Messages: the shape has no such option. Usage is on
+      `message_start` and the one `message_delta`; look for a `usage` on `content_block_delta`
+      or `ping`, which an engine can add (Morph sends none, 2026-12-02).
+- [ ] A stream the client left, per model and per shape: what the vendor bills, and what we
+      meter. Leave after N frames, then read the vendor's bill for that one request: its total
+      before and after, on a model nothing else is using. pathway meters the last usage line
+      that arrived whole. It does not read on after the client, and it does not estimate. Seen:
+      OpenAI bills nothing (2026-09-30). Morph bills an estimate off the prompt's length when
+      it had sent no usage, 13,107 for about 2,850; with usage on every chunk it bills the real
+      prompt and the output up to a few tokens past the cut (2026-12-02). Run it with and
+      without `continuous_usage_stats`.
 - [ ] Usage keys we do not read (audio, image, tiers): list them.
 - [ ] `model` in the answer when an alias was sent.
 - [ ] Through a gateway: N known calls → our Usage Records, tokens and cost, against the vendor's
@@ -153,11 +173,12 @@ Grove:
 
 ## C. One more model of a known provider
 
-- [ ] Upstream id pinned to a dated id.
+- [ ] Upstream id pinned to a dated id. Read `model` in the answer: a dated id can be an alias
+      (`morph-dsv4flash-0731` is answered by `morph-dsv41flash`, 2026-12-02).
 - [ ] Context window and output limit.
 - [ ] Input and output modalities, measured. No text out means the OpenAI surface only.
-- [ ] A5 again on this model, both shapes: cold and warm usage. Do not assume the vendor's other
-      model speaks for it.
+- [ ] A5 again on this model, both shapes: cold and warm usage, usage on every chunk, a stream
+      the client left. Do not assume the vendor's other model speaks for it.
 - [ ] A7 again, the short set: output cap, tools, reasoning default, one real client session.
       A quirk this model does not have: pathway reads `skip_quirks` on the route row, and Grove
       has no field that sets it yet.
@@ -175,8 +196,13 @@ Grove:
 - [ ] A dead key is retired and the next one answers; a 429 moves to the fallback.
 - [ ] First week: `Cost Discrepancy`, `Stuck Usage`, the gateway's `request field dropped` lines, and
       the vendor's invoice against Usage Records.
+- [ ] Streams the client left: the gateway's access lines with `cut` = `client_left`, per model
+      and shape. Count the ones with no usage: the vendor can bill those and we do not. A client
+      that closes after the last frame is logged the same, with its usage whole (Morph over 30
+      days: 69 of 75 and 21 of 29, 2026-12-02).
 - [ ] Re-run A4, A5 and A7 when the vendor ships a release note, and on a date. What we rely on
-      that its docs do not state is the first thing to recheck.
+      that its docs do not state is the first thing to recheck: today, Morph's
+      `continuous_usage_stats` and what it bills for a stream the client left.
 
 ## What bit us
 
@@ -185,6 +211,8 @@ Grove:
 | Morph's messages front counted cache reads inside `input_tokens`; each was billed twice (found 2026-11-17) | A5, cold then warm on both shapes |
 | Morph then moved that count beside `input_tokens`, as Anthropic's; the reading made for the old count took a warm prompt of 8899 as 195 (found 2026-12-02, no production request was hit) | The A5 re-run on a date |
 | Morph's stream opens with an estimate of the prompt off its length; the larger of the first and last count was kept, so a high estimate was the prompt: 9813 for 2831 (found 2026-12-02, no production request was hit) | A5, a stream of a prompt with few tokens for its length |
+| Morph billed a chat stream the client left by an estimate off the prompt's length, 13,107 for about 2,850, and we counted nothing: no usage had arrived (found 2026-12-02) | A5, a stream the client left, the vendor's bill read for that one request |
+| Morph's GLM models ignore the `continuous_usage_stats` its DeepSeek models and Ergo take: they run on other pools (found 2026-12-02) | A5, usage on every chunk, per model; A2, the headers that name the pool |
 | Claude Code 2.1's `tool_addition` turn was a 400 at Morph (2026-11-09) | A7, a real client session |
 | A dead Morph key went unseen: `/v1/models` answers any bearer (2026-11-16) | A1, a key test that is a real call |
 | Morph's `member_budget_exceeded` 429 was read as a rate limit, the key never retired | A8, a class per refusal |
