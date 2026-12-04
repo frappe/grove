@@ -89,11 +89,12 @@ def update_caps(team: str, caps: dict[str, float]):
 	from grove.pathway.usage import peek_team
 
 	team = get_team(team)
+	# Locked before the keys are read, so a batch waiting on another reads the caps that one saved.
+	team_doc = team_limits(team, for_update=True)
 	docs = [get_api_key(team, key) for key in caps]
 	if revoked := [doc.name for doc in docs if doc.status != "active"]:
 		frappe.throw(f"{', '.join(revoked)} is revoked.")
 	raised = any(flt(caps[doc.name]) > flt(doc.cap) for doc in docs)
-	team_doc = team_limits(team, for_update=True)
 	# A Total team has no spend limit: its caps are for life, the month binds nothing.
 	if raised and team_doc.key_cap_window != "Total":
 		proposed = {doc.name: flt(caps[doc.name]) for doc in docs}
