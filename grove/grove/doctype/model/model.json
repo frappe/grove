@@ -96,10 +96,11 @@
    "options": "Model Modality Row"
   },
   {
-   "description": "Comma-separated, each once: none, minimal, low, medium, high, xhigh, max \u2014 the words the model takes. Listed on /v1/models; blank lists none. A request is not checked against it.",
+   "description": "The reasoning_effort words the model takes, each once. Listed on /v1/models lowest rank first; blank lists none. A request is not checked against it.",
    "fieldname": "supported_reasoning_efforts",
-   "fieldtype": "Data",
-   "label": "Supported Reasoning Efforts"
+   "fieldtype": "Table MultiSelect",
+   "label": "Supported Reasoning Efforts",
+   "options": "Model Reasoning Effort Row"
   },
   {
    "default": "0",
@@ -250,7 +251,7 @@
    "link_fieldname": "model"
   }
  ],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-08 00:10:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Model",

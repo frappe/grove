@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import frappe
 
-from grove.tests.model_rows import modality_rows, model_row, placement
+from grove.tests.model_rows import modality_rows, model_row, placement, reasoning_effort_rows
 
 MODELS = [
 	model_row("frappe/qwen3-8b", model_id="qwen3-8b"),
@@ -34,7 +34,7 @@ MODELS = [
 	model_row("anthropic/claude-draft", "anthropic", model_id="claude-draft", published=0),
 	model_row("deepseek/deepseek-chat", "deepseek", model_id="deepseek-chat"),
 	model_row("dual/mix-1", "dual", model_id="mix-1"),
-	model_row("kimi/k2", "kimi", model_id="k2", supported_reasoning_efforts="none, low, high"),
+	model_row("kimi/k2", "kimi", model_id="k2", supported_reasoning_efforts=["none", "low", "high"]),
 	model_row(
 		"kimi-eu/k2",
 		"kimi",
@@ -42,7 +42,7 @@ MODELS = [
 		model_key="kimi/k2",
 		model_id="k2",
 		upstream_model_id="k2-eu",
-		supported_reasoning_efforts="max",
+		supported_reasoning_efforts=["max"],
 	),
 	model_row("kimi/embed", "kimi", model_id="embed", output_modalities=["embeddings"]),
 ]
@@ -95,6 +95,7 @@ class FakeQuery:
 		rows = {
 			"Model": MODELS,
 			"Model Modality Row": modality_rows(MODELS),
+			"Model Reasoning Effort Row": reasoning_effort_rows(MODELS),
 			"Model Replica": DEPLOYMENTS,
 			"Pod": PODS,
 			"Model Provider": [{"name": name} for name in PROVIDERS],

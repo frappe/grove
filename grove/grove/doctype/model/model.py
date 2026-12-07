@@ -13,7 +13,6 @@ HF_CONFIG_URL = "https://huggingface.co/{repo}/resolve/main/config.json"
 HF_TREE_URL = "https://huggingface.co/api/models/{repo}/tree/main?limit=1000"
 
 MODALITY_FIELDS = {"input_modalities": "is_input", "output_modalities": "is_output"}
-REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 class Model(Document):
@@ -31,6 +30,9 @@ class Model(Document):
 		from frappe.types import DF
 
 		from grove.grove.doctype.model_modality_row.model_modality_row import ModelModalityRow
+		from grove.grove.doctype.model_reasoning_effort_row.model_reasoning_effort_row import (
+			ModelReasoningEffortRow,
+		)
 
 		attention_heads: DF.Int
 		enable_auto_tool_choice: DF.Check
@@ -46,7 +48,7 @@ class Model(Document):
 		provider_is_self_hosted: DF.Check
 		published: DF.Check
 		reasoning_parser: DF.Data | None
-		supported_reasoning_efforts: DF.Data | None
+		supported_reasoning_efforts: DF.TableMultiSelect[ModelReasoningEffortRow]
 		thinking: DF.Check
 		tool_call_parser: DF.Data | None
 		torch_dtype: DF.Data | None
@@ -58,7 +60,7 @@ class Model(Document):
 	def validate(self):
 		self.set_model_key()
 		self.set_modalities()
-		self.set_reasoning_efforts()
+		self.validate_reasoning_efforts()
 		self.provider_is_self_hosted = self.is_self_hosted
 		if self.provider_is_self_hosted and not self.hf_repo:
 			frappe.throw(
@@ -147,16 +149,11 @@ class Model(Document):
 					f"not {', '.join(wrong)}."
 				)
 
-	def set_reasoning_efforts(self):
-		"""Each word once, from the fixed set, written back in ascending order."""
-		efforts = get_reasoning_efforts(self.supported_reasoning_efforts)
-		wrong = sorted({word for word in efforts if word not in REASONING_EFFORTS or efforts.count(word) > 1})
-		if wrong:
-			frappe.throw(
-				f"Supported Reasoning Efforts takes each of {', '.join(REASONING_EFFORTS)} once; "
-				f"not {', '.join(wrong)}."
-			)
-		self.supported_reasoning_efforts = ", ".join(sorted(efforts, key=REASONING_EFFORTS.index))
+	def validate_reasoning_efforts(self):
+		words = [row.reasoning_effort for row in self.supported_reasoning_efforts]
+		repeated = sorted({word for word in words if words.count(word) > 1})
+		if repeated:
+			frappe.throw(f"Supported Reasoning Efforts takes each effort once; not {', '.join(repeated)}.")
 
 	def validate_weights_source(self):
 		"""The streamer reads safetensors out of a bucket; a GGUF ref names one file it cannot
@@ -288,9 +285,17 @@ def get_modalities(models=None):
 	}
 
 
-def get_reasoning_efforts(text):
-	"""The comma-separated field as a list."""
-	return [word.strip() for word in (text or "").split(",") if word.strip()]
+def get_reasoning_efforts(models):
+	"""{Model doc: its efforts, lowest Reasoning Effort rank first}. A doc with none is absent."""
+	rows = frappe.get_all(
+		"Model Reasoning Effort Row",
+		filters={"parenttype": "Model", "parent": ("in", list(models))},
+		fields=["parent", "reasoning_effort", "reasoning_effort.rank as rank"],
+	)
+	efforts = {}
+	for row in sorted(rows, key=lambda row: (row.rank, row.reasoning_effort)):
+		efforts.setdefault(row.parent, []).append(row.reasoning_effort)
+	return efforts
 
 
 def get_modality_names(models=None):

@@ -9,7 +9,7 @@ import frappe
 from grove.access import LIMIT_TABLES, limit_entries, model_rows
 from grove.billing.pricing import CounterTable
 from grove.catalog.seed import CATALOG, get_model_key
-from grove.grove.doctype.model.model import get_modality_names
+from grove.grove.doctype.model.model import get_modality_names, get_reasoning_efforts
 from grove.infrastructure.doctype.geography.geography import default_geography
 
 MAIN = "Main"
@@ -21,7 +21,7 @@ PROVIDER_FIELDS = (
 	"base_url",
 	"anthropic_base_url",
 )
-MODEL_FIELDS = ("model_id", "upstream_model_id", "supported_reasoning_efforts")
+MODEL_FIELDS = ("model_id", "upstream_model_id")
 
 
 def write(path=None):
@@ -31,6 +31,7 @@ def write(path=None):
 		"counters": get_counters(),
 		"geographies": [{"name": MAIN}],
 		"modalities": get_modalities(),
+		"reasoning_efforts": get_reasoning_effort_records(),
 		"cloud_providers": get_cloud_providers(),
 		"regions": get_regions(),
 		"providers": get_providers(),
@@ -84,6 +85,12 @@ def get_modalities():
 	rows = frappe.get_all(
 		"Modality", fields=["name", "description", "is_input", "is_output"], order_by="name"
 	)
+	return [{k: v for k, v in row.items() if k != "description" or v} for row in rows]
+
+
+def get_reasoning_effort_records():
+	"""Every reasoning effort, lowest rank first, with its description when it has one."""
+	rows = frappe.get_all("Reasoning Effort", fields=["name", "rank", "description"], order_by="rank, name")
 	return [{k: v for k, v in row.items() if k != "description" or v} for row in rows]
 
 
@@ -143,12 +150,15 @@ def get_models():
 	)
 	default = default_geography()
 	modalities = get_modality_names([row.name for row in rows])
+	efforts = get_reasoning_efforts([row.name for row in rows])
 	entries = {}
 	for row in sorted(rows, key=lambda row: (row.model_key, row.geography != default)):
 		if row.model_key in entries:
 			continue
 		entry = {"provider": row.provider_name, "rates": get_rates(row.name), **modalities[row.name]}
 		entry.update({field: row[field] for field in (*MODEL_FIELDS, "display_name") if row[field]})
+		if row.name in efforts:
+			entry["supported_reasoning_efforts"] = efforts[row.name]
 		entries[row.model_key] = entry
 	return list(entries.values())
 

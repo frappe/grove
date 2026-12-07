@@ -202,10 +202,12 @@ def stamp_modalities(routes, models):
 def stamp_reasoning_efforts(routes, models):
 	"""What efforts each model takes, on every row of it. Left off a model with none, so its rows
 	push as before."""
+	efforts = get_reasoning_efforts([m.name for m in models])
 	for model in models:
-		if efforts := get_reasoning_efforts(model.supported_reasoning_efforts):
-			for row in routes.get(model.model_key, ()):
-				row["supported_reasoning_efforts"] = efforts
+		if model.name not in efforts:
+			continue
+		for row in routes.get(model.model_key, ()):
+			row["supported_reasoning_efforts"] = efforts[model.name]
 
 
 def models_in(geography):
@@ -221,7 +223,6 @@ def models_in(geography):
 				"model_id",
 				"model_id.display_name as display_name",
 				"upstream_model_id",
-				"supported_reasoning_efforts",
 				"published",
 				"provider",
 				"provider.provider_name as provider_name",

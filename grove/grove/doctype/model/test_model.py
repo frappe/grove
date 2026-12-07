@@ -196,7 +196,14 @@ class TestModalities(IntegrationTestCase):
 class TestReasoningEfforts(IntegrationTestCase):
 	counter = 0
 
-	def model(self, efforts):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		for rank, word in enumerate(("none", "low", "high")):
+			if not frappe.db.exists("Reasoning Effort", word):
+				frappe.get_doc({"doctype": "Reasoning Effort", "name": word, "rank": rank}).insert()
+
+	def model(self, *efforts):
 		TestReasoningEfforts.counter += 1
 		model_id = f"efforts-{TestReasoningEfforts.counter}"
 		return frappe.get_doc(
@@ -204,22 +211,21 @@ class TestReasoningEfforts(IntegrationTestCase):
 				"doctype": "Model",
 				"model_id": ensure_model_id(model_id),
 				"hf_repo": f"org/{model_id}",
-				"supported_reasoning_efforts": efforts,
+				"supported_reasoning_efforts": [{"reasoning_effort": word} for word in efforts],
 			}
 		).insert(ignore_permissions=True)
 
-	def test_the_words_are_kept_in_ascending_order(self):
-		doc = self.model("high,none , low")
-		self.assertEqual(doc.supported_reasoning_efforts, "none, low, high")
-		self.assertEqual(
-			model_module.get_reasoning_efforts(doc.supported_reasoning_efforts), ["none", "low", "high"]
-		)
+	def test_they_are_listed_lowest_rank_first_whatever_the_pick_order(self):
+		doc = self.model("high", "none", "low")
+		self.assertEqual(model_module.get_reasoning_efforts([doc.name]), {doc.name: ["none", "low", "high"]})
 
-	def test_blank_lists_none(self):
-		self.assertEqual(model_module.get_reasoning_efforts(self.model("").supported_reasoning_efforts), [])
+	def test_a_model_with_none_is_absent(self):
+		self.assertEqual(model_module.get_reasoning_efforts([self.model().name]), {})
 
-	def test_an_unknown_or_repeated_word_is_refused(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "once; not High"):
-			self.model("low, High")
+	def test_an_effort_is_picked_once(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "once; not low"):
-			self.model("low, low")
+			self.model("low", "low")
+
+	def test_an_unknown_effort_is_refused(self):
+		with self.assertRaises(frappe.LinkValidationError):
+			self.model("ultra")
