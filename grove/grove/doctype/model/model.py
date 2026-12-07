@@ -13,6 +13,7 @@ HF_CONFIG_URL = "https://huggingface.co/{repo}/resolve/main/config.json"
 HF_TREE_URL = "https://huggingface.co/api/models/{repo}/tree/main?limit=1000"
 
 MODALITY_FIELDS = {"input_modalities": "is_input", "output_modalities": "is_output"}
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 class Model(Document):
@@ -45,6 +46,7 @@ class Model(Document):
 		provider_is_self_hosted: DF.Check
 		published: DF.Check
 		reasoning_parser: DF.Data | None
+		supported_reasoning_efforts: DF.Data | None
 		thinking: DF.Check
 		tool_call_parser: DF.Data | None
 		torch_dtype: DF.Data | None
@@ -56,6 +58,7 @@ class Model(Document):
 	def validate(self):
 		self.set_model_key()
 		self.set_modalities()
+		self.set_reasoning_efforts()
 		self.provider_is_self_hosted = self.is_self_hosted
 		if self.provider_is_self_hosted and not self.hf_repo:
 			frappe.throw(
@@ -143,6 +146,17 @@ class Model(Document):
 					f"{self.meta.get_label(fieldname)} takes each of {', '.join(sorted(known))} once; "
 					f"not {', '.join(wrong)}."
 				)
+
+	def set_reasoning_efforts(self):
+		"""Each word once, from the fixed set, written back in ascending order."""
+		efforts = get_reasoning_efforts(self.supported_reasoning_efforts)
+		wrong = sorted({word for word in efforts if word not in REASONING_EFFORTS or efforts.count(word) > 1})
+		if wrong:
+			frappe.throw(
+				f"Supported Reasoning Efforts takes each of {', '.join(REASONING_EFFORTS)} once; "
+				f"not {', '.join(wrong)}."
+			)
+		self.supported_reasoning_efforts = ", ".join(sorted(efforts, key=REASONING_EFFORTS.index))
 
 	def validate_weights_source(self):
 		"""The streamer reads safetensors out of a bucket; a GGUF ref names one file it cannot
@@ -272,6 +286,11 @@ def get_modalities(models=None):
 		model: {fieldname: [name.lower() for name in names] for fieldname, names in lists.items()}
 		for model, lists in get_modality_names(models).items()
 	}
+
+
+def get_reasoning_efforts(text):
+	"""The comma-separated field as a list."""
+	return [word.strip() for word in (text or "").split(",") if word.strip()]
 
 
 def get_modality_names(models=None):

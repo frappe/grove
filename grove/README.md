@@ -155,6 +155,12 @@ text out, and a pooling model (`--runner pooling`) when it gives `embeddings`. A
 model answers on `/openai` alone and is priced on `prompt_tokens` alone — the only counter its
 usage carries.
 
+**Supported Reasoning Efforts** on the Model is the efforts it takes, comma-separated, each once from
+`none, minimal, low, medium, high, xhigh, max`, saved in that order. Every row of `deploy:<key>`
+carries it as a list, `supported_reasoning_efforts`, and both `/v1/models` lists show it per model; a
+blank field leaves the key off the row, so a push without any is unchanged. A request is not checked
+against it. The catalog carries it per vendor model once measured.
+
 The provider is not only a prefix. Give a `Model Provider` a Base URL and a key and its published
 models route straight to that vendor — a `kind: "provider"` row naming the provider as the placement,
 with no deployment, no pod and no capacity of ours to divide. The record's enabled `Model Provider Key`

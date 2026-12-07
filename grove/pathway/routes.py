@@ -7,7 +7,7 @@ place — `active_replicas` — for both planes."""
 import frappe
 
 from grove.billing.pricing import PriceBook
-from grove.grove.doctype.model.model import get_modalities
+from grove.grove.doctype.model.model import get_modalities, get_reasoning_efforts
 from grove.infrastructure.net import private_url
 from grove.naming import short_name
 from grove.serving.base import engine_class
@@ -124,6 +124,7 @@ def gateway_routes(geography):
 		routes.setdefault(key_of[model], []).append({**row, "upstream_model": upstream.get(model, "")})
 	add_vendor_routes(routes, models, vendors, upstream)
 	stamp_modalities(routes, models)
+	stamp_reasoning_efforts(routes, models)
 	routes = published_routes(routes, models)
 	for rows in routes.values():
 		rows.sort(key=lambda r: r["deployment"])  # stable hash whatever the query order
@@ -198,6 +199,15 @@ def stamp_modalities(routes, models):
 			row.update(by_key[key])
 
 
+def stamp_reasoning_efforts(routes, models):
+	"""What efforts each model takes, on every row of it. Left off a model with none, so its rows
+	push as before."""
+	for model in models:
+		if efforts := get_reasoning_efforts(model.supported_reasoning_efforts):
+			for row in routes.get(model.model_key, ()):
+				row["supported_reasoning_efforts"] = efforts
+
+
 def models_in(geography):
 	"""Every Model doc a gateway in `geography` may serve: ours, and a vendor's docs under its
 	record in this geography — one doc per key here, however many the vendor has elsewhere."""
@@ -211,6 +221,7 @@ def models_in(geography):
 				"model_id",
 				"model_id.display_name as display_name",
 				"upstream_model_id",
+				"supported_reasoning_efforts",
 				"published",
 				"provider",
 				"provider.provider_name as provider_name",

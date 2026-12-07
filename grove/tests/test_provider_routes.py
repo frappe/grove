@@ -34,8 +34,16 @@ MODELS = [
 	model_row("anthropic/claude-draft", "anthropic", model_id="claude-draft", published=0),
 	model_row("deepseek/deepseek-chat", "deepseek", model_id="deepseek-chat"),
 	model_row("dual/mix-1", "dual", model_id="mix-1"),
-	model_row("kimi/k2", "kimi", model_id="k2"),
-	model_row("kimi-eu/k2", "kimi", "eu", model_key="kimi/k2", model_id="k2", upstream_model_id="k2-eu"),
+	model_row("kimi/k2", "kimi", model_id="k2", supported_reasoning_efforts="none, low, high"),
+	model_row(
+		"kimi-eu/k2",
+		"kimi",
+		"eu",
+		model_key="kimi/k2",
+		model_id="k2",
+		upstream_model_id="k2-eu",
+		supported_reasoning_efforts="max",
+	),
 	model_row("kimi/embed", "kimi", model_id="embed", output_modalities=["embeddings"]),
 ]
 PROVIDERS = {
@@ -175,6 +183,13 @@ class TestAVendorModelIsRoutable(unittest.TestCase):
 			self.assertEqual(row["credentials"], [{"id": "k-kimi-1", "secret": "kimi-key"}])
 			self.assertEqual(row["upstream_model"], "k2")
 			self.assertEqual(row["vendor"], "kimi")
+
+	def test_every_row_carries_the_models_reasoning_efforts_and_none_when_blank(self):
+		table = routes()
+		for row in table["kimi/k2"]:
+			self.assertEqual(row["supported_reasoning_efforts"], ["none", "low", "high"])
+		[row] = table["deepseek/deepseek-chat"]
+		self.assertNotIn("supported_reasoning_efforts", row)
 
 	def test_another_geographys_doc_of_the_same_key_is_not_routed_here(self):
 		rows = routes()["kimi/k2"]

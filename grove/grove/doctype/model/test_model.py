@@ -191,3 +191,35 @@ class TestModalities(IntegrationTestCase):
 		self.assertEqual(
 			(config["input_modalities"], config["output_modalities"]), (["audio"], ["transcription"])
 		)
+
+
+class TestReasoningEfforts(IntegrationTestCase):
+	counter = 0
+
+	def model(self, efforts):
+		TestReasoningEfforts.counter += 1
+		model_id = f"efforts-{TestReasoningEfforts.counter}"
+		return frappe.get_doc(
+			{
+				"doctype": "Model",
+				"model_id": ensure_model_id(model_id),
+				"hf_repo": f"org/{model_id}",
+				"supported_reasoning_efforts": efforts,
+			}
+		).insert(ignore_permissions=True)
+
+	def test_the_words_are_kept_in_ascending_order(self):
+		doc = self.model("high,none , low")
+		self.assertEqual(doc.supported_reasoning_efforts, "none, low, high")
+		self.assertEqual(
+			model_module.get_reasoning_efforts(doc.supported_reasoning_efforts), ["none", "low", "high"]
+		)
+
+	def test_blank_lists_none(self):
+		self.assertEqual(model_module.get_reasoning_efforts(self.model("").supported_reasoning_efforts), [])
+
+	def test_an_unknown_or_repeated_word_is_refused(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "once; not High"):
+			self.model("low, High")
+		with self.assertRaisesRegex(frappe.ValidationError, "once; not low"):
+			self.model("low, low")
