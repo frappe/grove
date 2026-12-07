@@ -21,7 +21,7 @@ from grove import access
 from grove.pathway import projection, routes, run, snapshot
 from grove.pathway.run import Target, Unit
 from grove.serving.vllm import VllmEngine
-from grove.tests.model_rows import modality_rows, model_row
+from grove.tests.model_rows import modality_rows, model_row, reasoning_effort_rows
 
 
 def replica(name, model="qwen3-35b", server="INF-1", status="Active", max_num_seqs=0, model_deployment=None):
@@ -59,6 +59,8 @@ class TestGatewayRoutes(unittest.TestCase):
 				return [frappe._dict(model_row(m)) for m in models]
 			if doctype == "Model Modality Row":
 				return [frappe._dict(row) for row in modality_rows([model_row(m) for m in models])]
+			if doctype == "Model Reasoning Effort Row":
+				return [frappe._dict(row) for row in reasoning_effort_rows([model_row(m) for m in models])]
 			if doctype == "Pod":
 				return list(pods)
 			if doctype == "Model Deployment":

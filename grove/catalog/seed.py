@@ -40,6 +40,8 @@ def insert_base_records(catalog):
 		insert_unless_held("Usage Counter", counter, counter["counter_name"])
 	for modality in catalog.get("modalities", []):
 		insert_unless_held("Modality", modality)
+	for effort in catalog.get("reasoning_efforts", []):
+		insert_unless_held("Reasoning Effort", effort)
 	for geography in catalog["geographies"]:
 		insert_geography(geography)
 	for cloud_provider in catalog.get("cloud_providers", []):
@@ -117,6 +119,8 @@ def insert_model(model, geography):
 	fields = {key: value for key, value in model.items() if key not in ("rates", "display_name")}
 	for fieldname in MODALITY_FIELDS:
 		fields[fieldname] = [{"modality": word} for word in model.get(fieldname, [])]
+	efforts = model.get("supported_reasoning_efforts", [])
+	fields["supported_reasoning_efforts"] = [{"reasoning_effort": word} for word in efforts]
 	return (
 		frappe.get_doc({"doctype": "Model", **fields, "model_id": model_id, "provider": provider})
 		.insert()

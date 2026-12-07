@@ -30,6 +30,9 @@ class Model(Document):
 		from frappe.types import DF
 
 		from grove.grove.doctype.model_modality_row.model_modality_row import ModelModalityRow
+		from grove.grove.doctype.model_reasoning_effort_row.model_reasoning_effort_row import (
+			ModelReasoningEffortRow,
+		)
 
 		attention_heads: DF.Int
 		enable_auto_tool_choice: DF.Check
@@ -45,6 +48,7 @@ class Model(Document):
 		provider_is_self_hosted: DF.Check
 		published: DF.Check
 		reasoning_parser: DF.Data | None
+		supported_reasoning_efforts: DF.TableMultiSelect[ModelReasoningEffortRow]
 		thinking: DF.Check
 		tool_call_parser: DF.Data | None
 		torch_dtype: DF.Data | None
@@ -56,6 +60,7 @@ class Model(Document):
 	def validate(self):
 		self.set_model_key()
 		self.set_modalities()
+		self.validate_reasoning_efforts()
 		self.provider_is_self_hosted = self.is_self_hosted
 		if self.provider_is_self_hosted and not self.hf_repo:
 			frappe.throw(
@@ -143,6 +148,12 @@ class Model(Document):
 					f"{self.meta.get_label(fieldname)} takes each of {', '.join(sorted(known))} once; "
 					f"not {', '.join(wrong)}."
 				)
+
+	def validate_reasoning_efforts(self):
+		words = [row.reasoning_effort for row in self.supported_reasoning_efforts]
+		repeated = sorted({word for word in words if words.count(word) > 1})
+		if repeated:
+			frappe.throw(f"Supported Reasoning Efforts takes each effort once; not {', '.join(repeated)}.")
 
 	def validate_weights_source(self):
 		"""The streamer reads safetensors out of a bucket; a GGUF ref names one file it cannot
@@ -272,6 +283,19 @@ def get_modalities(models=None):
 		model: {fieldname: [name.lower() for name in names] for fieldname, names in lists.items()}
 		for model, lists in get_modality_names(models).items()
 	}
+
+
+def get_reasoning_efforts(models):
+	"""{Model doc: its efforts, lowest Reasoning Effort rank first}. A doc with none is absent."""
+	rows = frappe.get_all(
+		"Model Reasoning Effort Row",
+		filters={"parenttype": "Model", "parent": ("in", list(models))},
+		fields=["parent", "reasoning_effort", "reasoning_effort.rank as rank"],
+	)
+	efforts = {}
+	for row in sorted(rows, key=lambda row: (row.rank, row.reasoning_effort)):
+		efforts.setdefault(row.parent, []).append(row.reasoning_effort)
+	return efforts
 
 
 def get_modality_names(models=None):

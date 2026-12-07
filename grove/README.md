@@ -155,6 +155,14 @@ text out, and a pooling model (`--runner pooling`) when it gives `embeddings`. A
 model answers on `/openai` alone and is priced on `prompt_tokens` alone — the only counter its
 usage carries.
 
+**Supported Reasoning Efforts** on the Model is a multi-select of `Reasoning Effort` records, each
+picked once. A record is named as a caller sends the word (`none`, `low`, `xhigh`) and has a **Rank**.
+The records are seeded from the catalog, so a new vendor word is a record, not a code change. Every row
+of `deploy:<key>` carries the model's list, lowest rank first, as `supported_reasoning_efforts`, and
+both `/v1/models` lists show it per model. An empty list leaves the key off the row, so a push without
+any is unchanged. A request is not checked against it. The catalog lists each vendor model's real
+levels on its provider; a word the provider accepts but folds into another level is left out.
+
 The provider is not only a prefix. Give a `Model Provider` a Base URL and a key and its published
 models route straight to that vendor — a `kind: "provider"` row naming the provider as the placement,
 with no deployment, no pod and no capacity of ours to divide. The record's enabled `Model Provider Key`
