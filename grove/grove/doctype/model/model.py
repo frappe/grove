@@ -37,6 +37,7 @@ class Model(Document):
 		attention_heads: DF.Int
 		enable_auto_tool_choice: DF.Check
 		enable_prefix_caching: DF.Check
+		fallback_reasoning_effort: DF.Link | None
 		geography: DF.Link | None
 		hf_repo: DF.Data | None
 		hidden_layers: DF.Int
@@ -154,6 +155,11 @@ class Model(Document):
 		repeated = sorted({word for word in words if words.count(word) > 1})
 		if repeated:
 			frappe.throw(f"Supported Reasoning Efforts takes each effort once; not {', '.join(repeated)}.")
+		if self.fallback_reasoning_effort and self.fallback_reasoning_effort not in words:
+			frappe.throw(
+				f"Fallback Reasoning Effort {self.fallback_reasoning_effort} is not one of this model's "
+				"Supported Reasoning Efforts."
+			)
 
 	def validate_weights_source(self):
 		"""The streamer reads safetensors out of a bucket; a GGUF ref names one file it cannot

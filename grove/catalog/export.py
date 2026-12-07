@@ -21,7 +21,7 @@ PROVIDER_FIELDS = (
 	"base_url",
 	"anthropic_base_url",
 )
-MODEL_FIELDS = ("model_id", "upstream_model_id")
+MODEL_FIELDS = ("model_id", "upstream_model_id", "fallback_reasoning_effort")
 
 
 def write(path=None):
