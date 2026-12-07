@@ -34,7 +34,13 @@ MODELS = [
 	model_row("anthropic/claude-draft", "anthropic", model_id="claude-draft", published=0),
 	model_row("deepseek/deepseek-chat", "deepseek", model_id="deepseek-chat"),
 	model_row("dual/mix-1", "dual", model_id="mix-1"),
-	model_row("kimi/k2", "kimi", model_id="k2", supported_reasoning_efforts=["none", "low", "high"]),
+	model_row(
+		"kimi/k2",
+		"kimi",
+		model_id="k2",
+		supported_reasoning_efforts=["none", "low", "high"],
+		fallback_reasoning_effort="low",
+	),
 	model_row(
 		"kimi-eu/k2",
 		"kimi",
@@ -191,6 +197,13 @@ class TestAVendorModelIsRoutable(unittest.TestCase):
 			self.assertEqual(row["supported_reasoning_efforts"], ["none", "low", "high"])
 		[row] = table["deepseek/deepseek-chat"]
 		self.assertNotIn("supported_reasoning_efforts", row)
+
+	def test_every_row_carries_the_models_fallback_effort_and_none_when_blank(self):
+		table = routes()
+		for row in table["kimi/k2"]:
+			self.assertEqual(row["fallback_reasoning_effort"], "low")
+		[row] = table["deepseek/deepseek-chat"]
+		self.assertNotIn("fallback_reasoning_effort", row)
 
 	def test_another_geographys_doc_of_the_same_key_is_not_routed_here(self):
 		rows = routes()["kimi/k2"]

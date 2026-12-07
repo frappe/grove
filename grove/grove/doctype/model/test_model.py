@@ -226,6 +226,14 @@ class TestReasoningEfforts(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "once; not low"):
 			self.model("low", "low")
 
+	def test_the_fallback_effort_is_one_the_model_lists(self):
+		doc = self.model("none", "low")
+		doc.fallback_reasoning_effort = "low"
+		doc.save(ignore_permissions=True)
+		doc.fallback_reasoning_effort = "high"
+		with self.assertRaisesRegex(frappe.ValidationError, "high is not one of"):
+			doc.save(ignore_permissions=True)
+
 	def test_an_unknown_effort_is_refused(self):
 		with self.assertRaises(frappe.LinkValidationError):
 			self.model("ultra")

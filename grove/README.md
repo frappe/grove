@@ -160,8 +160,13 @@ picked once. A record is named as a caller sends the word (`none`, `low`, `xhigh
 The records are seeded from the catalog, so a new vendor word is a record, not a code change. Every row
 of `deploy:<key>` carries the model's list, lowest rank first, as `supported_reasoning_efforts`, and
 both `/v1/models` lists show it per model. An empty list leaves the key off the row, so a push without
-any is unchanged. A request is not checked against it. The catalog lists each vendor model's real
-levels on its provider; a word the provider accepts but folds into another level is left out.
+any is unchanged. The gateway answers 400, before the dial, to a request naming an effort the model
+does not list; a model that lists none takes any, as does a request that names none. That holds
+for the model asked for. A fallback is never refused for it: the gateway sends it the Model's
+**Fallback Reasoning Effort** instead (one of its own efforts, on the row as
+`fallback_reasoning_effort`), or no effort when that is blank, and tells the caller. The catalog
+lists each vendor model's real levels on its provider; a word the provider accepts but folds into
+another level is left out.
 
 The provider is not only a prefix. Give a `Model Provider` a Base URL and a key and its published
 models route straight to that vendor — a `kind: "provider"` row naming the provider as the placement,
