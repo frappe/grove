@@ -96,7 +96,7 @@
    "options": "Model Modality Row"
   },
   {
-   "description": "The reasoning_effort words the model takes, each once. Listed on /v1/models lowest rank first; blank lists none. A request is not checked against it.",
+   "description": "The reasoning_effort words the model takes, each once. Listed on /v1/models lowest rank first. The gateway answers 400 to a request naming another; blank takes any.",
    "fieldname": "supported_reasoning_efforts",
    "fieldtype": "Table MultiSelect",
    "label": "Supported Reasoning Efforts",
@@ -251,7 +251,7 @@
    "link_fieldname": "model"
   }
  ],
- "modified": "2026-12-08 00:10:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Model",
