@@ -237,7 +237,8 @@
      "counter": "completion_tokens_above_272k",
      "rate": 0.75
     }
-   ]
+   ],
+   "supported_reasoning_efforts": "none, low, medium, high, xhigh"
   },
   {
    "display_name": "GPT-6 Sol",
@@ -283,7 +284,8 @@
      "counter": "completion_tokens_above_272k",
      "rate": 15.0
     }
-   ]
+   ],
+   "supported_reasoning_efforts": "none, low, medium, high, xhigh"
   },
   {
    "display_name": "Claude Sonnet 5.5",
@@ -317,7 +319,8 @@
      "counter": "completion_tokens",
      "rate": 10.0
     }
-   ]
+   ],
+   "supported_reasoning_efforts": "low, medium, high, xhigh, max"
   },
   {
    "display_name": "DeepSeek V4.1 Flash",
@@ -344,6 +347,7 @@
      "rate": 1.2
     }
    ],
+   "supported_reasoning_efforts": "none, low, high, xhigh, max",
    "upstream_model_id": "deepseek-ai/DeepSeek-V4.1-Flash"
   },
   {
@@ -405,6 +409,7 @@
      "rate": 0.6
     }
    ],
+   "supported_reasoning_efforts": "low, high, max",
    "upstream_model_id": "morph-glm53flash"
   },
   {
@@ -431,6 +436,7 @@
      "rate": 0.8
     }
    ],
+   "supported_reasoning_efforts": "none, low, high, xhigh, max",
    "upstream_model_id": "morph-dsv41flash-1017"
   },
   {
@@ -457,6 +463,7 @@
      "rate": 3.0
     }
    ],
+   "supported_reasoning_efforts": "none, low, medium, high, xhigh, max",
    "upstream_model_id": "morph-ergo"
   }
  ],
