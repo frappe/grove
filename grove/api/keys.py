@@ -31,7 +31,7 @@ KEY_ROWS = (
 	(
 		"Subscription",
 		"subscription_key",
-		[f for f in KEY_FIELDS if f != "cap"],
+		[*(f for f in KEY_FIELDS if f != "cap"), "server"],
 	),
 )
 
@@ -56,9 +56,11 @@ def provision_key(
 	expiry: str | None = None,
 	model_groups: list[str] | None = None,
 	profile: str = "API",
+	server: str | None = None,
 ):
 	"""A key of `profile`: an API key with its cap, or a Subscription key, which draws on the
-	team's plan in the default geography and so takes no cap, geography or model groups."""
+	team's plan in the default geography and so takes no cap, geography or model groups. A
+	Subscription key can name the `server` that holds it, by the client's id for it."""
 	if profile not in PROFILES:
 		frappe.throw(f"Unknown profile {profile!r}: one of {', '.join(PROFILES)}.")
 	key = frappe.new_doc(PROFILES[profile])
@@ -66,12 +68,16 @@ def provision_key(
 	if expiry:
 		key.expiry = expiry
 	if profile == "API":
+		if server:
+			frappe.throw("Only a Subscription key names a server.")
 		key.geography = geography
 		key.set("model_groups", [{"model_group": group} for group in model_groups or []])
 		if cap is not None:
 			key.cap = cap
 	elif geography or cap or model_groups:
 		frappe.throw("A Subscription key takes no cap, geography or model groups.")
+	else:
+		key.server = server
 	key.insert()
 	gateway_url = get_gateway_url(key.geography)
 	if not gateway_url:
@@ -136,8 +142,13 @@ def revoke_key(team: str, key: str):
 
 @frappe.whitelist()
 @changes_keys
-def revoke_keys(team: str, keys: list[str]):
-	docs = [get_key(team, key) for key in frappe.parse_json(keys)]
+def revoke_keys(team: str, keys: list[str] | None = None, server: str | None = None):
+	"""Revoke the keys named or, with `server`, the team's live Subscription keys that name it:
+	what a client sends when the server is gone."""
+	if server:
+		filters = {"team": team, "server": server, "status": "active"}
+		keys = frappe.get_list("Grove Subscription Key", filters=filters, pluck="name")
+	docs = [get_key(team, key) for key in frappe.parse_json(keys or [])]
 	for doc in docs:
 		doc.revoke()
 	return [doc.name for doc in docs]
@@ -145,15 +156,22 @@ def revoke_keys(team: str, keys: list[str]):
 
 @frappe.whitelist()
 @for_control_clients
-def transfer_key(team: str, key: str, to_team: str, title: str | None = None, profile: str = "API"):
+def transfer_key(
+	team: str,
+	key: str,
+	to_team: str,
+	title: str | None = None,
+	profile: str = "API",
+	server: str | None = None,
+):
 	"""What Central sends when a trial converts, so the secret the customer's server holds keeps
 	working. With `profile` Subscription the key joins `to_team`'s pool, under a new record whose
-	name the answer carries."""
+	name the answer carries and which names `server`, the server that holds the secret."""
 	from grove.grove.doctype.grove_subscription_key.grove_subscription_key import GroveSubscriptionKey
 
 	to_team = get_team(to_team)
 	if profile == "Subscription":
-		adopted = GroveSubscriptionKey.adopt(get_api_key(team, key), to_team, title)
+		adopted = GroveSubscriptionKey.adopt(get_api_key(team, key), to_team, title, server)
 		return key_rows([adopted.name])[0]
 	# A retry after a lost reply finds the key moved already: answered as it is, nothing moves.
 	if frappe.db.get_value("Grove API Key", key or "", "team") == to_team:

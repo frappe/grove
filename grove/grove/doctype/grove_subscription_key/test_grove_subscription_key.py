@@ -121,9 +121,11 @@ class IntegrationTestAdopt(IntegrationTestCase):
 	def test_a_retry_answers_the_record_that_holds_the_hash_and_moves_nothing(self):
 		trial = self.trial_key("sub-adopt-retry-trial")
 		customer = team("sub-adopt-retry")
-		first = keys.transfer_key(trial.team, trial.name, customer, profile="Subscription")
+		first = keys.transfer_key(trial.team, trial.name, customer, profile="Subscription", server="server-a")
 		again = keys.transfer_key(trial.team, trial.name, customer, profile="Subscription")
 		self.assertEqual((first.name, first.profile), (again.name, "Subscription"))
+		# The record names the server that holds the secret.
+		self.assertEqual((first.server, again.server), ("server-a", "server-a"))
 		self.assertEqual(frappe.db.count("Grove Subscription Key", {"team": customer}), 1)
 		self.assertEqual(frappe.db.count("Key Transfer", {"api_key": trial.name}), 1)
 

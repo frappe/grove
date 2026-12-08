@@ -29,6 +29,7 @@ class GroveSubscriptionKey(KeyMixin, Document):
 		geography: DF.Link
 		key_hash: DF.Data | None
 		masked: DF.Data | None
+		server: DF.Data | None
 		status: DF.Literal["active", "revoked"]
 		team: DF.Link
 		title: DF.Data | None
@@ -47,12 +48,12 @@ class GroveSubscriptionKey(KeyMixin, Document):
 		self.validate_status()
 
 	@staticmethod
-	def adopt(api_key, team: str, title: str | None = None):
+	def adopt(api_key, team: str, title: str | None = None, server: str | None = None):
 		"""A trial's API key joins `team`'s pool: a new record takes its hash, secret and mask, and
 		the trial's record is revoked beside it, so one live record holds the hash and the secret
-		the server holds keeps working. A key adopted already answers its record: a retry moves
-		nothing. Refused unless the trial's team caps over Total: a month's figure would follow the
-		key onto its counter in the pool."""
+		the server holds keeps working; `server` names that server. A key adopted already answers
+		its record: a retry moves nothing. Refused unless the trial's team caps over Total: a
+		month's figure would follow the key onto its counter in the pool."""
 		held = frappe.db.get_value(DOCTYPE, {"key_hash": api_key.key_hash, "team": team})
 		if held:
 			return frappe.get_doc(DOCTYPE, held)
@@ -64,6 +65,7 @@ class GroveSubscriptionKey(KeyMixin, Document):
 			frappe.throw(f"This key is of {api_key.geography}: a Subscription key is of the default one.")
 		key = frappe.new_doc(DOCTYPE)
 		key.team, key.title, key.status = team, title or api_key.title, "active"
+		key.server = server
 		key.key_hash, key.masked = api_key.key_hash, api_key.masked
 		key.api_secret = api_key.get_password("api_secret", raise_exception=False)
 		key.flags.adopted = True

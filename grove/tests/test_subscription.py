@@ -124,6 +124,22 @@ class TestTheControlApi(SubscriptionCase):
 		keys.revoke_key(team, minted["name"])
 		self.assertEqual(keys.key_rows([minted["name"]])[0].status, "revoked")
 
+	def test_a_servers_keys_are_revoked_by_the_server_and_no_others(self):
+		team = plan_team("pool-server")
+		with self.assertRaisesRegex(frappe.ValidationError, "Only a Subscription key"):
+			keys.provision_key(team, cap=1, server="server-a")
+		held = [keys.provision_key(team, profile="Subscription", server="server-a")["name"] for _ in "12"]
+		other = keys.provision_key(team, profile="Subscription", server="server-b")["name"]
+		by_hand = keys.provision_key(team, profile="Subscription")["name"]
+		self.assertEqual(keys.key_rows([other])[0].server, "server-b")
+
+		self.assertCountEqual(keys.revoke_keys(team, server="server-a"), held)
+
+		live = [row.name for row in keys.key_rows([*held, other, by_hand]) if row.status == "active"]
+		self.assertCountEqual(live, [other, by_hand])
+		# Nothing of that server is live now: a second ask revokes nothing.
+		self.assertEqual(keys.revoke_keys(team, server="server-a"), [])
+
 	def test_an_api_key_is_minted_or_handed_only_to_a_team_on_the_api_platform(self):
 		team = plan_team("pool-no-platform")
 		with self.assertRaisesRegex(frappe.ValidationError, "not on the API platform"):

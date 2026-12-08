@@ -8,6 +8,7 @@
   "title",
   "team",
   "geography",
+  "server",
   "status",
   "column_break_expiry",
   "expiry",
@@ -44,6 +45,14 @@
    "options": "Geography",
    "read_only": 1,
    "reqd": 1
+  },
+  {
+   "description": "The server that holds this key, by the control client's id for it. Set at the mint and fixed after: the client revokes a server's keys by it when the server is gone.",
+   "fieldname": "server",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Server",
+   "set_only_once": 1
   },
   {
    "default": "active",
@@ -113,7 +122,7 @@
    "link_fieldname": "subscription_key"
   }
  ],
- "modified": "2026-12-08 00:00:00.000000",
+ "modified": "2026-12-09 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Grove Subscription Key",
