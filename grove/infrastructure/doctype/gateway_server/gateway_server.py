@@ -149,10 +149,10 @@ class GatewayServer(PathwayHost, Document):
 		return f"grove-{self.short_name}-{frappe.utils.get_datetime(self.creation):%Y%m%d%H%M%S}"
 
 	def ensure_health_check(self, client):
-		"""Created once, then kept on this box's address. It is what drops this box alone out of the
-		multivalue answer when its /healthz stops answering 200."""
+		"""Created once, then kept on this box's address and name. It is what drops this box alone
+		out of the multivalue answer when its /healthz stops answering 200."""
 		if self.health_check_id:
-			client.update_health_check_ip(self.health_check_id, self.public_ip)
+			client.update_health_check(self.health_check_id, self.public_ip, self.hostname)
 			return self.health_check_id
 		self.db_set(
 			"health_check_id",
@@ -164,12 +164,12 @@ class GatewayServer(PathwayHost, Document):
 	def sync_dns_records(self):
 		"""Button + provision step: point this box's name at it and put it in the shared multivalue set
 		behind its health check. UPSERT, so a box back on a new address is corrected by running it
-		again."""
+		again. Its Geography's other endpoints follow."""
 		client = self.dns_client()
 		if not client:
 			return None
 		health_check_id = self.ensure_health_check(client)
-		return client.upsert_gateway_records(
+		change = client.upsert_gateway_records(
 			self.fleet_zone,
 			self.hostname,
 			frappe.db.get_value("Geography", self.geography, "endpoint"),
@@ -177,6 +177,12 @@ class GatewayServer(PathwayHost, Document):
 			self.name,
 			health_check_id,
 		)
+		self.sync_other_endpoints()
+		return change
+
+	def sync_other_endpoints(self, exclude=None):
+		"""The endpoints its Geography moved off answer with the same gateways as the primary."""
+		frappe.get_doc("Geography", self.geography).sync_other_endpoints(exclude=exclude)
 
 	def delete_health_check(self, client):
 		"""Only ever after its row has let go: Route53 refuses to delete a check a record still names."""
@@ -185,8 +191,8 @@ class GatewayServer(PathwayHost, Document):
 			self.db_set("health_check_id", "")
 
 	def remove_dns_records(self):
-		"""Two records, then the health check. A record already gone is not worth blocking a deletion
-		over, and only InvalidChangeBatch is tolerated."""
+		"""Two records, its rows at the other endpoints, then the health check they all name. A record
+		already gone is not worth blocking a deletion over, and only InvalidChangeBatch is tolerated."""
 		if not self.has_dns_records:
 			return None
 		client = self.dns_client()
@@ -205,6 +211,7 @@ class GatewayServer(PathwayHost, Document):
 		except Route53Error as e:
 			if e.code != "InvalidChangeBatch":
 				raise
+		self.sync_other_endpoints(exclude=self.name)
 		self.delete_health_check(client)
 		return change
 

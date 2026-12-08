@@ -17,6 +17,7 @@ from grove.infrastructure import datum
 from grove.infrastructure.cloud_provider.dns import Route53Client, Route53Error
 from grove.infrastructure.server import Server
 from grove.infrastructure.tls import dns_credentials
+from grove.naming import rezone
 from grove.pathway.run import Target
 
 INSTANCE_TYPES_TTL_SEC = 6 * 3600
@@ -124,6 +125,40 @@ class NamedHost(Server):
 			if e.code != "InvalidChangeBatch":
 				raise
 			return None
+
+	def move_names(self, former_zone):
+		"""This box off `former_zone`, under its Geography's zone: docs renamed, its records written,
+		the old one deleted once it answers at the new name, Vector re-rendered for the new labels.
+		Safe to repeat. → the doc under the name it now has."""
+		doc = self.rename_to_zone(former_zone)
+		doc.sync_dns_records()
+		doc.answer_at_hostname()
+		doc.delete_former_record(former_zone)
+		# Committed before another worker looks the doc up by its new name.
+		frappe.db.commit()
+		if doc.is_vector_setup:
+			doc.queue_vector()
+		return doc
+
+	def rename_to_zone(self, former_zone):
+		"""Machine and server off `former_zone` and onto the Geography's; a one-label name stays.
+		rename_doc carries every Link to them. → the server doc as it is now named."""
+		zone = self.fleet_zone
+		for doctype, name in (("Machine", self.machine), (self.doctype, self.name)):
+			if (renamed := rezone(name, former_zone, zone)) != name:
+				frappe.rename_doc(doctype, name, renamed)
+		return frappe.get_doc(self.doctype, rezone(self.name, former_zone, zone))
+
+	def answer_at_hostname(self):
+		"""What a box needs past its record before it is dialled at a new name. Nothing here: a
+		Gateway Store is never dialled by name."""
+
+	def delete_former_record(self, former_zone):
+		"""The A record this box answered at under `former_zone`. A gateway's rows at an endpoint its
+		Geography moved off are not here: the Geography keeps those in step until it is removed."""
+		client = self.dns_client()
+		if client and former_zone and former_zone != self.fleet_zone:
+			client.delete_records_at(former_zone, [f"{self.short_name}.{former_zone}"])
 
 	def on_update(self):
 		if self.has_value_changed("status") and self.status == "Terminated":
@@ -251,6 +286,25 @@ class FleetHost(NamedHost):
 	@property
 	def health_url(self):
 		return (self.admin_url or "").removesuffix("/grove-admin") + "/healthz"
+
+	def answer_at_hostname(self):
+		"""The certificate for the new name onto the box, the Admin URL onto that name, then a GET
+		that has to verify, asked again while the record and the certificate settle. Any status is
+		an answer; a failed lookup or handshake is not."""
+		play_name, rc = self.deploy_tls()
+		if rc != 0:
+			frappe.throw(f"deploy_tls.yml failed on {self.name} (Ansible Play {play_name}).")
+		self.set_admin_url()
+		frappe.db.set_value(self.doctype, self.name, "admin_url", self.admin_url)
+		error = None
+		for _ in range(30):
+			try:
+				requests.get(self.health_url, timeout=5)
+				return
+			except requests.RequestException as e:
+				error = e
+				time.sleep(2)
+		frappe.throw(f"{self.name} does not answer at {self.health_url}: {error}")
 
 	@frappe.whitelist()
 	def ping(self):

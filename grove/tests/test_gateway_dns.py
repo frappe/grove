@@ -299,6 +299,7 @@ def gateway_doc(fake, health_check_id="hc-1"):
 		dns_client=lambda: client(fake),
 	)
 	doc.db_set = lambda field, value, **kwargs: setattr(doc, field, value)
+	doc.sync_other_endpoints = lambda exclude=None: fake.calls.append(("other_endpoints", exclude))
 	doc.ensure_health_check = lambda c: GatewayServer.ensure_health_check(doc, c)
 	doc.delete_health_check = lambda c: GatewayServer.delete_health_check(doc, c)
 	return doc
@@ -316,7 +317,12 @@ class TestTeardownOrder(unittest.TestCase):
 		return fake
 
 	def test_the_rows_come_off_before_the_check_they_name(self):
-		self.assertEqual(["change_resource_record_sets", "delete_health_check"], self.remove().calls)
+		"""Its rows at the endpoints its Geography moved off name the check too, so they are rebuilt
+		without this box in between."""
+		self.assertEqual(
+			["change_resource_record_sets", ("other_endpoints", "gw1-ap-south-1"), "delete_health_check"],
+			self.remove().calls,
+		)
 
 	def test_a_row_already_gone_does_not_strand_the_doc(self):
 		fake = FakeRoute53()
@@ -336,7 +342,9 @@ class TestSyncingABox(unittest.TestCase):
 	def test_a_box_gets_its_check_before_its_row_names_it(self):
 		fake, doc = self.sync()
 		self.assertEqual("hc-1", doc.health_check_id)
-		self.assertEqual(["create_health_check", "change_resource_record_sets"], fake.calls)
+		self.assertEqual(
+			["create_health_check", "change_resource_record_sets", ("other_endpoints", None)], fake.calls
+		)
 		self.assertEqual(
 			"hc-1",
 			rows(fake.batches[0])[(GATEWAY_HOST, "gw1-ap-south-1")]["ResourceRecordSet"]["HealthCheckId"],
@@ -346,8 +354,17 @@ class TestSyncingABox(unittest.TestCase):
 		"""A box back from a stop on a new IP keeps its check; left alone, the check would go on
 		probing the old address and the row would never drop out when the box dies."""
 		fake, doc = self.sync(health_check_id="hc-7")
-		self.assertEqual(["update_health_check", "change_resource_record_sets"], fake.calls)
-		self.assertEqual([{"HealthCheckId": "hc-7", "IPAddress": "203.0.113.7"}], fake.updated_health_checks)
+		self.assertEqual(["update_health_check", "change_resource_record_sets"], fake.calls[:2])
+		self.assertEqual(
+			[
+				{
+					"HealthCheckId": "hc-7",
+					"IPAddress": "203.0.113.7",
+					"FullyQualifiedDomainName": f"gw1-ap-south-1.{ZONE}",
+				}
+			],
+			fake.updated_health_checks,
+		)
 		self.assertEqual("hc-7", doc.health_check_id)
 
 	def test_the_box_joins_its_geographys_endpoint(self):

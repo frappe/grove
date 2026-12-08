@@ -10,6 +10,9 @@
   "column_break_htfv",
   "endpoint",
   "is_default",
+  "section_endpoints",
+  "endpoints",
+  "former_fleet_zone",
   "fleet_certificate_tab",
   "section_fleet_tls",
   "fleet_tls_expires_on",
@@ -33,7 +36,7 @@
    "label": "Label"
   },
   {
-   "description": "Public host clients in this geography hit, e.g. api.eu.grove.example.com. Exactly one label under the Fleet Zone, because that is all the wildcard certificate covers. Every gateway in this geography answers for it behind one health-checked DNS set. Fixed while any gateway is live.",
+   "description": "Public host clients in this geography hit, e.g. api.eu.grove.example.com: the primary row below. The Fleet Zone itself or exactly one label under it, because its records live in that zone. Every gateway in this geography answers for it behind one health-checked DNS set. With a gateway live it changes only through Move Names.",
    "fieldname": "endpoint",
    "fieldtype": "Data",
    "in_list_view": 1,
@@ -42,7 +45,7 @@
    "unique": 1
   },
   {
-   "description": "This geography's public Route53 hosted zone, e.g. eu.grove.example.com. Every box in it is named . and serves one wildcard certificate for the zone, which also covers the Endpoint. Blank = no TLS: its boxes serve in the clear on port 80. The DNS Provider in Grove Settings must own it.",
+   "description": "This geography's public Route53 hosted zone, e.g. eu.grove.example.com. Every box in it is named under it, e.g. gw1-eu-central-1.eu.grove.example.com, and serves one certificate for the zone and its wildcard, which also covers the Endpoint. Blank = no TLS: its boxes serve in the clear on port 80. The DNS Provider in Grove Settings must own it. With a gateway live it changes only through Move Names.",
    "fieldname": "fleet_zone",
    "fieldtype": "Data",
    "label": "Fleet Zone",
@@ -134,6 +137,26 @@
    "fieldname": "backup_secret_access_key",
    "fieldtype": "Password",
    "label": "Secret Access Key"
+  },
+  {
+   "fieldname": "section_endpoints",
+   "fieldtype": "Section Break",
+   "label": "Endpoints"
+  },
+  {
+   "description": "Every host this geography's gateways answer on. The ticked row is the Endpoint above; the others are ones it moved off, kept answering and on the certificate until removed. Rows are written by Move Names and taken away by Remove.",
+   "fieldname": "endpoints",
+   "fieldtype": "Table",
+   "label": "Endpoints",
+   "options": "Geography Endpoint"
+  },
+  {
+   "depends_on": "former_fleet_zone",
+   "description": "The zone a Move Names is taking the boxes off. Set while that move is unfinished; press Move Names again with the same names to finish it.",
+   "fieldname": "former_fleet_zone",
+   "fieldtype": "Data",
+   "label": "Former Fleet Zone",
+   "read_only": 1
   }
  ],
  "links": [
@@ -153,7 +176,7 @@
    "link_fieldname": "geography"
   }
  ],
- "modified": "2026-10-14 15:00:00.000000",
+ "modified": "2026-12-09 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Geography",

@@ -19,6 +19,9 @@ NAME_TTL = 300
 HEALTH_CHECK_INTERVAL = 30
 HEALTH_CHECK_FAILURES = 3
 
+# Grove's own code for a zone the account does not hold; AWS answers the listing with no error.
+NO_ZONE = "NoSuchHostedZone"
+
 
 class Route53Error(CloudClientError):
 	"""Carries AWS's own error code: deleting a record already gone is InvalidChangeBatch, not an
@@ -53,7 +56,7 @@ class Route53Client:
 			):
 				self._zone_ids[zone] = hosted_zone["Id"].split("/")[-1]
 				return self._zone_ids[zone]
-		raise Route53Error(f"No public Route53 hosted zone for '{zone}' in this account.")
+		raise Route53Error(f"No public Route53 hosted zone for '{zone}' in this account.", NO_ZONE)
 
 	def upsert_gateway_records(self, zone, hostname, gateway_host, public_ip, identifier, health_check_id):
 		"""Both records a gateway needs, in one change batch so a box is never half in DNS."""
@@ -112,6 +115,36 @@ class Route53Client:
 			[{"Action": "DELETE", "ResourceRecordSet": a_record(hostname, public_ip)}],
 		)
 
+	def replace_gateway_rows(self, zone, gateway_host, rows):
+		"""The multivalue set at `gateway_host` made to be `rows`, in one change batch so the name is
+		never empty. A listed row nobody wants, or one under another routing policy, is deleted
+		verbatim; that is also what clears a row written under a doc name since renamed."""
+		wanted = {row["SetIdentifier"]: row for row in rows}
+
+		def is_kept(record):
+			row = wanted.get(record.get("SetIdentifier"))
+			return bool(row) and same_routing_policy(record, row)
+
+		changes = [
+			{"Action": "DELETE", "ResourceRecordSet": record}
+			for record in self.find_record_sets(zone, gateway_host)
+			if record.get("Type") == "A" and not is_kept(record)
+		]
+		changes += [{"Action": "UPSERT", "ResourceRecordSet": row} for row in rows]
+		return self._submit(zone, f"Grove REPLACE {gateway_host}", changes) if changes else None
+
+	def delete_records_at(self, zone, names):
+		"""Every A set listed at `names`, deleted verbatim as listed: a DELETE has to repeat the
+		record exactly, and one written before a rename or an address change cannot be rebuilt
+		here. Nothing listed, nothing sent."""
+		changes = [
+			{"Action": "DELETE", "ResourceRecordSet": record}
+			for name in names
+			for record in self.find_record_sets(zone, name)
+			if record.get("Type") == "A"
+		]
+		return self._submit(zone, f"Grove DELETE {len(changes)} records", changes) if changes else None
+
 	def find_record_sets(self, zone, name):
 		"""The listing starts at this name and is sorted, so one page holds them all."""
 		response = self._call(
@@ -149,10 +182,13 @@ class Route53Client:
 			config["FullyQualifiedDomainName"] = hostname
 		return self._create_health_check(caller_reference, config)
 
-	def update_health_check_ip(self, health_check_id, public_ip):
-		"""A box back from a stop on a new IP keeps its check, which would otherwise go on probing
-		the old one."""
-		self._call(self.route53.update_health_check, HealthCheckId=health_check_id, IPAddress=public_ip)
+	def update_health_check(self, health_check_id, public_ip, hostname):
+		"""A box back from a stop on a new IP, or moved under a new zone, keeps its check, which
+		would otherwise go on probing the old address under the old name."""
+		fields = {"HealthCheckId": health_check_id, "IPAddress": public_ip}
+		if hostname:
+			fields["FullyQualifiedDomainName"] = hostname
+		self._call(self.route53.update_health_check, **fields)
 
 	def delete_health_check(self, health_check_id):
 		"""One already gone is not worth blocking a teardown over. A check a record still names is

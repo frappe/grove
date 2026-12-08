@@ -38,16 +38,19 @@ def make_test_geography(name="test"):
 	return name
 
 
-def validate(endpoint, zone=ZONE, before=None, gateways=()):
+def validate(endpoint, zone=ZONE, before=None, gateways=(), former_zone=None, rows=()):
 	"""Run both name checks on a stub; `before` is the saved doc, as get_doc_before_save returns it."""
 	doc = SimpleNamespace(
 		endpoint=endpoint,
 		fleet_zone=zone,
+		former_fleet_zone=former_zone,
+		endpoints=list(rows),
 		get_doc_before_save=lambda: before,
 		gateways=lambda: list(gateways),
 	)
 	doc.get = lambda field: getattr(doc, field)
 	doc.set = lambda field, value: setattr(doc, field, value)
+	doc.has_left = lambda field, value: Geography.has_left(doc, field, value)
 	with patch("frappe.throw", side_effect=frappe.ValidationError):
 		Geography.validate_names(doc)
 		Geography.validate_fixed_names(doc)
@@ -94,6 +97,64 @@ class TestItsNames(unittest.TestCase):
 
 	def test_a_first_zone_is_how_a_live_geography_moves_to_tls(self):
 		validate("eu.grove.example.com", before=saved(zone=None), gateways=["gw1-eu-central-1"])
+
+	def test_a_move_the_doc_records_passes_with_a_gateway_live(self):
+		"""What Move Names saves: the old zone in Former Fleet Zone, the old endpoint a row no longer
+		the primary."""
+		before = saved(endpoint="old.example.com", zone="old.example.com")
+		left = endpoint_row("old.example.com", "old.example.com")
+		validate(ZONE, before=before, gateways=["gw1"], former_zone="old.example.com", rows=[left])
+
+	def test_a_typed_change_is_not_a_recorded_one(self):
+		before = saved(endpoint="old.example.com", zone="old.example.com")
+		still_primary = endpoint_row("old.example.com", "old.example.com", is_primary=1)
+		for recorded in (
+			{"former_zone": "old.example.com", "rows": [still_primary]},
+			{"former_zone": None, "rows": [endpoint_row("old.example.com", "old.example.com")]},
+		):
+			with self.subTest(recorded), self.assertRaises(frappe.ValidationError):
+				validate(ZONE, before=before, gateways=["gw1"], **recorded)
+
+
+def endpoint_row(endpoint, hosted_zone=ZONE, is_primary=0):
+	return SimpleNamespace(endpoint=endpoint, hosted_zone=hosted_zone, is_primary=is_primary)
+
+
+def with_rows(endpoint, zone=ZONE, rows=()):
+	"""A Geography reduced to its names and its Endpoints table, appending as a Document does."""
+	doc = SimpleNamespace(endpoint=endpoint, fleet_zone=zone, endpoints=list(rows))
+
+	def append(field, values):
+		doc.endpoints.append(endpoint_row(None, None))
+		return doc.endpoints[-1]
+
+	doc.append = append
+	Geography.set_primary_row(doc)
+	return [(row.endpoint, row.hosted_zone, row.is_primary) for row in doc.endpoints]
+
+
+class TestItsPrimaryRow(unittest.TestCase):
+	"""Endpoint owns which row is ticked, so every reader of the field and the table agree."""
+
+	def test_a_geography_saved_before_the_table_gets_its_row(self):
+		self.assertEqual(with_rows("eu.grove.example.com"), [("eu.grove.example.com", ZONE, 1)])
+
+	def test_the_row_equal_to_the_endpoint_is_the_only_one_ticked(self):
+		rows = [endpoint_row("old.example.com", "old.example.com", is_primary=1), endpoint_row(ZONE, None)]
+		self.assertEqual(
+			with_rows(ZONE, rows=rows), [("old.example.com", "old.example.com", 0), (ZONE, ZONE, 1)]
+		)
+
+	def test_a_typed_change_rewrites_the_ticked_row(self):
+		rows = [endpoint_row("eu.grove.example.com", is_primary=1)]
+		self.assertEqual(with_rows("eu2.grove.example.com", rows=rows), [("eu2.grove.example.com", ZONE, 1)])
+
+	def test_the_primary_lives_in_the_fleet_zone(self):
+		rows = [endpoint_row("eu.grove.example.com", "stale.example.com", is_primary=1)]
+		self.assertEqual(with_rows("eu.grove.example.com", rows=rows), [("eu.grove.example.com", ZONE, 1)])
+
+	def test_a_blank_endpoint_has_no_row(self):
+		self.assertEqual(with_rows(""), [])
 
 
 class TestTlsVariables(unittest.TestCase):

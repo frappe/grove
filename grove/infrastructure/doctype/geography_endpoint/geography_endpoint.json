@@ -1,0 +1,63 @@
+{
+ "actions": [],
+ "creation": "2026-12-09 00:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "endpoint",
+  "hosted_zone",
+  "is_primary",
+  "remove_endpoint"
+ ],
+ "fields": [
+  {
+   "columns": 4,
+   "description": "A public host this geography's gateways answer on.",
+   "fieldname": "endpoint",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Endpoint",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "columns": 3,
+   "description": "The public Route53 hosted zone its records are written in.",
+   "fieldname": "hosted_zone",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Hosted Zone",
+   "read_only": 1
+  },
+  {
+   "columns": 1,
+   "default": "0",
+   "description": "The one handed to customers: the Geography's Endpoint.",
+   "fieldname": "is_primary",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Primary",
+   "read_only": 1
+  },
+  {
+   "columns": 2,
+   "description": "Deletes this endpoint's DNS records and reissues the certificate without it. Refused on the primary.",
+   "fieldname": "remove_endpoint",
+   "fieldtype": "Button",
+   "in_list_view": 1,
+   "label": "Remove"
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-09 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Infrastructure",
+ "name": "Geography Endpoint",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
