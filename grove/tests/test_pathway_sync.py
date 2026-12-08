@@ -246,8 +246,10 @@ class TestEffectiveKeys(unittest.TestCase):
 		names=None,
 		models=(),
 		group_docs=None,
+		pooled=(),
 	):
-		"""`rows` and `groups` are the teams' Allow/Deny and membership rows; `models` the docs the
+		"""`keys` are the API keys and `pooled` the Subscription keys. `rows` and `groups` are the
+		teams' Allow/Deny and membership rows; `models` the docs the
 		rows name (none: every row is a model of ours, reaching every key); `group_docs` the
 		groups with their geography (none: every group named is the keys' `in`)."""
 		self.calls, seen = {}, {}
@@ -262,6 +264,8 @@ class TestEffectiveKeys(unittest.TestCase):
 			seen[doctype] = filters
 			if doctype == "Grove API Key":
 				return list(keys)
+			if doctype == "Grove Subscription Key":
+				return list(pooled)
 			if doctype == "Grove Team":
 				return list(teams)
 			if doctype == "Grove Model Row":
@@ -318,7 +322,19 @@ class TestEffectiveKeys(unittest.TestCase):
 				"geography": "in",
 				"budget": 0,
 				"budget_window": "total",
+				"pooled": False,
 			},
+		)
+
+	def test_a_subscription_key_goes_out_pooled_with_no_budget_over_the_month(self):
+		"""pathway, internal/transport/http/admin.go `adminKey.pooled`: the box gates the key on
+		its team's `budget`, whatever window the team caps its API keys over."""
+		[key] = self.keys(
+			pooled=[frappe._dict(name="SUB-1", key_hash="abc", team="T-1", geography="in")],
+			teams=[frappe._dict(name="T-1", key_cap_window="Total")],
+		)
+		self.assertEqual(
+			(key["prefix"], key["pooled"], key["budget"], key["budget_window"]), ("SUB-1", True, 0, "month")
 		)
 
 	def test_the_lists_are_sorted_comma_joins(self):
@@ -382,6 +398,7 @@ class TestEffectiveKeys(unittest.TestCase):
 			self.calls,
 			{
 				"Grove API Key": 1,
+				"Grove Subscription Key": 1,
 				"Grove Team": 1,
 				"Grove Model Row": 1,
 				"Model Group Row": 2,
@@ -486,10 +503,11 @@ class TestEffectiveTeams(unittest.TestCase):
 
 	def test_a_team_carries_its_verdicts_and_its_tiers_rows_sorted_by_name(self):
 		"""pathway, internal/transport/http/admin.go `adminTeam`: team, limited, log_payloads,
-		cap_message, limits, key_limits. It refuses a field it does not know."""
+		cap_message, limits, key_limits, budget (the plan's allowance in nano-USD). It refuses a
+		field it does not know."""
 		trial = self.team("T-1", suspended=1, log_payloads=1, cap_message="trial over")
 		teams = self.teams(
-			[self.team("T-2", tier="Growth"), trial],
+			[self.team("T-2", tier="Growth", allowance=20), trial],
 			limits=[self.tier_row(), self.tier_row(model_key="openai/gpt-6-luna", value=6)],
 		)
 		self.assertEqual(
@@ -502,6 +520,7 @@ class TestEffectiveTeams(unittest.TestCase):
 					"cap_message": "trial over",
 					"limits": "requests:1m:20,total_tokens:1m:100000",
 					"key_limits": "",
+					"budget": 0,
 				},
 				{
 					"team": "T-2",
@@ -510,6 +529,7 @@ class TestEffectiveTeams(unittest.TestCase):
 					"cap_message": "",
 					"limits": "requests:1m:60,requests:1m:6:openai/gpt-6-luna",
 					"key_limits": "",
+					"budget": 20_000_000_000,
 				},
 			],
 		)

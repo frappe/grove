@@ -16,7 +16,7 @@ from grove.api import keys, teams, usage
 from grove.billing.pricing import committed, usd
 from grove.grove.doctype.grove_api_key import grove_api_key
 from grove.infrastructure.doctype.geography.test_geography import make_test_geography
-from grove.tests.test_api_permissions import billed_record, tier
+from grove.tests.test_api_permissions import billed_record, platform_team, tier
 from grove.utils import utc_today
 
 LAST_MONTH = frappe.utils.add_months(utc_today(), -1)
@@ -44,7 +44,7 @@ class SpendLimitCase(IntegrationTestCase):
 	def team(self, spend_limit=10):
 		SpendLimitCase.counter += 1
 		name = f"spend-{SpendLimitCase.counter}"
-		teams.provision_team(name)
+		platform_team(name)
 		teams.update_team(name, tier=tier(f"{name}-tier", spend_limit=spend_limit))
 		return name
 
@@ -181,6 +181,7 @@ class TestATiersLimitIsNotLoweredUnderAnActiveKey(SpendLimitCase):
 				"doctype": "Grove Team",
 				"__newname": "spend-total",
 				"key_cap_window": "Total",
+				"can_use_api_platform": 1,
 				"tier": tier("spend-total-tier", spend_limit=10),
 			}
 		).insert()
@@ -191,7 +192,7 @@ class TestATiersLimitIsNotLoweredUnderAnActiveKey(SpendLimitCase):
 		default = tier("spend-default-tier", spend_limit=10)
 		frappe.db.set_single_value("Grove Settings", "default_tier", default)
 		self.addCleanup(frappe.db.set_single_value, "Grove Settings", "default_tier", "")
-		teams.provision_team("spend-untiered")
+		platform_team("spend-untiered")
 		self.key("spend-untiered")
 		self.refused(lambda: self.set_limit(default, 5), "spend-untiered", "cannot be lowered")
 

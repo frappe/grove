@@ -23,6 +23,7 @@ from grove.access import (
 	team_grants,
 )
 from grove.billing.pricing import nano
+from grove.keys import all_keys
 from grove.pathway import routes
 
 
@@ -40,10 +41,11 @@ def effective_groups():
 
 
 def effective_keys(names=None):
-	"""Every LIVE API Key projected for the gateway, with the policy the gates read off the key.
-	`budget` is its cap, `budget_window` what the box counts it over. The team's verdicts, settings
-	and rate limits ride its own record (`effective_teams`). Revoked keys are not projected: absent
-	from their bucket, the push prunes them off every box."""
+	"""Every LIVE key projected for the gateway, with the policy the gates read off the key.
+	`budget` is an API key's cap, `budget_window` what the box counts it over. A Subscription key
+	goes out `pooled`, with no budget: the box gates it on its team's (`effective_teams`). The
+	team's verdicts, settings and rate limits ride its own record. Revoked keys are not projected:
+	absent from their bucket, the push prunes them off every box."""
 	if names is not None and not names:
 		return []
 	filters = {"status": "active"}
@@ -52,6 +54,10 @@ def effective_keys(names=None):
 	keys = frappe.get_all(
 		"Grove API Key", filters=filters, fields=["name", "key_hash", "team", "geography", "cap"]
 	)
+	pooled = frappe.get_all(
+		"Grove Subscription Key", filters=filters, fields=["name", "key_hash", "team", "geography"]
+	)
+	keys += [k.update(pooled=True) for k in pooled]
 	if not keys:
 		return []
 	team_names = key_names = team_filter = None
@@ -82,7 +88,8 @@ def effective_keys(names=None):
 				"deny": ",".join(reaching(own.get("deny", []), k.geography)),
 				"geography": k.geography or "",
 				"budget": nano(k.cap or 0),
-				"budget_window": "total" if team.key_cap_window == "Total" else "month",
+				"budget_window": "total" if team.key_cap_window == "Total" and not k.pooled else "month",
+				"pooled": bool(k.pooled),
 			}
 		)
 	return records
@@ -97,13 +104,14 @@ def get_key_groups(key, memberships, own_groups, where):
 def effective_teams(names=None, geography=""):
 	"""Every Grove Team projected for a gateway of `geography`, read beside each of its keys. Its
 	rate limit rows go out as `limits` (per model, for the team) or as `key_limits` (per key, every
-	model together), by its tier's scope."""
+	model together), by its tier's scope. `budget` is its plan's allowance, the pool its pooled keys
+	are gated on a quarter a week."""
 	if names is not None and not names:
 		return []
 	teams = frappe.get_all(
 		"Grove Team",
 		filters=None if names is None else {"name": ("in", sorted(names))},
-		fields=["name", "suspended", "log_payloads", "cap_message", "tier"],
+		fields=["name", "suspended", "log_payloads", "cap_message", "tier", "allowance"],
 	)
 	tiers = {team.name: team.tier for team in teams}
 	limits, scopes = limits_in_force(tiers), limit_scopes(tiers)
@@ -120,6 +128,7 @@ def effective_teams(names=None, geography=""):
 				"cap_message": team.cap_message or "",
 				"limits": "" if is_per_key else rows,
 				"key_limits": rows if is_per_key else "",
+				"budget": nano(team.allowance or 0),
 			}
 		)
 	return records
@@ -137,12 +146,10 @@ def wire_limits(rows):
 def dirty_buckets(since):
 	"""The key buckets a save after `since` moved: a saved key's own — revoked or not, a revoke
 	being what empties its slot — and a saved team's every live key's, its grants riding on each."""
-	hashes = frappe.get_all("Grove API Key", filters={"modified": (">", since)}, pluck="key_hash")
+	hashes = all_keys(filters={"modified": (">", since)}, pluck="key_hash")
 	teams = frappe.get_all("Grove Team", filters={"modified": (">", since)}, pluck="name")
 	if teams:
-		hashes += frappe.get_all(
-			"Grove API Key", filters={"team": ("in", teams), "status": "active"}, pluck="key_hash"
-		)
+		hashes += all_keys(filters={"team": ("in", teams), "status": "active"}, pluck="key_hash")
 	return {bucket_of(key_hash) for key_hash in hashes if key_hash}
 
 
@@ -163,7 +170,7 @@ def bucket_names(labels):
 	if not labels:
 		return []
 	# ponytail: a two-column scan of every live key; a `bucket` column set at mint makes it one indexed query.
-	rows = frappe.get_all("Grove API Key", filters={"status": "active"}, fields=["name", "key_hash"])
+	rows = all_keys(filters={"status": "active"}, fields=["name", "key_hash"])
 	return [row.name for row in rows if row.key_hash and bucket_of(row.key_hash) in labels]
 
 

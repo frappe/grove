@@ -12,21 +12,23 @@ from frappe.utils import add_days, cint, flt
 from grove.access import team_limits
 from grove.api.keys import key_rows
 from grove.api.usage import usage_window
-from grove.billing.doctype.usage_record.usage_record import money_rows
+from grove.billing.doctype.usage_record.usage_record import matches, money_rows
 from grove.billing.pricing import committed, month_spent_by
 from grove.grove.doctype.key_transfer.key_transfer import transfers_of
+from grove.keys import KEY_DOCTYPES
 from grove.pathway.key_stats import COUNTS, LAST
 from grove.utils import site_datetime, utc_timestamp, utc_today
 
 ROLE = "System Manager"
 USAGE_FIELDS = ("requests", "tokens", "cost")
 SUMS = "sum(x.requests) as requests, sum(x.tokens) as tokens, sum(x.cost) as cost"
-KEY_JOIN = "left join `tabGrove API Key` k on k.name = x.api_key"
+KEY_JOIN = """left join `tabGrove API Key` k on k.name = x.api_key
+	left join `tabGrove Subscription Key` s on s.name = x.api_key"""
 DIMENSIONS = {
 	"model": "x.model",
 	"provider": "substring_index(x.model, '/', 1)",
 	"team": "x.team",
-	"geography": "coalesce(k.geography, '')",
+	"geography": "coalesce(k.geography, s.geography, '')",
 }
 STATS_TABLES = """`tabProvider Key Stats` s
 	join `tabModel Provider` p on p.name = s.model_provider
@@ -44,7 +46,8 @@ KEY_LIMIT = 500
 
 
 class Window:
-	"""The page's filters as `money_rows` takes them: a UTC day range and {team, api_key, model}.
+	"""The page's filters as `money_rows` takes them: a UTC day range and {team, api_key, model},
+	over the keys of both doctypes, so `api_key` names a key of either.
 	`model` (a Model name) resolves to its model key; `provider` resolves to its model keys and
 	`geography` to its key names (an empty resolution reads nothing, not everything). `narrowed`
 	says a model-level filter is on, which the record-level gateway charge cannot follow."""
@@ -77,7 +80,7 @@ class Window:
 			filters["name"] = given.api_key
 		scope = team_scope(given.team) if given.team else None
 		# ponytail: a geography's key names ride the IN list; a join in money_rows past lakhs.
-		return frappe.get_list("Grove API Key", filters=filters, or_filters=scope, pluck="name") or [""]
+		return listed_keys(filters=filters, or_filters=scope, pluck="name") or [""]
 
 	def models_of(self, given):
 		if given.model:
@@ -99,7 +102,10 @@ class Window:
 
 	def table(self, from_date=None, to_date=None):
 		return money_rows(
-			self.filters, from_date=from_date or self.from_date, to_date=to_date or self.to_date
+			self.filters,
+			from_date=from_date or self.from_date,
+			to_date=to_date or self.to_date,
+			profile=None,
 		)
 
 	def gateway_charge(self, from_date, to_date):
@@ -108,9 +114,10 @@ class Window:
 		it and a model does not."""
 		conditions = ["r.day between %(from_date)s and %(to_date)s"]
 		params = {"from_date": from_date, "to_date": to_date}
-		for field in ("team", "api_key"):
+		columns = {"team": ["r.team"], "api_key": ["r.api_key", "r.subscription_key"]}
+		for field in columns:
 			if (value := self.filters[field]) is not None:
-				conditions.append(f"r.`{field}` {'in' if isinstance(value, list) else '='} %({field})s")
+				conditions.append(matches(columns[field], field, value))
 				params[field] = value
 		total = frappe.db.sql(
 			f"select sum(r.gateway_cost) from `tabUsage Record` r where {' and '.join(conditions)}", params
@@ -120,6 +127,11 @@ class Window:
 
 def operator():
 	frappe.only_for(ROLE)
+
+
+def listed_keys(**query):
+	"""Rows of both key doctypes, as the operator may read them."""
+	return [row for doctype in KEY_DOCTYPES for row in frappe.get_list(doctype, **query)]
 
 
 @frappe.whitelist()
@@ -219,9 +231,7 @@ def model_docs(model_keys):
 def key_titles(names):
 	if not names:
 		return {}
-	rows = frappe.get_list(
-		"Grove API Key", filters={"name": ("in", names)}, fields=["name", "title", "team", "masked"]
-	)
+	rows = listed_keys(filters={"name": ("in", names)}, fields=["name", "title", "team", "masked"])
 	return {row.name: {"title": row.title, "team": row.team, "masked": row.masked} for row in rows}
 
 
@@ -263,16 +273,19 @@ def teams(filters: dict | str | None = None) -> list[dict]:
 
 
 def key_counts(teams):
-	rows = frappe.db.sql(
-		"""select team, count(*) from `tabGrove API Key` where team in %(teams)s and status = 'active'
-		group by team""",
-		{"teams": teams},
-	)
-	return dict(rows)
+	counts = Counter()
+	for doctype in KEY_DOCTYPES:
+		rows = frappe.db.sql(
+			f"""select team, count(*) from `tab{doctype}` where team in %(teams)s and status = 'active'
+			group by team""",
+			{"teams": teams},
+		)
+		counts.update(dict(rows))
+	return counts
 
 
 def last_used(field, names):
-	"""{name: the last UTC day a record was served} by `team` or `api_key`."""
+	"""{name: the last UTC day a record was served} by `team` or a key field."""
 	rows = frappe.db.sql(
 		f"select `{field}`, max(day) from `tabUsage Record` where `{field}` in %(names)s group by `{field}`",
 		{"names": names},
@@ -308,7 +321,7 @@ def keys(filters: dict | str | None = None) -> list[dict]:
 	usage = {row["name"]: row for row in grouped(table, params, "x.api_key", KEY_LIMIT)}
 	names = set(usage)
 	if team := window.filters["team"]:
-		names |= set(frappe.get_list("Grove API Key", or_filters=team_scope(team), pluck="name"))
+		names |= set(listed_keys(or_filters=team_scope(team), pluck="name"))
 	held = window.filters["api_key"]
 	if isinstance(held, str):
 		names.add(held)
@@ -318,12 +331,11 @@ def keys(filters: dict | str | None = None) -> list[dict]:
 	if not names:
 		return []
 	names = list(names)
-	teams = dict(
-		frappe.get_list(
-			"Grove API Key", filters={"name": ("in", names)}, fields=["name", "team"], as_list=True
-		)
-	)
-	groups, used, moves = model_groups_of(names), last_used("api_key", names), transfers_of(names)
+	teams = {
+		row.name: row.team for row in listed_keys(filters={"name": ("in", names)}, fields=["name", "team"])
+	}
+	groups, moves = model_groups_of(names), transfers_of(names)
+	used = last_used("api_key", names) | last_used("subscription_key", names)
 	since_mint = spent_since_mint(names)
 	rows = []
 	for row in key_rows(names):
@@ -529,8 +541,7 @@ def team_scope(team):
 
 def team_keys(team):
 	"""The keys `team` holds and the ones it handed over, those with `moved_to`: their team now."""
-	keys = frappe.get_list(
-		"Grove API Key",
+	keys = listed_keys(
 		or_filters=team_scope(team),
 		fields=["name", "title", "masked", "status", "team"],
 		order_by="creation desc",

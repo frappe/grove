@@ -112,8 +112,9 @@ def resolve_stuck(team, gateway_store, shares):
 	keys = sorted({key for hashes in shares.values() for key in hashes})
 	records = frappe.get_all(
 		"Usage Record",
-		filters={"drain_id": ("in", list(shares)), "api_key": ("in", keys)},
-		order_by="api_key asc, day asc",
+		filters={"drain_id": ("in", list(shares))},
+		or_filters={"api_key": ("in", keys), "subscription_key": ("in", keys)},
+		order_by="api_key asc, subscription_key asc, day asc",
 		pluck="name",
 	)
 	doc = frappe.get_doc("Stuck Usage", name)

@@ -9,7 +9,7 @@ import frappe
 from frappe.auth import LoginAttemptTracker
 from frappe.integrations.doctype.webhook.webhook import WEBHOOK_SECRET_HEADER
 from frappe.model.rename_doc import rename_doc
-from frappe.utils import get_datetime
+from frappe.utils import flt, get_datetime
 from frappe.utils.password import get_decrypted_password
 
 from grove.access import team_limits
@@ -61,6 +61,18 @@ def update_team(
 			doc.set(field, value)
 	doc.save()
 	return {"team": doc.name, **team_limits(doc.name)}
+
+
+@frappe.whitelist()
+@for_control_clients
+def set_allowance(team: str, allowance: float):
+	"""The team's plan: its monthly allowance in USD, 0 for none. Its own call, because
+	`update_team` drops a whole report that is not newer. Nothing about usage is checked: the
+	client raises inside a month and lowers at a month's start."""
+	doc = frappe.get_doc("Grove Team", get_team(team), check_permission="write")
+	doc.allowance = allowance
+	doc.save()
+	return {"team": doc.name, "allowance": flt(doc.allowance, 9)}
 
 
 @frappe.whitelist()

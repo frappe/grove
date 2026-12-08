@@ -15,12 +15,17 @@ frappe.ui.form.on("Cost Discrepancy", {
 					frm,
 					`${figures} ${__(
 						"Land a correction of {1} on key {0} so Grove's spend matches the gateway's?",
-						[frm.doc.api_key, format_currency(frm.doc.delta, null, 9)]
+						[
+							frm.doc.api_key || frm.doc.subscription_key,
+							format_currency(frm.doc.delta, null, 9),
+						]
 					)}`,
 					"correct_grove"
 				),
 			__("Resolve")
 		);
+		// A Subscription key spends its team's pool, which the gateway takes no correction for.
+		if (frm.doc.subscription_key) return;
 		frm.add_custom_button(
 			__("Gateway is wrong"),
 			() =>

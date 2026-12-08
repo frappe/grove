@@ -117,7 +117,7 @@ function filterToKey(team, key) {
 	emit("filter", { team, api_key: key });
 }
 
-const open = (row) => host.navigate?.(["Form", "Grove API Key", row.name]);
+const open = (row) => host.navigate?.(["Form", `Grove ${row.profile} Key`, row.name]);
 </script>
 
 <template>
@@ -181,6 +181,12 @@ const open = (row) => host.navigate?.(["Form", "Grove API Key", row.name]);
 										:title="`Now ${item.team}'s`"
 									/>
 									<Badge v-else-if="item.status === 'revoked'" label="Revoked" />
+									<Badge
+										v-else-if="item.profile === 'Subscription'"
+										theme="blue"
+										label="Subscription"
+										title="Draws on its team's plan, no cap of its own"
+									/>
 									<Badge v-else-if="!item.cap" theme="amber" label="No cap" />
 								</span>
 								<span class="font-mono text-xs text-ink-gray-5">{{

@@ -4,7 +4,7 @@ here so no listing decrypts again."""
 import frappe
 from frappe.utils.password import get_decrypted_password
 
-from grove.grove.doctype.grove_api_key.grove_api_key import KEY_PREFIX
+from grove.keys import KEY_PREFIX
 
 
 def execute():

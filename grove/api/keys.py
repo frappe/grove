@@ -9,8 +9,10 @@ from frappe.utils import flt
 from grove.access import limits_in_force, team_limits
 from grove.api.control import for_control_clients
 from grove.api.teams import get_team
+from grove.keys import KEY_DOCTYPES
 from grove.utils import utc_timestamp
 
+PROFILES = dict(zip(("API", "Subscription"), KEY_DOCTYPES, strict=True))
 KEY_FIELDS = [
 	"name",
 	"title",
@@ -21,9 +23,17 @@ KEY_FIELDS = [
 	"geography",
 	"cap",
 	"expiry",
-	"expiry_from_first_use",
 	"expires_at",
 ]
+# (profile, the Usage Record field naming its keys, what a row of it reads)
+KEY_ROWS = (
+	("API", "api_key", KEY_FIELDS),
+	(
+		"Subscription",
+		"subscription_key",
+		[f for f in KEY_FIELDS if f != "cap"],
+	),
+)
 
 
 def changes_keys(endpoint):
@@ -45,16 +55,23 @@ def provision_key(
 	cap: float | None = None,
 	expiry: str | None = None,
 	model_groups: list[str] | None = None,
+	profile: str = "API",
 ):
-	key = frappe.new_doc("Grove API Key")
+	"""A key of `profile`: an API key with its cap, or a Subscription key, which draws on the
+	team's plan in the default geography and so takes no cap, geography or model groups."""
+	if profile not in PROFILES:
+		frappe.throw(f"Unknown profile {profile!r}: one of {', '.join(PROFILES)}.")
+	key = frappe.new_doc(PROFILES[profile])
 	key.team, key.title, key.status = get_team(team), title, "active"
-	if geography:
-		key.geography = geography
 	if expiry:
 		key.expiry = expiry
-	key.set("model_groups", [{"model_group": group} for group in model_groups or []])
-	if cap is not None:
-		key.cap = cap
+	if profile == "API":
+		key.geography = geography
+		key.set("model_groups", [{"model_group": group} for group in model_groups or []])
+		if cap is not None:
+			key.cap = cap
+	elif geography or cap or model_groups:
+		frappe.throw("A Subscription key takes no cap, geography or model groups.")
 	key.insert()
 	gateway_url = get_gateway_url(key.geography)
 	if not gateway_url:
@@ -113,14 +130,14 @@ def update_caps(team: str, caps: dict[str, float]):
 @frappe.whitelist()
 @changes_keys
 def revoke_key(team: str, key: str):
-	get_api_key(team, key).revoke()
+	get_key(team, key).revoke()
 	return "Revoked. Might take some time to reflect."
 
 
 @frappe.whitelist()
 @changes_keys
 def revoke_keys(team: str, keys: list[str]):
-	docs = [get_api_key(team, key) for key in frappe.parse_json(keys)]
+	docs = [get_key(team, key) for key in frappe.parse_json(keys)]
 	for doc in docs:
 		doc.revoke()
 	return [doc.name for doc in docs]
@@ -128,10 +145,16 @@ def revoke_keys(team: str, keys: list[str]):
 
 @frappe.whitelist()
 @for_control_clients
-def transfer_key(team: str, key: str, to_team: str, title: str | None = None):
+def transfer_key(team: str, key: str, to_team: str, title: str | None = None, profile: str = "API"):
 	"""What Central sends when a trial converts, so the secret the customer's server holds keeps
-	working."""
+	working. With `profile` Subscription the key joins `to_team`'s pool, under a new record whose
+	name the answer carries."""
+	from grove.grove.doctype.grove_subscription_key.grove_subscription_key import GroveSubscriptionKey
+
 	to_team = get_team(to_team)
+	if profile == "Subscription":
+		adopted = GroveSubscriptionKey.adopt(get_api_key(team, key), to_team, title)
+		return key_rows([adopted.name])[0]
 	# A retry after a lost reply finds the key moved already: answered as it is, nothing moves.
 	if frappe.db.get_value("Grove API Key", key or "", "team") == to_team:
 		return key_rows([key])[0]
@@ -145,25 +168,31 @@ def get_gateway_url(geography):
 	return f"https://{host}" if host else None
 
 
+def get_key(team, key, ptype="write", doctypes=KEY_DOCTYPES):
+	"""The team's key by name, whichever of `doctypes` holds it."""
+	for doctype in doctypes:
+		names = frappe.get_list(doctype, filters={"name": key or "", "team": team or ""}, pluck="name")
+		if names:
+			return frappe.get_doc(doctype, names[0], check_permission=ptype)
+	frappe.throw("no such API key", frappe.DoesNotExistError)
+
+
 def get_api_key(team, key, ptype="write"):
-	names = frappe.get_list("Grove API Key", filters={"name": key or "", "team": team or ""}, pluck="name")
-	if not names:
-		frappe.throw("no such API key", frappe.DoesNotExistError)
-	return frappe.get_doc("Grove API Key", names[0], check_permission=ptype)
+	return get_key(team, key, ptype, KEY_DOCTYPES[:1])
 
 
 def key_rows(names):
+	"""The keys named, of either doctype, each with its `profile`."""
 	from grove.billing.pricing import month_spent_by
 
 	if not names:
 		return []
-	rows = frappe.get_list(
-		"Grove API Key",
-		filters={"name": ("in", names)},
-		fields=[*KEY_FIELDS, "team"],
-		order_by="creation desc",
-	)
-	month = month_spent_by("api_key", names)
+	rows, month = [], {}
+	for profile, field, fields in KEY_ROWS:
+		found = frappe.get_list(PROFILES[profile], filters={"name": ("in", names)}, fields=[*fields, "team"])
+		rows += [row.update(profile=profile) for row in found]
+		month.update(month_spent_by(field, names))
+	rows.sort(key=lambda row: row.creation, reverse=True)
 	teams = frappe.get_list(
 		"Grove Team", filters={"name": ("in", {row.team for row in rows})}, fields=["name", "tier"]
 	)
@@ -174,6 +203,5 @@ def key_rows(names):
 		row["gateway_url"] = get_gateway_url(row.geography)
 		row["month_spent"] = flt(month.get(row.name, 0), 9)
 		row["expires_at"] = utc_timestamp(row.expires_at) if row.expires_at else None
-		row["expiry_from_first_use"] = bool(row.expiry_from_first_use)
 	rows.sort(key=lambda row: row.status == "revoked")
 	return rows

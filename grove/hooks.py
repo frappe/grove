@@ -39,7 +39,7 @@ scheduler_events = {
 		],
 	},
 	"hourly": [
-		"grove.grove.doctype.grove_api_key.grove_api_key.revoke_expired",
+		"grove.keys.revoke_expired",
 		"grove.infrastructure.datum.refresh_tokens",
 	],
 	"hourly_long": [

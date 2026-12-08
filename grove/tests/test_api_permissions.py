@@ -20,9 +20,9 @@ from grove import auth
 from grove.access import limits_in_force
 from grove.api import catalog, control, keys, teams, usage
 from grove.billing.pricing import forget_figures
-from grove.grove.doctype.grove_api_key.grove_api_key import KEY_PREFIX, hash_secret
 from grove.grove.doctype.model_provider.model_provider import self_hosted_provider
 from grove.infrastructure.doctype.geography.test_geography import make_test_geography
+from grove.keys import KEY_PREFIX, hash_secret
 from grove.utils import utc_today
 
 PROBE = "control-probe@example.com"
@@ -35,6 +35,13 @@ def tier(name, **fields):
 def probe_model_id(model_id):
 	"""A Model ID the probe user could not make itself: the fixture is the test's, not the probe's."""
 	return frappe.get_doc({"doctype": "Model ID", "model_id": model_id}).insert(ignore_permissions=True).name
+
+
+def platform_team(team):
+	"""`team` as a client provisions it, then on the API platform, as an operator ticks it in Desk."""
+	answer = teams.provision_team(team)
+	frappe.db.set_value("Grove Team", team, "can_use_api_platform", 1, update_modified=False)
+	return answer
 
 
 def billed_record(key, team, day, cost, drain=""):
@@ -133,7 +140,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			}
 		).insert(ignore_permissions=True)
 		team = "probe-reach"
-		teams.provision_team(team)
+		platform_team(team)
 		policy = frappe.get_doc("Grove Team", team)
 		policy.model_groups = []
 		policy.save()
@@ -217,10 +224,10 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 	def test_provisioning_again_keeps_the_team_and_its_keys(self):
 		team = "TEAM-PROBE"
 		frappe.clear_messages()
-		self.assertEqual(teams.provision_team(team), {"team": team})
+		self.assertEqual(platform_team(team), {"team": team})
 		self.assertEqual([], frappe.get_message_log())
 		key = keys.provision_key(team)["api_key"]
-		self.assertEqual(teams.provision_team(team), {"team": team})
+		self.assertEqual(platform_team(team), {"team": team})
 		self.assertEqual(frappe.db.get_value("Grove API Key", {"key_hash": hash_secret(key)}, "team"), team)
 
 	def test_a_key_is_minted_for_a_known_team_in_a_geography(self):
@@ -228,7 +235,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError, msg="a key does not create its team"):
 			keys.provision_key(team, title="laptop")
 
-		teams.provision_team(team)
+		platform_team(team)
 		here, away = make_test_geography(), make_test_geography("probe-away")
 		result = keys.provision_key(team, title="laptop", geography=here)
 		self.assertTrue(result["api_key"].startswith(KEY_PREFIX))
@@ -242,7 +249,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 	def test_caps_fit_the_spend_limit_and_a_revoke_frees_its_cap(self):
 		team = "probe-cap"
-		teams.provision_team(team)
+		platform_team(team)
 		keys.provision_key(team, title="uncapped")
 		self.assertEqual(usage.figures(team)["keys"][0]["cap"], 0)
 		tier("probe-cap-tier", spend_limit=10)
@@ -284,7 +291,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 	def test_caps_move_between_keys_in_one_call_or_not_at_all(self):
 		team = "probe-caps"
-		teams.provision_team(team)
+		platform_team(team)
 		teams.update_team(team, tier=tier("probe-caps-tier", spend_limit=10))
 		first = keys.provision_key(team, title="first", cap=6)["name"]
 		second = keys.provision_key(team, title="second", cap=4)["name"]
@@ -294,14 +301,14 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "spend limit of 10"):
 			keys.update_caps(team, {second: 3, first: 9})
 		self.assertEqual({row.name: row.cap for row in usage.figures(team)["keys"]}, {first: 2, second: 8})
-		teams.provision_team("probe-caps-other")
+		platform_team("probe-caps-other")
 		stranger = keys.provision_key("probe-caps-other", title="theirs")["name"]
 		with self.assertRaises(frappe.DoesNotExistError):
 			keys.update_caps(team, {stranger: 1})
 
 	def test_a_keys_month_spent_is_its_records_this_month_revoked_or_not(self):
 		team = "probe-month"
-		teams.provision_team(team)
+		platform_team(team)
 		key = keys.provision_key(team, title="monthly")["name"]
 		today = utc_today()
 		for day, cost in ((today, 2), (frappe.utils.add_months(today, -1), 3)):
@@ -315,7 +322,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 	def test_a_revoked_key_lists_after_every_live_one(self):
 		team = "probe-order"
-		teams.provision_team(team)
+		platform_team(team)
 		older = keys.provision_key(team, title="older")["name"]
 		newer = keys.provision_key(team, title="newer")["name"]
 		self.assertEqual([row.name for row in keys.key_rows([older, newer])], [newer, older])
@@ -324,7 +331,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 	def test_a_teams_tier_sets_its_limits_and_its_own_rows_stand_in(self):
 		team = "probe-tier"
-		teams.provision_team(team)
+		platform_team(team)
 		self.addCleanup(forget_figures, team)
 		defaults = [
 			{"model_key": "", "geography": "", "metric": "requests", "window": "1m", "value": 20},
@@ -359,10 +366,8 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 	def test_a_minted_key_is_unique_by_its_hash(self):
 		team = "probe-unique"
-		teams.provision_team(team)
-		same_bits = unittest.mock.patch(
-			"grove.grove.doctype.grove_api_key.grove_api_key.secrets.token_hex", return_value="0" * 48
-		)
+		platform_team(team)
+		same_bits = unittest.mock.patch("grove.keys.secrets.token_hex", return_value="0" * 48)
 		with same_bits:
 			keys.provision_key(team, title="one")
 			with self.assertRaises(frappe.UniqueValidationError):
@@ -370,7 +375,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 	def test_a_teams_keys_are_listed_without_their_secret(self):
 		team = "probe-listed"
-		teams.provision_team(team)
+		platform_team(team)
 		minted = keys.provision_key(team, title="laptop", cap=0)
 
 		[listed] = usage.figures(team)["keys"]
@@ -390,7 +395,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 	def test_a_key_is_revoked_by_name_only_for_the_team_holding_it(self):
 		team, other = "probe-revoker", "probe-revoker-other"
 		for each in (team, other):
-			teams.provision_team(each)
+			platform_team(each)
 		key = keys.provision_key(team, title="ci")["name"]
 
 		with self.assertRaises(frappe.DoesNotExistError):
@@ -404,7 +409,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 	def test_a_bulk_revoke_is_refused_whole_for_a_key_of_another_team(self):
 		team, other = "probe-revoker-bulk", "probe-revoker-bulk-other"
 		for each in (team, other):
-			teams.provision_team(each)
+			platform_team(each)
 		names = [keys.provision_key(team, title=f"k{i}")["name"] for i in range(2)]
 		theirs = keys.provision_key(other, title="theirs")["name"]
 
@@ -419,7 +424,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 	def test_a_suspended_teams_keys_change_only_by_its_archive(self):
 		team = "probe-suspended"
-		teams.provision_team(team)
+		platform_team(team)
 		teams.update_team(team, tier=tier("probe-suspended-tier", spend_limit=10))
 		first = keys.provision_key(team, title="first", cap=2)["name"]
 		second = keys.provision_key(team, title="second", cap=2)["name"]
@@ -444,7 +449,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 	def test_a_key_is_handed_over_by_name_only_for_the_team_holding_it(self):
 		team, other, third = "probe-handover", "probe-handover-to", "probe-handover-third"
 		for each in (team, other, third):
-			teams.provision_team(each)
+			platform_team(each)
 		# A hand-over crosses cap windows: the sending team counts a key's spend for life.
 		frappe.db.set_value("Grove Team", team, "key_cap_window", "Total")
 		key = keys.provision_key(team, title="ci")["name"]
@@ -463,7 +468,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 	def test_a_handed_over_keys_month_spent_is_its_records_under_its_team_now(self):
 		trial, customer = "probe-handover-spent", "probe-handover-spent-to"
 		for each in (trial, customer):
-			teams.provision_team(each)
+			platform_team(each)
 		frappe.db.set_value("Grove Team", trial, "key_cap_window", "Total")
 		key = keys.provision_key(trial, title="trial")["name"]
 		billed_record(key, trial, utc_today(), 2)
@@ -484,7 +489,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		default = frappe.get_doc("Tier", tier("probe-default", spend_limit=30))
 		frappe.db.set_single_value("Grove Settings", "default_tier", default.name)
 		team = "probe-default-tier"
-		teams.provision_team(team)
+		platform_team(team)
 		self.addCleanup(forget_figures, team)
 		self.assertEqual(usage.figures(team)["spend"]["spend_limit"], 30)
 
@@ -502,7 +507,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		from grove.billing.pricing import forget_figures
 
 		team = "probe-figures"
-		teams.provision_team(team)
+		platform_team(team)
 		teams.update_team(team, tier=tier("probe-figures-tier", spend_limit=20))
 		self.addCleanup(forget_figures, team)
 		key = keys.provision_key(team, title="kept")["name"]
@@ -536,7 +541,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 	def pull_counter(self, team):
 		"""A team to pull and its counter, cleared now and after: Redis is not rolled back."""
-		teams.provision_team(team)
+		platform_team(team)
 		key = frappe.cache.make_key(f"usage_pull:{team}")
 		frappe.cache.delete(key)
 		self.addCleanup(frappe.cache.delete, key)
@@ -568,7 +573,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 	def test_centrals_webhook_lands_signed_and_a_replay_is_ignored(self):
 		team = "probe-hook"
-		teams.provision_team(team)
+		platform_team(team)
 		credential = control.create_control_client_key()
 		tier("probe-hook-a")
 		tier("probe-hook-b")
@@ -628,7 +633,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 	def test_a_renamed_tier_label_follows_at_grove(self):
 		team = "probe-rename"
-		teams.provision_team(team)
+		platform_team(team)
 		rows = [{"model_key": "", "geography": "", "metric": "requests", "window": "1m", "value": 7}]
 		tier("probe-ren-a", limits=[dict(r) for r in rows])
 		teams.update_team(team, tier="probe-ren-a")
@@ -652,7 +657,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		"""A team holding all an endpoint could hand out or move: a key that expires, a report on
 		record, a tier label, its figures remembered. → (team, key)"""
 		for each in (team, f"{team}-to"):
-			teams.provision_team(each)
+			platform_team(each)
 		tier(f"{team}-tier")
 		key = keys.provision_key(team, title="ci", expiry="7 Days")["name"]
 		teams.update_team(team, observed_at="2026-01-01 00:00:00")
@@ -673,9 +678,10 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			"revoke_key": lambda: keys.revoke_key(team, key),
 			"revoke_keys": lambda: keys.revoke_keys(team, [key]),
 			"transfer_key": lambda: keys.transfer_key(team, key, f"{team}-to"),
-			"provision_team": lambda: teams.provision_team(team),
+			"provision_team": lambda: platform_team(team),
 			# Older than the report on record: answered without a save.
 			"update_team": lambda: teams.update_team(team, suspended=True, observed_at="2020-01-01 00:00:00"),
+			"set_allowance": lambda: teams.set_allowance(team, 0),
 			"archive_team": lambda: teams.archive_team(team),
 			"rename_tier": lambda: teams.rename_tier(f"{team}-tier", f"{team}-renamed"),
 			"usage": lambda: usage.usage([team]),

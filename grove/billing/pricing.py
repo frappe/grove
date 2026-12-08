@@ -11,7 +11,8 @@ import frappe
 from grove.utils import utc_today
 
 NANO = 10**9
-MONTH_SPENT_BY = ("team", "api_key")
+# What `month_spent_by` sums by, and for a key field the table that holds the key.
+MONTH_SPENT_BY = {"team": None, "api_key": "Grove API Key", "subscription_key": "Grove Subscription Key"}
 
 UNITS = {"Mtok": 1_000_000, "request": 1}
 FIGURES_SECONDS = 30 * 60
@@ -219,23 +220,52 @@ def committed(team, caps=None, lock=True, box_spent=None):
 
 
 def month_spent_by(field, names):
-	"""{name: USD spent this month} by `field` (team or api_key): Σ the Usage Records served
-	on a day of this UTC month — the gateway's own day, so the month its `spent:<month>` counts —
-	the corrections Grove made on one among them. A revoked key counts: what it spent is still
-	the team's. A key's sum is its records under the team holding it now: what a handed-over key
-	spent as a trial's stays the trial team's (`GroveAPIKey.transfer`)."""
+	"""{name: USD spent this month} by `field` (team, api_key or subscription_key): Σ the Usage
+	Records served on a day of this UTC month — the gateway's own day, so the month its
+	`spent:<month>` counts — the corrections Grove made on one among them. A revoked key counts:
+	what it spent is still the team's. A key's sum is its records under the team holding it now:
+	what a handed-over key spent as a trial's stays the trial team's (`GroveAPIKey.transfer`). A
+	team's is its API keys' alone: what its Subscription keys spent is `pool_spent`."""
 	if field not in MONTH_SPENT_BY:
-		raise ValueError(f"month_spent_by sums by one of {MONTH_SPENT_BY}, not {field!r}")
+		raise ValueError(f"month_spent_by sums by one of {tuple(MONTH_SPENT_BY)}, not {field!r}")
 	if not names:
 		return {}
 	first = utc_today().replace(day=1)
-	own = "" if field == "team" else "join `tabGrove API Key` k on k.name = r.api_key and k.team = r.team"
+	own = "and r.api_key is not null"
+	if holder := MONTH_SPENT_BY[field]:
+		own = f"and exists (select 1 from `tab{holder}` k where k.name = r.`{field}` and k.team = r.team)"
 	spent = frappe.db.sql(
-		f"""select r.`{field}`, sum(r.cost) from `tabUsage Record` r {own}
-		where r.`{field}` in %(names)s and r.day >= %(first)s group by r.`{field}`""",
+		f"""select r.`{field}`, sum(r.cost) from `tabUsage Record` r
+		where r.`{field}` in %(names)s and r.day >= %(first)s {own} group by r.`{field}`""",
 		{"names": names, "first": first},
 	)
 	return {name: Decimal(str(total)) for name, total in spent}
+
+
+def slice_of(day):
+	"""Which of its month's 4 slices a UTC day is in: days 1-7, 8-14, 15-21, 22 to the end. The
+	gateway's own rule (`domain.SliceOf`)."""
+	return min((day.day - 1) // 7, 3) + 1
+
+
+def slice_ends(day):
+	"""The UTC day the slice of `day` gives way to the next: the 8th, 15th or 22nd, or the 1st."""
+	number = slice_of(day)
+	return day.replace(day=number * 7 + 1) if number < 4 else frappe.utils.get_first_day(day, d_months=1)
+
+
+def pool_spent(team):
+	"""{slice: USD} `team`'s Subscription keys spent this UTC month, off the records: what the
+	dashboard shows. The gate is the box's own count, up to an hour ahead of this."""
+	rows = frappe.db.sql(
+		"""select day, sum(cost) from `tabUsage Record`
+		where team = %s and subscription_key is not null and day >= %s group by day""",
+		[team, utc_today().replace(day=1)],
+	)
+	spent = dict.fromkeys(range(1, 5), Decimal(0))
+	for day, total in rows:
+		spent[slice_of(day)] += Decimal(str(total))
+	return spent
 
 
 def validate_price_rows(rows, key):

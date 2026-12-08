@@ -39,7 +39,7 @@ class TestVendorReconciliation(IntegrationTestCase):
 			}
 		).insert()
 		cls.team = (
-			frappe.get_doc({"doctype": "Grove Team", "__newname": "reconcile"})
+			frappe.get_doc({"doctype": "Grove Team", "__newname": "reconcile", "can_use_api_platform": 1})
 			.insert(ignore_permissions=True)
 			.name
 		)

@@ -12,7 +12,6 @@
   "column_break_pcmc",
   "cap",
   "expiry",
-  "expiry_from_first_use",
   "expires_at",
   "key_hash",
   "api_secret",
@@ -84,16 +83,7 @@
    "set_only_once": 1
   },
   {
-   "default": "0",
-   "depends_on": "eval:doc.expiry != \"Never\"",
-   "description": "Expiry counts from this key's first usage record, not from the mint, so a key minted ahead and held in stock does not age on the shelf. Set at the mint and fixed after.",
-   "fieldname": "expiry_from_first_use",
-   "fieldtype": "Check",
-   "label": "Expiry From First Use",
-   "set_only_once": 1
-  },
-  {
-   "description": "The moment Expiry names: set at the mint, or at the first usage record for a key that expires from first use. Empty is never, or not used yet.",
+   "description": "The moment Expiry names, set at the mint. Empty is never.",
    "fieldname": "expires_at",
    "fieldtype": "Datetime",
    "label": "Expires At",

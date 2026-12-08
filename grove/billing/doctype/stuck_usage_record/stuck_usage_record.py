@@ -17,6 +17,7 @@ class StuckUsageRecord(Document):
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data
+		subscription_key: DF.Link | None
 		usage_record: DF.Link
 	# end: auto-generated types
 

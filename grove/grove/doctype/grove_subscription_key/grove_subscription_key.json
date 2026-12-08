@@ -1,0 +1,146 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-08 00:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "team",
+  "geography",
+  "status",
+  "column_break_expiry",
+  "expiry",
+  "expires_at",
+  "key_hash",
+  "api_secret",
+  "masked"
+ ],
+ "fields": [
+  {
+   "description": "A label to tell the team's keys apart, set once at the mint and used once per team, ever: a second key with the same title is refused, revoked ones included.",
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title",
+   "set_only_once": 1
+  },
+  {
+   "description": "The team whose plan this key draws on: every Subscription key of a team shares one pool, its Allowance, a quarter of it a week. The key has no cap of its own and calls what its team may call.",
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Team",
+   "options": "Grove Team",
+   "reqd": 1,
+   "search_index": 1,
+   "set_only_once": 1
+  },
+  {
+   "description": "Always the default Geography: the pool is counted on its one Gateway Store.",
+   "fieldname": "geography",
+   "fieldtype": "Link",
+   "label": "Geography",
+   "options": "Geography",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "default": "active",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "active\nrevoked",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_expiry",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Never",
+   "description": "When this key retires on its own: never, or so many days after the mint, when the hourly sweep revokes it and the next tick prunes it off the boxes. Set at the mint and fixed after.",
+   "fieldname": "expiry",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Expiry",
+   "options": "Never\n1 Day\n7 Days\n14 Days\n30 Days",
+   "set_only_once": 1
+  },
+  {
+   "description": "The moment Expiry names, set at the mint. Empty is never.",
+   "fieldname": "expires_at",
+   "fieldtype": "Datetime",
+   "label": "Expires At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "key_hash",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Key Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "api_secret",
+   "fieldtype": "Password",
+   "label": "API Secret",
+   "read_only": 1
+  },
+  {
+   "fieldname": "masked",
+   "fieldtype": "Data",
+   "label": "Masked",
+   "read_only": 1
+  }
+ ],
+ "links": [
+  {
+   "group": "Usage",
+   "link_doctype": "Usage Record",
+   "link_fieldname": "subscription_key"
+  },
+  {
+   "group": "Usage",
+   "link_doctype": "Cost Discrepancy",
+   "link_fieldname": "subscription_key"
+  },
+  {
+   "group": "History",
+   "link_doctype": "Key Transfer",
+   "link_fieldname": "subscription_key"
+  }
+ ],
+ "modified": "2026-12-08 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Grove",
+ "name": "Grove Subscription Key",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "Grove Control",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "show_title_field_in_link": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title"
+}

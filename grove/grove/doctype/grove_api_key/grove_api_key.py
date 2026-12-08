@@ -1,28 +1,17 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-import hashlib
-import secrets
-
 import frappe
 from frappe.model.document import Document
-from frappe.utils import add_days, flt, get_datetime, now_datetime
+from frappe.utils import flt
 
 from grove.access import team_limits
 from grove.billing.pricing import committed, forget_figures, lock_team, usd
 from grove.infrastructure.doctype.geography.geography import default_geography
-
-KEY_PREFIX = "gr_"
-# The expiry rules, days after the mint; Never is not in it.
-EXPIRY_DAYS = {"1 Day": 1, "7 Days": 7, "14 Days": 14, "30 Days": 30}
+from grove.keys import KeyMixin, add_key_indexes
 
 
-def hash_secret(secret: str) -> str:
-	"""The Redis key id the gateway uses = sha256 of the full presented key."""
-	return hashlib.sha256(secret.encode()).hexdigest()
-
-
-class GroveAPIKey(Document):
+class GroveAPIKey(KeyMixin, Document):
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
 
@@ -37,7 +26,6 @@ class GroveAPIKey(Document):
 		cap: DF.Currency
 		expires_at: DF.Datetime | None
 		expiry: DF.Literal["Never", "1 Day", "7 Days", "14 Days", "30 Days"]
-		expiry_from_first_use: DF.Check
 		geography: DF.Link
 		key_hash: DF.Data | None
 		masked: DF.Data | None
@@ -48,15 +36,9 @@ class GroveAPIKey(Document):
 	# end: auto-generated types
 
 	def before_insert(self):
-		# Blank is no title: NULL, which the (title, team) unique index never counts as a twin.
-		self.title = self.title or None
-		full_key = KEY_PREFIX + secrets.token_hex(24)
-		self.key_hash = hash_secret(full_key)
-		self.api_secret = full_key
-		self.masked = f"{full_key[: len(KEY_PREFIX) + 4]}…"
-		days = EXPIRY_DAYS.get(self.expiry)
-		self.expires_at = add_days(self.creation, days) if days and not self.expiry_from_first_use else None
+		super().before_insert()
 		self.set_geography()
+		check_api_platform(self.team)
 
 	def set_geography(self):
 		"""One geography per key: blank is the default one."""
@@ -65,17 +47,11 @@ class GroveAPIKey(Document):
 		if not self.geography:
 			frappe.throw("Mark one Geography as default, or pick a geography for this key.")
 
-	def on_update(self):
-		forget_figures(self.team)
-
 	def validate(self):
 		self.validate_groups()
 		if flt(self.cap) < 0:
 			frappe.throw("A cap cannot be negative.")
-
-		before = self.get_doc_before_save()
-		if before and before.status == "revoked" and self.status != "revoked":
-			frappe.throw("A revoked key stays revoked. Mint a new one.")
+		self.validate_status()
 		if self.needs_cap_check:
 			self.validate_cap()
 
@@ -136,14 +112,6 @@ class GroveAPIKey(Document):
 				f"{usd(team.spend_limit)}."
 			)
 
-	@frappe.whitelist()
-	def revoke(self):
-		"""The row stays as the record that it existed and when it stopped, its cap leaves the team's
-		spend limit free for another key, and the gateways' copy goes when the next sync prunes the
-		unprojected key."""
-		self.status = "revoked"
-		self.save()
-
 	def transfer(self, to_team: str, title: str | None = None):
 		"""The trial's rules go with the trial: its own groups are cleared and its expiry lifted, so
 		what it may call is the new team's; cap and geography stay. Counted against the new team like
@@ -155,6 +123,7 @@ class GroveAPIKey(Document):
 			return
 		if self.status != "active":
 			frappe.throw("A revoked key stays revoked. Mint a new one.")
+		check_api_platform(to_team)
 		window = team_limits(to_team).key_cap_window
 		if window == team_limits(self.team).key_cap_window:
 			frappe.throw(
@@ -167,7 +136,7 @@ class GroveAPIKey(Document):
 		if window != "Total":
 			self.validate_cap()
 		self.title = title
-		self.expiry, self.expiry_from_first_use, self.expires_at = "Never", 0, None
+		self.expiry, self.expires_at = "Never", None
 		self.set("model_groups", [])
 		self.flags.transfer = True
 		self.save()
@@ -182,20 +151,6 @@ class GroveAPIKey(Document):
 		).insert()
 		forget_figures(old_team)
 
-	def extend_expiry(self, days: int):
-		"""`days` more from now, or from its moment when that is later — the arithmetic of the trial
-		it follows. A key without a moment (Never, or from first use and unused) keeps none. No
-		`modified` bump, as `start_expiry`: the boxes have nothing to learn."""
-		if self.status != "active":
-			frappe.throw("A revoked key stays revoked. Mint a new one.")
-		if days <= 0:
-			frappe.throw("Enter a positive number of days.")
-		if not self.expires_at:
-			return
-		later = max(get_datetime(self.expires_at), now_datetime())
-		self.db_set("expires_at", add_days(later, days), update_modified=False)
-		forget_figures(self.team)
-
 
 def capped(team):
 	"""Σ the monthly caps of the team's live keys: how much of its spend limit is spoken for."""
@@ -206,56 +161,11 @@ def capped(team):
 	return flt(rows[0][0], 9)
 
 
-def start_expiry(keys):
-	"""A usage record landed for each of `keys`: the ones minted to expire from first use get their
-	`expires_at` now, from their own rule, once; a key that has its moment keeps it."""
-	due = frappe.get_all(
-		"Grove API Key",
-		filters=[
-			["name", "in", keys],
-			["status", "=", "active"],
-			["expiry_from_first_use", "=", 1],
-			["expiry", "!=", "Never"],
-			["expires_at", "is", "not set"],
-		],
-		fields=["name", "expiry"],
-	)
-	for key in due:
-		# No `modified` bump: the wire carries no expiry, so the boxes have nothing to learn.
-		frappe.db.set_value(
-			"Grove API Key",
-			key.name,
-			"expires_at",
-			add_days(now_datetime(), EXPIRY_DAYS[key.expiry]),
-			update_modified=False,
-		)
-
-
-def revoke_expired():
-	"""Hourly. One that fails is logged and left for the next hour, the rest still go."""
-	# `is set` first: a bare `<=` reads a NULL as year 1 and would take every Never key.
-	due = frappe.get_all(
-		"Grove API Key",
-		filters=[
-			["status", "=", "active"],
-			["expires_at", "is", "set"],
-			["expires_at", "<=", now_datetime()],
-		],
-		pluck="name",
-	)
-	for name in due:
-		try:
-			frappe.get_doc("Grove API Key", name).revoke()
-		except Exception:
-			frappe.log_error(title=f"Expired key {name} could not be revoked")
+def check_api_platform(team):
+	"""An operator switches the API platform on for a team; a Subscription key asks for none."""
+	if not frappe.db.get_value("Grove Team", team, "can_use_api_platform"):
+		frappe.throw(f"{team} is not on the API platform, so it cannot hold an API key.")
 
 
 def on_doctype_update():
-	"""The hash is what the gateways key on and what every lookup here uses: unique, so a
-	collision, however unlikely at 192 random bits, refuses the insert rather than merging two
-	keys into one, and indexed, so a lookup by hash does not scan the table."""
-	frappe.db.add_unique("Grove API Key", ["key_hash"], constraint_name="unique_key_hash")
-	# A title is set once and used once per team, ever, revoked keys included: Press titles a trial
-	# site's key by the site, and a site must never get a second. NULL titles do not collide.
-	# Title leads: Frappe names a twin by the index's first column ("Title must be unique").
-	frappe.db.add_unique("Grove API Key", ["title", "team"], constraint_name="unique_title_team")
+	add_key_indexes("Grove API Key")
