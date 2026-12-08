@@ -5,6 +5,7 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import flt
 
+from grove import failure
 from grove.access import DEFAULT_LIMITS, LIMIT_TABLES, default_tier, validate_limit_rows
 from grove.billing.pricing import forget_figures
 
@@ -56,10 +57,29 @@ class Tier(Document):
 		return [self.name, ""] if self.name == default_tier() else [self.name]
 
 	def on_update(self):
-		"""Every team on the tier shows its new limits at once."""
+		"""Every team on the tier shows its new limits at once. A raised spend limit queues the
+		clearing of the overrides it passed."""
 		# ponytail: one cache delete per team; a pattern delete if a tier ever holds a lakh of them.
 		for team in frappe.get_all("Grove Team", filters={"tier": ("in", self.team_tiers)}, pluck="name"):
 			forget_figures(team)
+		before = self.get_doc_before_save()
+		if before and flt(self.spend_limit) > flt(before.spend_limit):
+			frappe.enqueue_doc(
+				"Tier", self.name, "clear_passed_spend_limit_overrides", enqueue_after_commit=True
+			)
+
+	@failure.reports_failure()
+	def clear_passed_spend_limit_overrides(self):
+		"""Job: a team's `spend_limit_override` this tier's limit is now above goes. Nothing waits
+		on it: `access.team_limits` already takes the higher of the two."""
+		teams = frappe.get_all(
+			"Grove Team",
+			filters={"tier": ("in", self.team_tiers), "spend_limit_override": (">", 0)},
+			fields=["name", "spend_limit_override"],
+		)
+		passed = [team.name for team in teams if flt(team.spend_limit_override) < flt(self.spend_limit)]
+		if passed:
+			frappe.db.set_value("Grove Team", {"name": ("in", passed)}, "spend_limit_override", 0)
 
 
 def copied(rows):

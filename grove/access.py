@@ -22,16 +22,21 @@ def default_tier():
 	return frappe.db.get_single_value("Grove Settings", "default_tier") or None
 
 
+def tier_spend_limit(tier):
+	"""`tier`'s spend limit, the default tier's when blank; without either, 0. Off the doc cache."""
+	tier = tier or default_tier()
+	return flt(tier and frappe.get_cached_value("Tier", tier, "spend_limit"))
+
+
 def team_limits(team, for_update=False):
 	"""What gates `team`'s keys: `key_cap_window` (what each cap counts: the month, or everything
-	since the mint) and the tier's `spend_limit` (the default tier's when it has none; without
-	either, 0: no cap can be set). The tier comes off the doc cache: a save clears it."""
-	fields = ["suspended", "log_payloads", "key_cap_window", "tier"]
+	since the mint) and `spend_limit`: its tier's (the default tier's when it has none; without
+	either, 0: no cap can be set), or the team's own `spend_limit_override` when that is higher."""
+	fields = ["suspended", "log_payloads", "key_cap_window", "tier", "spend_limit_override"]
 	row = (
 		frappe.db.get_value("Grove Team", team, fields, as_dict=True, for_update=for_update) or frappe._dict()
 	)
-	tier = row.tier or default_tier()
-	row.spend_limit = flt(tier and frappe.get_cached_value("Tier", tier, "spend_limit"))
+	row.spend_limit = max(flt(row.pop("spend_limit_override", 0)), tier_spend_limit(row.tier))
 	return row
 
 

@@ -8,6 +8,7 @@
  "field_order": [
   "log_payloads",
   "tier",
+  "spend_limit_override",
   "key_cap_window",
   "cap_message",
   "column_break_head",
@@ -42,6 +43,15 @@
    "label": "Tier",
    "options": "Tier",
    "read_only_depends_on": "eval:!doc.__islocal"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.key_cap_window != \"Total\"",
+   "description": "USD a month, raising the tier's Spend Limit for this team alone; one below the tier's is refused. 0 keeps the tier's. Set here only: the control client's sync leaves it as it is, and a tier limit above it, by a tier change or the tier's own edit, clears it. Lowering it stops no key; it refuses the next raise.",
+   "fieldname": "spend_limit_override",
+   "fieldtype": "Currency",
+   "label": "Spend Limit Override (USD / month)",
+   "precision": "9"
   },
   {
    "fieldname": "column_break_head",
@@ -178,7 +188,7 @@
    "link_fieldname": "team"
   }
  ],
- "modified": "2026-11-27 23:00:00.000000",
+ "modified": "2026-12-08 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Grove Team",
