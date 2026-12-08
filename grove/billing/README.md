@@ -142,7 +142,8 @@ it holds no money that must not run out. What gates is:
   Central's Webhook at `api.teams.team_webhook`, signed with the control credential and locking an
   address out for five minutes after three bad signatures, and `api.teams.rename_tier` when a label changes; `Beginner`
   … `Elite`, the catalog seeds the ladder and owns its rate limit rows; the operator edits
-  `spend_limit` in Desk): its `spend_limit` (USD a month) and the rate limits the team runs under
+  `spend_limit` in Desk): its `spend_limit` (USD a month; the team's own `spend_limit_override`,
+  set in Desk, raises it, never lowers it, until the tier's limit is above it, by a tier change or the tier's own edit) and the rate limits the team runs under
   per model, counted for the team as a whole however many keys it holds (a key's own rows are a
   second gate beneath; see `grove/doctype/README.md`). What the month has spoken for stays within the spend limit:
   each live key's cap or what it spent this month, whichever is more, plus what revoked keys spent

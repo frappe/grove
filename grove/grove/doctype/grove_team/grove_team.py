@@ -3,9 +3,10 @@
 
 import frappe
 from frappe.model.document import Document
+from frappe.utils import flt
 
-from grove.access import LIMIT_TABLES, limit_scopes, validate_limit_rows
-from grove.billing.pricing import forget_figures
+from grove.access import LIMIT_TABLES, limit_scopes, tier_spend_limit, validate_limit_rows
+from grove.billing.pricing import forget_figures, usd
 
 
 class GroveTeam(Document):
@@ -38,6 +39,7 @@ class GroveTeam(Document):
 		limits: DF.Table[ModelLimit]
 		log_payloads: DF.Check
 		model_groups: DF.TableMultiSelect[ModelGroupRow]
+		spend_limit_override: DF.Currency
 		suspended: DF.Check
 		suspended_at_grove: DF.Check
 		tier: DF.Link | None
@@ -66,6 +68,22 @@ class GroveTeam(Document):
 			self.suspended = 1
 		for table in LIMIT_TABLES.values():
 			validate_limit_rows(self.get(table))
+		self.validate_spend_limit_override()
+
+	def validate_spend_limit_override(self):
+		"""It only raises the tier's limit: one set below it is refused, and a tier change past it
+		lets go of it, as a job does after the tier's own raise (`Tier.clear_passed_spend_limit_overrides`).
+		One a new default tier passed is left: `access.team_limits` takes the higher."""
+		override = flt(self.spend_limit_override)
+		if override < 0:
+			frappe.throw("A spend limit override cannot be negative.")
+		limit = tier_spend_limit(self.tier)
+		if not override or override >= limit:
+			return
+		if self.has_value_changed("spend_limit_override"):
+			frappe.throw(f"A spend limit override cannot be below the tier's spend limit of {usd(limit)}.")
+		if self.has_value_changed("tier"):
+			self.spend_limit_override = 0
 
 	def on_update(self):
 		forget_figures(self.name)

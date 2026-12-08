@@ -56,6 +56,62 @@ class IntegrationTestGroveTeam(IntegrationTestCase):
 		self.addCleanup(frappe.db.set_single_value, "Grove Settings", "default_tier", "")
 		self.assertEqual(team_limits(untiered.name).spend_limit, 5)
 
+	def test_a_spend_limit_override_stands_in_for_the_tiers(self):
+		from grove.api import keys
+
+		doc = team("team-probe-override", spend_limit=5)
+		with self.assertRaisesRegex(frappe.ValidationError, "spend limit of 5"):
+			keys.provision_key(doc.name, title="a", cap=8)
+		doc.spend_limit_override = 10
+		doc.save()
+		self.assertEqual(team_limits(doc.name).spend_limit, 10)
+		self.assertNotIn("spend_limit_override", team_limits(doc.name))
+		keys.provision_key(doc.name, title="a", cap=8)
+		doc.spend_limit_override = 0
+		doc.save()
+		self.assertEqual(team_limits(doc.name).spend_limit, 5)
+		for refused in (-1, 3):
+			doc.spend_limit_override = refused
+			with self.assertRaises(frappe.ValidationError, msg=refused):
+				doc.save()
+
+	def test_a_tiers_limit_raised_past_the_override_lets_go_of_it(self):
+		doc = team("team-probe-tier-raise", spend_limit=5, spend_limit_override=10)
+		tier = frappe.get_doc("Tier", doc.tier)
+		for limit, override in ((8, 10), (10, 10), (20, 0)):
+			with unittest.mock.patch("frappe.enqueue_doc") as enqueue:
+				tier.update({"spend_limit": limit}).save()
+			enqueue.assert_called_once_with(
+				"Tier", tier.name, "clear_passed_spend_limit_overrides", enqueue_after_commit=True
+			)
+			self.assertEqual(team_limits(doc.name).spend_limit, max(limit, 10), "in force before the job")
+			tier.clear_passed_spend_limit_overrides()
+			stored = frappe.db.get_value("Grove Team", doc.name, "spend_limit_override")
+			self.assertEqual(stored, override, limit)
+		with unittest.mock.patch("frappe.enqueue_doc") as enqueue:
+			tier.save()
+		enqueue.assert_not_called()
+
+	def test_an_override_a_new_default_tier_passed_is_not_in_force(self):
+		doc = team("team-probe-passed", spend_limit_override=10)
+		tier = frappe.get_doc({"doctype": "Tier", "__newname": "team-probe-passed", "spend_limit": 20})
+		frappe.db.set_single_value("Grove Settings", "default_tier", tier.insert().name)
+		self.addCleanup(frappe.db.set_single_value, "Grove Settings", "default_tier", "")
+		self.assertEqual(team_limits(doc.name).spend_limit, 20)
+		doc.reload().cap_message = "a save that leaves the override alone goes through"
+		doc.save()
+		self.assertEqual(doc.spend_limit_override, 10)
+
+	def test_a_tier_change_past_the_override_lets_go_of_it(self):
+		doc = team("team-probe-outgrown", spend_limit=5, spend_limit_override=10)
+		self.assertEqual(doc.spend_limit_override, 10, "kept at insert: no tier changed")
+		for name, limit in (("lower", 8), ("higher", 20)):
+			tier = {"doctype": "Tier", "__newname": f"team-probe-outgrown-{name}", "spend_limit": limit}
+			doc.tier = frappe.get_doc(tier).insert().name
+			doc.save()
+			expected = (10, 10) if name == "lower" else (0, 20)
+			self.assertEqual((doc.spend_limit_override, team_limits(doc.name).spend_limit), expected)
+
 	def test_suspend_keys_pushes_the_team_limited_until_resumed(self):
 		from grove.api import usage
 		from grove.pathway import snapshot
