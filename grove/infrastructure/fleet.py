@@ -126,30 +126,30 @@ class NamedHost(Server):
 				raise
 			return None
 
-	def move_names(self, former_zone):
-		"""This box off `former_zone`, under its Geography's zone: docs renamed, its records written,
-		the old one deleted once it answers at the new name, Vector re-rendered for the new labels.
-		Safe to repeat. → the doc under the name it now has."""
-		doc = self.rename_to_zone(former_zone)
-		doc.sync_dns_records()
-		doc.answer_at_hostname()
-		doc.delete_former_record(former_zone)
-		# Committed before another worker looks the doc up by its new name.
-		frappe.db.commit()
-		if doc.is_vector_setup:
-			doc.queue_vector()
-		return doc
-
 	def rename_to_zone(self, former_zone):
-		"""Machine and server off `former_zone` and onto the Geography's; a one-label name stays.
-		rename_doc carries every Link to them. → the server doc as it is now named."""
+		"""A Geography Endpoint Move's first half for this box: Machine and server off `former_zone`
+		and onto the Geography's; a one-label name stays. rename_doc carries every Link to them.
+		→ the server doc as it is now named."""
 		zone = self.fleet_zone
 		for doctype, name in (("Machine", self.machine), (self.doctype, self.name)):
 			if (renamed := rezone(name, former_zone, zone)) != name:
 				frappe.rename_doc(doctype, name, renamed)
 		return frappe.get_doc(self.doctype, rezone(self.name, former_zone, zone))
 
-	def answer_at_hostname(self):
+	def move_records(self, former_zone, **play_reference):
+		"""The second half, once renamed: its records written under the new name, the box answering
+		there, its record under `former_zone` deleted, Vector re-rendered for the new labels. Safe
+		to repeat. → the play that deployed its certificate, if one ran."""
+		self.sync_dns_records()
+		play_name = self.answer_at_hostname(**play_reference)
+		self.delete_former_record(former_zone)
+		# Committed before another worker looks the doc up by its new name.
+		frappe.db.commit()
+		if self.is_vector_setup:
+			self.queue_vector()
+		return play_name
+
+	def answer_at_hostname(self, **play_reference):
 		"""What a box needs past its record before it is dialled at a new name. Nothing here: a
 		Gateway Store is never dialled by name."""
 
@@ -287,11 +287,11 @@ class FleetHost(NamedHost):
 	def health_url(self):
 		return (self.admin_url or "").removesuffix("/grove-admin") + "/healthz"
 
-	def answer_at_hostname(self):
+	def answer_at_hostname(self, **play_reference):
 		"""The certificate for the new name onto the box, the Admin URL onto that name, then a GET
 		that has to verify, asked again while the record and the certificate settle. Any status is
-		an answer; a failed lookup or handshake is not."""
-		play_name, rc = self.deploy_tls()
+		an answer; a failed lookup or handshake is not. → the play."""
+		play_name, rc = self.deploy_tls(**play_reference)
 		if rc != 0:
 			frappe.throw(f"deploy_tls.yml failed on {self.name} (Ansible Play {play_name}).")
 		self.set_admin_url()
@@ -300,7 +300,7 @@ class FleetHost(NamedHost):
 		for _ in range(30):
 			try:
 				requests.get(self.health_url, timeout=5)
-				return
+				return play_name
 			except requests.RequestException as e:
 				error = e
 				time.sleep(2)
@@ -342,11 +342,12 @@ class FleetHost(NamedHost):
 			frappe.db.set_value(self.doctype, self.name, "agent_version", version)
 
 	@frappe.whitelist()
-	def deploy_tls(self):
+	def deploy_tls(self, **play_reference):
 		return self.run_playbook(
 			"deploy_tls.yml",
 			project="Gateway Server",
 			extravars=self.tls_variables,
+			**play_reference,
 		)
 
 

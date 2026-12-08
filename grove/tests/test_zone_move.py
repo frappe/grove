@@ -1,9 +1,9 @@
 # Copyright (c) 2026, Frappe and contributors
 # See license.txt
-"""A geography moved under a new zone and endpoint with its gateways live. The endpoint it left stays a
-row, answering with the same gateways and listed on the certificate, until it is removed; the boxes'
-old names go as each box lands on its new one. Pure — boto3 is a fake and the docs are stubs, so no
-site and no network."""
+"""What a Geography Endpoint Move leans on: the endpoint a geography left stays a row, answering with
+the same gateways, until it is removed; each box is renamed, answers at its new name, and only then
+loses its old record. The move's own steps are in test_geography_endpoint_move. Pure — boto3 is a
+fake and the docs are stubs, so no site and no network."""
 
 import unittest
 from types import SimpleNamespace
@@ -65,7 +65,7 @@ def geography(fleet_zone=OLD_ZONE, endpoint=OLD_HOST, rows=None, **fields):
 		name="in",
 		fleet_zone=fleet_zone,
 		endpoint=endpoint,
-		former_fleet_zone=None,
+		unfinished_move=None,
 		endpoints=list(rows),
 	)
 	doc.__dict__.update(fields)
@@ -76,13 +76,13 @@ def geography(fleet_zone=OLD_ZONE, endpoint=OLD_HOST, rows=None, **fields):
 
 	doc.append = append
 	doc.remove = doc.endpoints.remove
-	for method in ("set_primary_row", "record_move", "check_movable", "check_new_names", "get_removable_row"):
+	for method in ("set_primary_row", "get_removable_row"):
 		setattr(doc, method, getattr(Geography, method).__get__(doc))
 	return doc
 
 
 def moved():
-	"""As Move Names leaves it: the new endpoint the primary, the old one a row."""
+	"""As a Geography Endpoint Move leaves it: the new endpoint the primary, the old one a row."""
 	return geography(ZONE, HOST, rows=[endpoint_row(OLD_HOST, OLD_ZONE), endpoint_row(HOST, ZONE, 1)])
 
 
@@ -233,182 +233,30 @@ class TestAGatewayLeavingAMovedGeography(unittest.TestCase):
 		self.assertEqual(changes(fake.batches[1]), [("DELETE", listed(GATEWAY))])
 
 
-class TestCheckingAMove(unittest.TestCase):
-	def check(self, doc=None, fleet_zone=ZONE, endpoint=HOST, unsettled=(), taken=False, zones=None):
-		doc = doc or geography()
-		doc.get_live_boxes = lambda doctype, **filters: list(unsettled)
-		boto, credentials = route53(fake_route53(zones=zones or (OLD_ZONE, ZONE)))
-		with (
-			boto,
-			credentials,
-			patch("frappe.throw", side_effect=frappe.ValidationError),
-			patch.object(frappe, "db", SimpleNamespace(exists=lambda doctype, filters: taken)),
-		):
-			Geography.check_move(doc, fleet_zone, endpoint)
-
-	def test_a_new_zone_this_account_holds_with_an_endpoint_in_it_passes(self):
-		self.check()
-		self.check(endpoint=f"api.{ZONE}")
-
-	def test_a_move_inside_the_same_zone_passes(self):
-		self.check(
-			geography("example.com", "api.example.com"),
-			"example.com",
-			"llm.example.com",
-			zones=["example.com"],
-		)
-
-	def test_what_is_refused_before_anything_is_touched(self):
-		refused = {
-			"nothing to move from": {"doc": geography(endpoint="", rows=[])},
-			"a move still unfinished": {"doc": geography(former_fleet_zone="older.example.com")},
-			"a url": {"endpoint": f"https://{HOST}"},
-			"an endpoint outside the zone": {"endpoint": "api.elsewhere.example.com"},
-			"an endpoint deeper than the wildcard": {"endpoint": f"api.eu.{ZONE}"},
-			"a new zone under the same endpoint": {"doc": geography(OLD_ZONE, HOST)},
-			"another geography's endpoint": {"taken": True},
-			"a box mid-provision": {"unsettled": [GATEWAY]},
-			"a zone this account does not hold": {"zones": [OLD_ZONE]},
-		}
-		for reason, arguments in refused.items():
-			with self.subTest(reason), self.assertRaises(frappe.ValidationError):
-				self.check(**arguments)
-
-
-class TestTakingTheNames(unittest.TestCase):
-	def take(self, doc, fleet_zone=ZONE, endpoint=HOST, certbot=None):
-		"""→ what happened, in order. `save` runs set_primary_row, as validate does."""
-		events = []
-
-		def obtain(geography_name, zone, names):
-			events.append(("certificate", zone, names, doc.fleet_zone, doc.endpoint))
-			if certbot:
-				raise certbot
-
-		def save():
-			doc.set_primary_row()
-			events.append("save")
-
-		doc.check_move = lambda fleet_zone, endpoint: events.append("check")
-		doc.reload = lambda: events.append("reload")
-		doc.save = save
-		with (
-			patch.object(tls, "obtain_certificate", side_effect=obtain),
-			patch.object(tls, "store_certificate", side_effect=lambda *a: events.append("store")),
-			patch.object(frappe, "db", SimpleNamespace(commit=lambda: events.append("commit"))),
-		):
-			Geography.take_names(doc, fleet_zone, endpoint)
-		return events
-
-	def test_the_certificate_is_held_before_the_doc_changes(self):
-		events = self.take(geography())
-		names = [ZONE, f"*.{ZONE}", OLD_HOST]
-		self.assertEqual(
-			events,
-			["check", ("certificate", ZONE, names, OLD_ZONE, OLD_HOST), "reload", "save", "store", "commit"],
-		)
+class TestAGeographyTakingNewNames(unittest.TestCase):
+	def take(self, doc, fleet_zone=ZONE, endpoint=HOST):
+		"""`save` runs set_primary_row, as validate does."""
+		doc.save = doc.set_primary_row
+		Geography.set_names(doc, fleet_zone, endpoint)
+		return doc
 
 	def test_the_old_endpoint_stays_a_row_and_the_new_one_is_the_primary(self):
-		doc = geography()
-		self.take(doc)
-		self.assertEqual((doc.fleet_zone, doc.endpoint, doc.former_fleet_zone), (ZONE, HOST, OLD_ZONE))
+		doc = self.take(geography())
+		self.assertEqual((doc.fleet_zone, doc.endpoint), (ZONE, HOST))
 		self.assertEqual(table(doc), [(OLD_HOST, OLD_ZONE, 0), (HOST, ZONE, 1)])
 
 	def test_a_geography_saved_before_the_table_keeps_its_old_endpoint_too(self):
-		doc = geography(rows=[])
-		events = self.take(doc)
-		self.assertEqual(events[1][2], [ZONE, f"*.{ZONE}", OLD_HOST])
-		self.assertEqual(table(doc), [(OLD_HOST, OLD_ZONE, 0), (HOST, ZONE, 1)])
+		self.assertEqual(table(self.take(geography(rows=[]))), [(OLD_HOST, OLD_ZONE, 0), (HOST, ZONE, 1)])
 
-	def test_a_refused_certificate_changes_nothing(self):
-		doc = geography()
-		with self.assertRaises(frappe.ValidationError):
-			self.take(doc, certbot=frappe.ValidationError("certbot exited 1"))
-		self.assertEqual((doc.fleet_zone, doc.endpoint, doc.former_fleet_zone), (OLD_ZONE, OLD_HOST, None))
-		self.assertEqual(table(doc), [(OLD_HOST, OLD_ZONE, 1)])
-
-	def test_a_move_inside_the_zone_leaves_no_zone_to_finish(self):
-		doc = geography("example.com", "api.example.com")
-		events = self.take(doc, "example.com", "llm.example.com")
-		self.assertEqual(events[1][2], ["example.com", "*.example.com"])
-		self.assertIsNone(doc.former_fleet_zone)
+	def test_a_move_inside_the_zone_keeps_both_rows_in_it(self):
+		doc = self.take(geography("example.com", "api.example.com"), "example.com", "llm.example.com")
 		self.assertEqual(
 			table(doc), [("api.example.com", "example.com", 0), ("llm.example.com", "example.com", 1)]
 		)
 
-
-class TestMovingTheBoxes(unittest.TestCase):
-	def boxes(self, doc, failing=None):
-		moved_boxes, cleared = [], []
-
-		def get_doc(doctype, name):
-			def move_names(former_zone):
-				if name == failing:
-					raise RuntimeError("deploy_tls.yml failed")
-				moved_boxes.append((doctype, name, former_zone))
-
-			return SimpleNamespace(move_names=move_names)
-
-		doc.get_live_boxes = lambda doctype: {"Gateway Store": ["store1"], "Gateway Server": ["gw1", "gw2"]}[
-			doctype
-		]
-		doc.db_set = lambda field, value: cleared.append((field, value))
-		with patch.object(frappe, "get_doc", side_effect=get_doc):
-			Geography.move_boxes(doc)
-		return moved_boxes, cleared
-
-	def test_gateways_then_stores_each_off_the_former_zone(self):
-		"""Gateways first: the new endpoint has no rows until the first one lands."""
-		moved_boxes, cleared = self.boxes(geography(ZONE, HOST, former_fleet_zone=OLD_ZONE))
-		self.assertEqual(
-			moved_boxes,
-			[
-				("Gateway Server", "gw1", OLD_ZONE),
-				("Gateway Server", "gw2", OLD_ZONE),
-				("Gateway Store", "store1", OLD_ZONE),
-			],
-		)
-		self.assertEqual(cleared, [("former_fleet_zone", None)])
-
-	def test_a_box_that_fails_leaves_the_former_zone_to_resume_from(self):
-		doc = geography(ZONE, HOST, former_fleet_zone=OLD_ZONE)
-		doc.db_set = None
-		with self.assertRaises(RuntimeError):
-			self.boxes(doc, failing="gw1")
-
-	def run_move(self, doc, fleet_zone, endpoint):
-		steps = []
-		doc.take_names = lambda fleet_zone, endpoint: steps.append("take")
-		doc.move_boxes = lambda: steps.append("boxes")
-		Geography._move_names(doc, fleet_zone, endpoint)
-		return steps
-
-	def test_pressed_again_with_the_names_it_has_it_only_finishes_the_boxes(self):
-		self.assertEqual(self.run_move(geography(ZONE, HOST), ZONE, HOST), ["boxes"])
-		self.assertEqual(self.run_move(geography(), ZONE, HOST), ["take", "boxes"])
-
-	def press(self, doc, fleet_zone, endpoint):
-		queued = []
-		with (
-			patch("frappe.throw", side_effect=frappe.ValidationError),
-			patch.object(frappe, "db", SimpleNamespace(exists=lambda doctype, filters: False)),
-			patch.object(frappe, "enqueue_doc", side_effect=lambda *a, **job: queued.append(job)),
-			patch.object(frappe, "msgprint"),
-		):
-			Geography.move_names(doc, fleet_zone, endpoint)
-		return queued
-
-	def test_the_button_queues_the_names_trimmed(self):
-		[job] = self.press(geography(), f" {ZONE} ", f"{HOST}\n")
-		self.assertEqual((job["fleet_zone"], job["endpoint"], job["queue"]), (ZONE, HOST, "long"))
-
-	def test_the_button_refuses_bad_names_and_queues_nothing(self):
-		with self.assertRaises(frappe.ValidationError):
-			self.press(geography(), ZONE, "api.elsewhere.example.com")
-
-	def test_a_resume_is_queued_while_the_first_move_is_unfinished(self):
-		doc = geography(ZONE, HOST, former_fleet_zone=OLD_ZONE)
-		self.assertEqual(len(self.press(doc, ZONE, HOST)), 1)
+	def test_moving_back_to_an_endpoint_it_still_holds_ticks_that_row(self):
+		doc = self.take(moved(), OLD_ZONE, OLD_HOST)
+		self.assertEqual(table(doc), [(OLD_HOST, OLD_ZONE, 1), (HOST, ZONE, 0)])
 
 
 class TestRemovingAnEndpoint(unittest.TestCase):
@@ -438,6 +286,14 @@ class TestRemovingAnEndpoint(unittest.TestCase):
 		for endpoint in (HOST, "never.example.com"):
 			with self.subTest(endpoint), self.assertRaises(frappe.ValidationError):
 				self.remove(moved(), endpoint)
+
+	def test_it_waits_for_a_move_that_has_not_finished(self):
+		"""The reissue would push a certificate without the names the unmoved boxes are dialled at."""
+		doc = moved()
+		doc.unfinished_move = "move-1"
+		with self.assertRaises(frappe.ValidationError):
+			self.remove(doc)
+		self.assertEqual(len(doc.endpoints), 2)
 
 	def test_a_zone_deleted_before_its_row_does_not_strand_the_row(self):
 		"""A name the certificate lists and nobody can prove any more fails every renewal."""
@@ -471,8 +327,9 @@ def box(name, machine=None, **fields):
 		is_vector_setup=1,
 		steps=steps,
 	)
-	for step in ("sync_dns_records", "answer_at_hostname", "queue_vector"):
+	for step in ("sync_dns_records", "queue_vector"):
 		setattr(doc, step, lambda step=step: steps.append(step))
+	doc.answer_at_hostname = lambda **reference: steps.append(("answer_at_hostname", reference)) or "play-1"
 	doc.delete_former_record = lambda former_zone: steps.append(("delete_former_record", former_zone))
 	doc.__dict__.update(fields)
 	return doc
@@ -505,9 +362,8 @@ class TestABoxUnderItsNewName(unittest.TestCase):
 
 	def move(self, **fields):
 		renamed = box(f"store1.{ZONE}", **fields)
-		old = SimpleNamespace(rename_to_zone=lambda former_zone: renamed)
 		with patch.object(frappe, "db", SimpleNamespace(commit=lambda: renamed.steps.append("commit"))):
-			self.assertIs(NamedHost.move_names(old, OLD_ZONE), renamed)
+			self.assertEqual(NamedHost.move_records(renamed, OLD_ZONE, reference_docname="move-1"), "play-1")
 		return renamed.steps
 
 	def test_the_old_record_goes_only_after_the_box_answers_at_the_new_one(self):
@@ -515,7 +371,7 @@ class TestABoxUnderItsNewName(unittest.TestCase):
 			self.move(),
 			[
 				"sync_dns_records",
-				"answer_at_hostname",
+				("answer_at_hostname", {"reference_docname": "move-1"}),
 				("delete_former_record", OLD_ZONE),
 				"commit",
 				"queue_vector",
@@ -551,7 +407,7 @@ class TestAGatewayAnsweringAtItsNewName(unittest.TestCase):
 			doctype="Gateway Server",
 			name=GATEWAY,
 			admin_url=f"https://{GATEWAY}.{OLD_ZONE}/grove-admin",
-			deploy_tls=lambda: steps.append("certificate") or ("play-1", rc),
+			deploy_tls=lambda **reference: steps.append(("certificate", reference)) or ("play-1", rc),
 		)
 		doc.health_url = f"https://{GATEWAY}.{ZONE}/healthz"
 
@@ -566,7 +422,7 @@ class TestAGatewayAnsweringAtItsNewName(unittest.TestCase):
 			patch.object(fleet.time, "sleep"),
 			patch.object(fleet.requests, "get", side_effect=get or (lambda url, timeout: steps.append(url))),
 		):
-			FleetHost.answer_at_hostname(doc)
+			self.assertEqual(FleetHost.answer_at_hostname(doc, reference_docname="move-1"), "play-1")
 		return steps
 
 	def test_the_certificate_lands_before_grove_dials_the_new_name(self):
@@ -574,7 +430,7 @@ class TestAGatewayAnsweringAtItsNewName(unittest.TestCase):
 		self.assertEqual(
 			self.answer(),
 			[
-				"certificate",
+				("certificate", {"reference_docname": "move-1"}),
 				("Gateway Server", GATEWAY, "admin_url", admin_url),
 				f"https://{GATEWAY}.{ZONE}/healthz",
 			],
@@ -584,7 +440,7 @@ class TestAGatewayAnsweringAtItsNewName(unittest.TestCase):
 		steps = []
 		with self.assertRaises(frappe.ValidationError):
 			self.answer(rc=2, steps=steps)
-		self.assertEqual(steps, ["certificate"])
+		self.assertEqual(steps, [("certificate", {"reference_docname": "move-1"})])
 
 	def test_a_name_that_never_answers_fails_the_move(self):
 		def refused(url, timeout):

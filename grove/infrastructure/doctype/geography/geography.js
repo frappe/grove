@@ -1,6 +1,6 @@
 frappe.ui.form.on("Geography", {
 	refresh(frm) {
-		// Rows are written by Move Names and taken away by each row's Remove.
+		// Rows are written by a Geography Endpoint Move and taken away by each row's Remove.
 		frm.fields_dict.endpoints.grid.cannot_add_rows = true;
 		frm.fields_dict.endpoints.grid.cannot_delete_rows = true;
 		if (frm.is_new()) return;
@@ -10,35 +10,10 @@ frappe.ui.form.on("Geography", {
 			});
 		}
 		if (frm.doc.fleet_zone && frm.doc.endpoint) {
-			frm.add_custom_button(__("Move Names"), () => frm.events.move_names(frm));
+			frm.add_custom_button(__("Move Endpoint"), () =>
+				frappe.new_doc("Geography Endpoint Move", { geography: frm.doc.name })
+			);
 		}
-	},
-
-	move_names(frm) {
-		frappe.prompt(
-			[
-				{
-					fieldname: "fleet_zone",
-					fieldtype: "Data",
-					label: __("Fleet Zone"),
-					reqd: 1,
-					default: frm.doc.fleet_zone,
-				},
-				{
-					fieldname: "endpoint",
-					fieldtype: "Data",
-					label: __("Endpoint"),
-					reqd: 1,
-					default: frm.doc.endpoint,
-					description: __(
-						"The zone itself or one label under it. The endpoint it has now keeps answering until its row is removed."
-					),
-				},
-			],
-			(values) => frm.call("move_names", values).then(() => frm.reload_doc()),
-			__("Move Names"),
-			__("Move")
-		);
 	},
 });
 

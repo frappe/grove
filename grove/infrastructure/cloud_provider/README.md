@@ -42,8 +42,8 @@ pathway's `/healthz` on :80. An ingress gets only its own name record.
 
 ## A Geography that moved: more than one endpoint
 
-**Move Names** on a Geography changes its zone and endpoint with the gateways live. The endpoint it
-left stays a row in the Geography's **Endpoints** table, with the hosted zone it lives in, and keeps
+A **Geography Endpoint Move** changes a Geography's zone and endpoint with the gateways live. The
+endpoint it left stays a row in the Geography's **Endpoints** table, with the hosted zone it lives in, and keeps
 answering:
 
 ```
@@ -59,8 +59,8 @@ answering:
   is allowed at a zone apex, and an alias cannot cross hosted zones.
 - **A gateway leaving** drops out of the other endpoints before its health check is deleted
   (`GatewayServer.remove_dns_records`): those rows name the check too.
-- **The move, per box** (`NamedHost.move_names`): Machine and server renamed under the new zone, records
-  written there (the health check's name follows), the certificate deployed and the Admin URL moved
+- **The move, per box** (`NamedHost.rename_to_zone`, then `move_records`): Machine and server renamed
+  under the new zone, records written there (the health check's name follows), the certificate deployed and the Admin URL moved
   to the new name (gateways), one verified GET at the new name, then the box's A record in the old
   zone deleted as listed (`delete_records_at`). Gateways go first, so the new endpoint resolves
   seconds after the Geography starts handing it out; a caller that got it in the minute before the

@@ -38,19 +38,17 @@ def make_test_geography(name="test"):
 	return name
 
 
-def validate(endpoint, zone=ZONE, before=None, gateways=(), former_zone=None, rows=()):
+def validate(endpoint, zone=ZONE, before=None, gateways=(), is_being_moved=False):
 	"""Run both name checks on a stub; `before` is the saved doc, as get_doc_before_save returns it."""
 	doc = SimpleNamespace(
 		endpoint=endpoint,
 		fleet_zone=zone,
-		former_fleet_zone=former_zone,
-		endpoints=list(rows),
+		is_being_moved=is_being_moved,
 		get_doc_before_save=lambda: before,
 		gateways=lambda: list(gateways),
 	)
 	doc.get = lambda field: getattr(doc, field)
 	doc.set = lambda field, value: setattr(doc, field, value)
-	doc.has_left = lambda field, value: Geography.has_left(doc, field, value)
 	with patch("frappe.throw", side_effect=frappe.ValidationError):
 		Geography.validate_names(doc)
 		Geography.validate_fixed_names(doc)
@@ -98,22 +96,25 @@ class TestItsNames(unittest.TestCase):
 	def test_a_first_zone_is_how_a_live_geography_moves_to_tls(self):
 		validate("eu.grove.example.com", before=saved(zone=None), gateways=["gw1-eu-central-1"])
 
-	def test_a_move_the_doc_records_passes_with_a_gateway_live(self):
-		"""What Move Names saves: the old zone in Former Fleet Zone, the old endpoint a row no longer
-		the primary."""
+	def test_a_running_move_naming_the_new_values_changes_them_with_a_gateway_live(self):
 		before = saved(endpoint="old.example.com", zone="old.example.com")
-		left = endpoint_row("old.example.com", "old.example.com")
-		validate(ZONE, before=before, gateways=["gw1"], former_zone="old.example.com", rows=[left])
+		validate(ZONE, before=before, gateways=["gw1"], is_being_moved=True)
 
-	def test_a_typed_change_is_not_a_recorded_one(self):
-		before = saved(endpoint="old.example.com", zone="old.example.com")
-		still_primary = endpoint_row("old.example.com", "old.example.com", is_primary=1)
-		for recorded in (
-			{"former_zone": "old.example.com", "rows": [still_primary]},
-			{"former_zone": None, "rows": [endpoint_row("old.example.com", "old.example.com")]},
-		):
-			with self.subTest(recorded), self.assertRaises(frappe.ValidationError):
-				validate(ZONE, before=before, gateways=["gw1"], **recorded)
+	def test_a_move_is_one_that_is_running_on_this_geography_to_these_names(self):
+		asked = []
+		doc = SimpleNamespace(name="in", fleet_zone=ZONE, endpoint=f"api.{ZONE}")
+		database = SimpleNamespace(exists=lambda doctype, filters: asked.append((doctype, filters)))
+		with patch.object(frappe, "db", database):
+			self.assertFalse(Geography.is_being_moved.fget(doc))
+		self.assertEqual(
+			asked,
+			[
+				(
+					"Geography Endpoint Move",
+					{"geography": "in", "status": "Running", "fleet_zone": ZONE, "endpoint": f"api.{ZONE}"},
+				)
+			],
+		)
 
 
 def endpoint_row(endpoint, hosted_zone=ZONE, is_primary=0):
