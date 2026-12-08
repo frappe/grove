@@ -100,21 +100,36 @@ class TestItsNames(unittest.TestCase):
 		before = saved(endpoint="old.example.com", zone="old.example.com")
 		validate(ZONE, before=before, gateways=["gw1"], is_being_moved=True)
 
-	def test_a_move_is_one_that_is_running_on_this_geography_to_these_names(self):
+	def being_moved(self, move):
+		"""`move` is the Grove Job the lookup finds; → the answer and what was looked up."""
 		asked = []
-		doc = SimpleNamespace(name="in", fleet_zone=ZONE, endpoint=f"api.{ZONE}")
-		database = SimpleNamespace(exists=lambda doctype, filters: asked.append((doctype, filters)))
+		doc = SimpleNamespace(doctype="Geography", name="in", fleet_zone=ZONE, endpoint=f"api.{ZONE}")
+		doc.get_move = lambda *statuses: Geography.get_move(doc, *statuses)
+		database = SimpleNamespace(get_value=lambda *args, **kwargs: asked.append(args) or move)
 		with patch.object(frappe, "db", database):
-			self.assertFalse(Geography.is_being_moved.fget(doc))
+			return Geography.is_being_moved.fget(doc), asked
+
+	def test_a_move_is_one_that_is_running_on_this_geography_to_these_names(self):
+		arguments = frappe.as_json({"fleet_zone": ZONE, "endpoint": f"api.{ZONE}"})
+		is_moving, asked = self.being_moved(frappe._dict(name="job-1", arguments=arguments))
+		self.assertTrue(is_moving)
 		self.assertEqual(
-			asked,
-			[
-				(
-					"Geography Endpoint Move",
-					{"geography": "in", "status": "Running", "fleet_zone": ZONE, "endpoint": f"api.{ZONE}"},
-				)
-			],
+			asked[0][:2],
+			(
+				"Grove Job",
+				{
+					"job_type": "Geography Endpoint Move",
+					"reference_doctype": "Geography",
+					"reference_name": "in",
+					"status": ("in", ("Running",)),
+				},
+			),
 		)
+
+	def test_no_move_or_one_to_other_names_is_not_this_move(self):
+		elsewhere = frappe.as_json({"fleet_zone": ZONE, "endpoint": f"llm.{ZONE}"})
+		for move in (None, frappe._dict(name="job-1", arguments=elsewhere)):
+			self.assertFalse(self.being_moved(move)[0])
 
 
 def endpoint_row(endpoint, hosted_zone=ZONE, is_primary=0):

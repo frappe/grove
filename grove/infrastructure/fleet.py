@@ -15,6 +15,7 @@ from frappe.utils import escape_html
 from grove import failure
 from grove.infrastructure import datum
 from grove.infrastructure.cloud_provider.dns import Route53Client, Route53Error
+from grove.infrastructure.doctype.grove_job.grove_job import GroveJob
 from grove.infrastructure.server import Server
 from grove.infrastructure.tls import dns_credentials
 from grove.naming import rezone
@@ -175,7 +176,7 @@ class NamedHost(Server):
 
 	@frappe.whitelist()
 	def resize_options(self):
-		"""What a Server Resize form shows: this box's type, and the types it can move to — no GPUs
+		"""What the Resize Server prompt shows: this box's type, and the types it can move to — no GPUs
 		(a gateway or store has no use for one). The list is cached six hours: 400-odd types over
 		several pages, changing slower than a form opens. The insert check still has the last word."""
 		machine = frappe.get_doc("Machine", self.machine)
@@ -202,12 +203,10 @@ class NamedHost(Server):
 
 	@frappe.whitelist()
 	def resize(self, instance_type: str):
-		"""Button: a Server Resize for this box, ready to Start from its form. Gateway Server and
-		Gateway Store."""
-		from grove.infrastructure.doctype.server_resize.server_resize import ServerResize
-
-		name = ServerResize.create(self, instance_type)
-		frappe.msgprint(f"Server Resize {name} is ready — Start it there.", alert=True)
+		"""Button: a Server Resize for this box, a Grove Job ready to Start from its form. Gateway
+		Server and Gateway Store."""
+		name = GroveJob.create(self, "Server Resize", instance_type=instance_type)
+		frappe.msgprint(f"Grove Job {name} is ready — Start it there.", alert=True)
 		return name
 
 	@frappe.whitelist()

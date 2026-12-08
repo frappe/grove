@@ -5,78 +5,60 @@ import time
 
 import frappe
 import requests
-from frappe.model.document import Document
-from frappe.utils import now_datetime
 
-from grove import failure
 from grove.infrastructure.cloud_provider import reconcile
 from grove.infrastructure.cloud_provider.base import CloudClientError
 from grove.infrastructure.doctype.gateway_store.gateway_store import gateways_on
-from grove.infrastructure.runner import Status, StepHandler
+from grove.infrastructure.doctype.grove_job.grove_job import GroveJob
+from grove.infrastructure.runner import Status
 
 # Polls of 5 s: a gateway in maintenance gets this long to finish what it had, and a started box to answer.
 DRAIN_ATTEMPTS = 60
 ANSWER_ATTEMPTS = 60
 
 
-class ServerResize(StepHandler, Document):
+class ServerResizeJob(GroveJob):
 	"""Moves a Gateway Server or Gateway Store onto another instance type: drain, stop, change the
-	type at the provider, start, put the server back — one step per background job. A failed step
-	starts the box again on whatever type it has and lifts the maintenance this resize set."""
+	type at the provider, start, put the server back. Runs once: a failed step starts the box
+	again on whatever type it has and lifts the maintenance this resize set.
 
-	# begin: auto-generated types
-	# This code is auto-generated. Do not modify anything in this block.
+	Reference: the server. Arguments: `instance_type` to move to, and `machine` and
+	`from_instance_type` noted at the insert."""
 
-	from typing import TYPE_CHECKING
+	intro = (
+		"Start stops the box for a few minutes — a gateway drains first, a store puts its gateways in "
+		"maintenance."
+	)
 
-	if TYPE_CHECKING:
-		from frappe.types import DF
+	@property
+	def start_message(self):
+		return f"Resize {self.server} from {self.arguments_dict.from_instance_type} to {self.instance_type}?"
 
-		from grove.infrastructure.doctype.server_resize_step.server_resize_step import ServerResizeStep
+	@property
+	def server_type(self):
+		return self.reference_doctype
 
-		ended_at: DF.Datetime | None
-		error: DF.Code | None
-		from_instance_type: DF.Data | None
-		instance_type: DF.Data
-		machine: DF.Link | None
-		server: DF.DynamicLink
-		server_type: DF.Literal["Gateway Server", "Gateway Store"]
-		started_at: DF.Datetime | None
-		status: DF.Literal["Pending", "Running", "Success", "Failure"]
-		steps: DF.Table[ServerResizeStep]
-	# end: auto-generated types
+	@property
+	def server(self):
+		return self.reference_name
 
-	@classmethod
-	def create(cls, server, instance_type):
-		"""A resize of `server`, Pending — its Resize Server button. Start runs it. → the doc name."""
-		return (
-			frappe.get_doc(
-				{
-					"doctype": "Server Resize",
-					"server_type": server.doctype,
-					"server": server.name,
-					"instance_type": instance_type,
-				}
-			)
-			.insert()
-			.name
-		)
+	@property
+	def machine(self):
+		return self.arguments_dict.machine
 
-	def before_insert(self):
-		"""Everything checkable before the box is touched, then the rows."""
-		server = self.server_doc
+	@property
+	def instance_type(self):
+		return self.arguments_dict.instance_type
+
+	def prepare(self):
+		"""Everything checkable before the box is touched."""
+		server = self.reference_doc
 		if server.status == "Terminated":
 			frappe.throw(f"{self.server} is Terminated — its box is gone.")
-		running = frappe.db.get_value(
-			self.doctype, {"server": self.server, "status": ("in", (Status.Pending, Status.Running))}
-		)
-		if running:
-			frappe.throw(f"Server Resize {running} is still running on {self.server}.")
 		machine = frappe.get_doc("Machine", server.machine)
 		self.check_machine(machine)
 		self.check_instance_type(machine, server)
-		self.machine, self.from_instance_type = machine.name, machine.instance_type
-		self.set("steps", self.get_rows(server))
+		self.set_arguments(machine=machine.name, from_instance_type=machine.instance_type)
 
 	def check_machine(self, machine):
 		machine.require_instance()
@@ -105,8 +87,8 @@ class ServerResize(StepHandler, Document):
 				f"{info['memory_mb']} MB — lower its Memory Limit first."
 			)
 
-	def get_rows(self, server):
-		"""A gateway drains itself — its rows name no gateway, the doc's `server` is the one. A
+	def get_rows(self):
+		"""A gateway drains itself — its rows name no gateway, the job's reference is the one. A
 		store drains every gateway on it, one row each naming its gateway, since each is its own
 		play."""
 		machine = [
@@ -128,7 +110,7 @@ class ServerResize(StepHandler, Document):
 					self.leave_maintenance,
 				]
 			)
-		gateways = gateways_on(server.name)
+		gateways = gateways_on(self.server)
 		return [
 			*self.gateway_rows(gateways, self.enter_maintenance),
 			*self.gateway_rows(gateways, self.wait_for_drain),
@@ -139,31 +121,15 @@ class ServerResize(StepHandler, Document):
 	def gateway_rows(self, gateways, method):
 		"""A store's rows for `method`, one per gateway, each naming its own."""
 		return [
-			{**row, "server": gateway, "step_name": f"{row['step_name']} on {gateway}"}
+			{
+				**row,
+				"server_type": "Gateway Server",
+				"server": gateway,
+				"step_name": f"{row['step_name']} on {gateway}",
+			}
 			for gateway in gateways
 			for row in self.get_steps([method])
 		]
-
-	@frappe.whitelist()
-	def start(self):
-		"""Button: run the steps, one job each. Pending only — a resize runs once."""
-		if self.status != Status.Pending:
-			frappe.throw(f"{self.name} is {self.status} — only a Pending resize starts.")
-		self.db_set({"status": Status.Running, "started_at": now_datetime()})
-		frappe.enqueue_doc(
-			self.doctype,
-			self.name,
-			"_execute_steps",
-			steps=self.steps,
-			commit=True,
-			queue="long",
-			timeout=18000,
-			enqueue_after_commit=True,
-		)
-
-	@property
-	def server_doc(self):
-		return frappe.get_doc(self.server_type, self.server)
 
 	@property
 	def machine_doc(self):
@@ -177,9 +143,6 @@ class ServerResize(StepHandler, Document):
 	def gateway(self, step):
 		return frappe.get_doc("Gateway Server", self.gateway_name(step))
 
-	def play_reference(self):
-		return {"reference_doctype": self.doctype, "reference_docname": self.name}
-
 	def enter_maintenance(self, step):
 		"""Enter maintenance"""
 		gateway = self.gateway(step)
@@ -188,7 +151,7 @@ class ServerResize(StepHandler, Document):
 			step.status = Status.Skipped
 		else:
 			gateway.db_set("is_in_maintenance", 1)
-			play_name, _rc = gateway.apply_config(**self.play_reference())
+			play_name, _rc = gateway.apply_config(**self.play_reference)
 			step.job_type = "Ansible Play"
 			step.job = play_name
 			step.status = Status.Success
@@ -209,11 +172,11 @@ class ServerResize(StepHandler, Document):
 
 	def stop_pathway(self, step):
 		"""Stop pathway"""
-		self.handle_ansible_play(step, self.server_doc, "stop.yml")
+		self.handle_ansible_play(step, self.reference_doc, "stop.yml")
 
 	def stop_redis(self, step):
 		"""Stop redis"""
-		self.handle_ansible_play(step, self.server_doc, "stop.yml")
+		self.handle_ansible_play(step, self.reference_doc, "stop.yml")
 
 	def stop_machine(self, step):
 		"""Stop machine"""
@@ -247,7 +210,7 @@ class ServerResize(StepHandler, Document):
 		"""The server back to Active on the Machine's addresses: the save refetches them, DNS and
 		the health check follow, and a moved public IP goes into the security groups now rather
 		than at the next tick."""
-		server = self.server_doc
+		server = self.reference_doc
 		before = server.public_ip
 		server.status = "Active"
 		server.save()
@@ -266,7 +229,7 @@ class ServerResize(StepHandler, Document):
 
 	def apply_memory_cap(self, step):
 		"""Apply memory cap"""
-		gateway = self.server_doc
+		gateway = self.reference_doc
 		self.handle_ansible_play(
 			step,
 			gateway,
@@ -276,7 +239,7 @@ class ServerResize(StepHandler, Document):
 
 	def check_redis(self, step):
 		"""Check redis"""
-		store = self.server_doc
+		store = self.reference_doc
 		self.handle_ansible_play(
 			step, store, "ping.yml", extravars={"redis_password": store.get_password("redis_password")}
 		)
@@ -307,37 +270,13 @@ class ServerResize(StepHandler, Document):
 	def lift_maintenance(self, gateway):
 		doc = frappe.get_doc("Gateway Server", gateway)
 		doc.db_set("is_in_maintenance", 0)
-		play_name, _rc = doc.apply_config(**self.play_reference())
+		play_name, _rc = doc.apply_config(**self.play_reference)
 		return play_name
 
-	def succeed(self, success_status=Status.Success):
-		self.ended_at = now_datetime()
-		super().succeed(success_status)
-
-	def fail(self, failure_status=Status.Failure):
-		self.ended_at = now_datetime()
-		super().fail(failure_status)
-
-	def handle_step_failure(self):
-		"""The traceback on the doc and in the Error Log, announced unless a failed play already was;
-		then the box is brought back and what this resize changed is undone."""
-		super().handle_step_failure()
-		frappe.log_error(
-			title=f"Server Resize {self.name} failed",
-			message=self.error,
-			reference_doctype=self.doctype,
-			reference_name=self.name,
-		)
-		failed = [row for row in self.steps if row.status == Status.Failure][-1]
-		if not failure.was_reported():
-			failure.report(self.doctype, self.name, f"Resize of {self.server} failed", failed.output)
-		# Committed first: recovery can raise, and the rollback must not take the failure record.
-		frappe.db.commit()
-		self.recover()
-
-	def recover(self):
-		"""The box first, then its doc, then the gateways this resize put in maintenance. Each on
-		its own: one that cannot be undone is written to `error`, not allowed to stop the next."""
+	def on_failure(self):
+		"""The box is brought back and what this resize changed is undone: the box first, then its
+		doc, then the gateways this resize put in maintenance. Each on its own: one that cannot be
+		undone is written to `error`, not allowed to stop the next."""
 		self.undo("starting the machine", self.restart_machine)
 		if frappe.db.get_value("Machine", self.machine, "status") == "Active":
 			self.undo("syncing the server", self.reactivate_server)

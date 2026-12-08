@@ -42,7 +42,7 @@ pathway's `/healthz` on :80. An ingress gets only its own name record.
 
 ## A Geography that moved: more than one endpoint
 
-A **Geography Endpoint Move** changes a Geography's zone and endpoint with the gateways live. The
+A **Geography Endpoint Move** (a Grove Job) changes a Geography's zone and endpoint with the gateways live. The
 endpoint it left stays a row in the Geography's **Endpoints** table, with the hosted zone it lives in, and keeps
 answering:
 

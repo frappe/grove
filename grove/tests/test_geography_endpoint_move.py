@@ -10,10 +10,9 @@ from unittest.mock import Mock, patch
 
 import frappe
 
-from grove.infrastructure.doctype.geography_endpoint_move import geography_endpoint_move as module
-from grove.infrastructure.doctype.geography_endpoint_move.geography_endpoint_move import (
-	GeographyEndpointMove,
-)
+from grove.infrastructure.doctype.grove_job import grove_job
+from grove.infrastructure.jobs import geography_endpoint_move as module
+from grove.infrastructure.jobs.geography_endpoint_move import GeographyEndpointMoveJob
 from grove.infrastructure.runner import Status
 from grove.tests.test_zone_move import HOST, OLD_HOST, OLD_ZONE, ZONE, fake_route53, route53
 
@@ -36,16 +35,23 @@ def row(method_name, status=Status.Pending, **fields):
 	)
 
 
-def move(**fields):
-	doc = GeographyEndpointMove.__new__(GeographyEndpointMove)
+def move(from_fleet_zone=OLD_ZONE, from_endpoint=OLD_HOST, fleet_zone=ZONE, endpoint=HOST, **fields):
+	"""A Grove Job of this type; the four names are its arguments."""
+	doc = GeographyEndpointMoveJob.__new__(GeographyEndpointMoveJob)
 	doc.__dict__.update(
-		doctype="Geography Endpoint Move",
+		doctype="Grove Job",
 		name="move-1",
-		geography="in",
-		from_fleet_zone=OLD_ZONE,
-		from_endpoint=OLD_HOST,
-		fleet_zone=ZONE,
-		endpoint=HOST,
+		job_type="Geography Endpoint Move",
+		reference_doctype="Geography",
+		reference_name="in",
+		arguments=frappe.as_json(
+			{
+				"from_fleet_zone": from_fleet_zone,
+				"from_endpoint": from_endpoint,
+				"fleet_zone": fleet_zone,
+				"endpoint": endpoint,
+			}
+		),
 		status=Status.Pending,
 		started_at=None,
 		ended_at=None,
@@ -97,7 +103,7 @@ def site(geo=None, servers=None, zones=(OLD_ZONE, ZONE), other_move=None, taken=
 		),
 		patch.object(frappe, "db", database),
 		patch.object(frappe, "enqueue_doc", side_effect=lambda *arguments, **job: queued.append(job)),
-		patch.object(module, "now_datetime", return_value="now"),
+		patch.object(grove_job, "now_datetime", return_value="now"),
 	):
 		yield queued
 
@@ -110,7 +116,7 @@ class TestMakingAMove(unittest.TestCase):
 	def insert(self, doc=None, **faked):
 		doc = doc or move(from_fleet_zone=None, from_endpoint=None)
 		with site(**faked):
-			GeographyEndpointMove.before_insert(doc)
+			GeographyEndpointMoveJob.before_insert(doc)
 		return doc
 
 	def test_where_it_moves_from_is_copied_off_the_geography(self):
@@ -151,7 +157,11 @@ class TestMakingAMove(unittest.TestCase):
 			"an endpoint deeper than the wildcard": {"doc": move(endpoint=f"api.eu.{ZONE}")},
 			"the endpoint it already has": {"geo": geography(OLD_ZONE, HOST)},
 			"another geography's endpoint": {"taken": True},
-			"another move not finished": {"other_move": ("move-0", Status.Failure)},
+			"another move not finished": {
+				"other_move": frappe._dict(
+					name="move-0", job_type="Geography Endpoint Move", status=Status.Failure
+				)
+			},
 			"a box mid-provision": {"geo": geography(unsettled=["gw1"])},
 			"a zone this account does not hold": {"zones": [OLD_ZONE]},
 		}
@@ -165,7 +175,7 @@ class TestStartingAndContinuing(unittest.TestCase):
 		"""A gateway added since the insert is moved too."""
 		doc = move(steps=[row("obtain_certificate")])
 		with site() as queued:
-			GeographyEndpointMove.start(doc)
+			GeographyEndpointMoveJob.start(doc)
 		self.assertEqual((doc.status, doc.started_at), (Status.Running, "now"))
 		self.assertEqual(len(doc.steps), 5)
 		[job] = queued
@@ -175,11 +185,11 @@ class TestStartingAndContinuing(unittest.TestCase):
 	def test_only_a_pending_move_starts(self):
 		for status in (Status.Running, Status.Success, Status.Failure):
 			with self.subTest(status), site(), self.assertRaises(frappe.ValidationError):
-				GeographyEndpointMove.start(move(status=status))
+				GeographyEndpointMoveJob.start(move(status=status))
 
 	def test_a_geography_that_changed_since_the_insert_is_not_started(self):
 		with site(geo=geography(ZONE, HOST)), self.assertRaises(frappe.ValidationError):
-			GeographyEndpointMove.start(move())
+			GeographyEndpointMoveJob.start(move())
 
 	def test_continue_runs_the_failed_step_again_and_keeps_what_passed(self):
 		steps = [
@@ -189,7 +199,7 @@ class TestStartingAndContinuing(unittest.TestCase):
 		]
 		doc = move(status=Status.Failure, steps=steps, error="traceback", ended_at="then")
 		with site() as queued:
-			GeographyEndpointMove.resume(doc)
+			GeographyEndpointMoveJob.resume(doc)
 		self.assertEqual([step.status for step in steps], [Status.Success, Status.Pending, Status.Pending])
 		self.assertEqual(
 			(doc.status, doc.error, doc.ended_at, steps[1].output), (Status.Running, None, None, None)
@@ -199,14 +209,14 @@ class TestStartingAndContinuing(unittest.TestCase):
 	def test_only_a_failed_move_continues(self):
 		for status in (Status.Pending, Status.Running, Status.Success):
 			with self.subTest(status), site(), self.assertRaises(frappe.ValidationError):
-				GeographyEndpointMove.resume(move(status=status))
+				GeographyEndpointMoveJob.resume(move(status=status))
 
 
 class TestTheStepsOnTheGeography(unittest.TestCase):
 	def test_the_certificate_lists_the_new_names_and_every_endpoint_kept(self):
 		asked, step = [], row("obtain_certificate")
 		with site(), patch.object(module.tls, "obtain_certificate", side_effect=lambda *a: asked.append(a)):
-			GeographyEndpointMove.obtain_certificate(move(), step)
+			GeographyEndpointMoveJob.obtain_certificate(move(), step)
 		self.assertEqual(asked, [("in", ZONE, [ZONE, f"*.{ZONE}", OLD_HOST])])
 		self.assertEqual(step.status, Status.Success)
 
@@ -214,7 +224,7 @@ class TestTheStepsOnTheGeography(unittest.TestCase):
 		geo, step = geography(), row("obtain_certificate")
 		refused = patch.object(module.tls, "obtain_certificate", side_effect=RuntimeError("certbot exited 1"))
 		with site(geo=geo), refused, self.assertRaises(RuntimeError):
-			GeographyEndpointMove.obtain_certificate(move(), step)
+			GeographyEndpointMoveJob.obtain_certificate(move(), step)
 		geo.set_names.assert_not_called()
 		self.assertEqual(step.status, Status.Pending)
 
@@ -224,7 +234,7 @@ class TestTheStepsOnTheGeography(unittest.TestCase):
 			site(geo=geo),
 			patch.object(module.tls, "store_certificate", side_effect=lambda *a: stored.append(a)),
 		):
-			GeographyEndpointMove.switch_geography(move(), step)
+			GeographyEndpointMoveJob.switch_geography(move(), step)
 		return stored, step
 
 	def test_the_geography_takes_the_names_and_the_certificate_is_stored_on_it(self):
@@ -262,7 +272,7 @@ class TestMovingABox(unittest.TestCase):
 		step = row("move_server", server_type="Gateway Server", server=f"{name}.{OLD_ZONE}")
 		with site(servers={step.server: box}):
 			try:
-				GeographyEndpointMove.move_server(move(), step)
+				GeographyEndpointMoveJob.move_server(move(), step)
 			finally:
 				self.step = step
 		return step
@@ -270,7 +280,7 @@ class TestMovingABox(unittest.TestCase):
 	def test_it_is_renamed_then_moved_off_the_zone_this_move_started_from(self):
 		box = server("gw1", play_name="play-1")
 		step = self.run_step(box)
-		reference = {"reference_doctype": "Geography Endpoint Move", "reference_docname": "move-1"}
+		reference = {"reference_doctype": "Grove Job", "reference_docname": "move-1"}
 		self.assertEqual(box.calls, [("rename_to_zone", OLD_ZONE), ("move_records", OLD_ZONE, reference)])
 		self.assertEqual((step.status, step.server), (Status.Success, f"gw1.{ZONE}"))
 		self.assertEqual((step.job_type, step.job), ("Ansible Play", "play-1"))
@@ -296,13 +306,13 @@ class TestRunningTheSteps(unittest.TestCase):
 	def execute(self, doc, certbot=None):
 		with (
 			site() as queued,
-			patch.object(module, "failure") as failure,
+			patch.object(grove_job, "failure") as failure,
 			patch.object(frappe, "log_error"),
 			patch.object(frappe, "get_traceback", return_value="traceback"),
 			patch.multiple(module.tls, obtain_certificate=certbot),
 		):
 			failure.was_reported.return_value = False
-			GeographyEndpointMove._execute_steps(doc, doc.steps, commit=True)
+			GeographyEndpointMoveJob._execute_steps(doc, doc.steps, commit=True)
 		return queued, failure
 
 	def test_a_step_that_passes_queues_the_next_job(self):
@@ -318,7 +328,7 @@ class TestRunningTheSteps(unittest.TestCase):
 		self.assertEqual((doc.steps[0].status, doc.steps[0].output), (Status.Failure, "certbot exited 1"))
 		self.assertEqual(queued, [])
 		failure.report.assert_called_once_with(
-			"Geography Endpoint Move", "move-1", "Move of in failed", "certbot exited 1"
+			"Grove Job", "move-1", "Geography Endpoint Move of in failed", "certbot exited 1"
 		)
 
 	def test_with_no_step_left_the_move_is_done(self):
@@ -336,7 +346,7 @@ class TestDeletingAMove(unittest.TestCase):
 			status=status, steps=[row("obtain_certificate", Status.Success), row("switch_geography", switch)]
 		)
 		with patch("frappe.throw", side_effect=frappe.ValidationError):
-			GeographyEndpointMove.on_trash(doc)
+			GeographyEndpointMoveJob.on_trash(doc)
 
 	def test_a_move_that_changed_nothing_or_finished_can_go(self):
 		for status, switch in (

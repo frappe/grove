@@ -10,10 +10,43 @@ frappe.ui.form.on("Geography", {
 			});
 		}
 		if (frm.doc.fleet_zone && frm.doc.endpoint) {
-			frm.add_custom_button(__("Move Endpoint"), () =>
-				frappe.new_doc("Geography Endpoint Move", { geography: frm.doc.name })
-			);
+			frm.add_custom_button(__("Move Endpoint"), () => frm.events.move_endpoint(frm));
 		}
+	},
+
+	// Asks for the new names, then opens the Geography Endpoint Move (a Grove Job) made for them,
+	// where Start runs it.
+	move_endpoint(frm) {
+		frappe.prompt(
+			[
+				{
+					fieldname: "fleet_zone",
+					fieldtype: "Data",
+					label: __("Fleet Zone"),
+					reqd: 1,
+					default: frm.doc.fleet_zone,
+					description: __(
+						"A public Route53 hosted zone in the DNS Provider's account, delegated before Start."
+					),
+				},
+				{
+					fieldname: "endpoint",
+					fieldtype: "Data",
+					label: __("Endpoint"),
+					reqd: 1,
+					description: __(
+						"The zone itself or one label under it. {0} keeps answering until its row is removed.",
+						[frm.doc.endpoint]
+					),
+				},
+			],
+			async (values) => {
+				const { message } = await frm.call("move_endpoint", values);
+				frappe.set_route("Form", "Grove Job", message);
+			},
+			__("Move {0}", [frm.doc.name]),
+			__("Create")
+		);
 	},
 });
 

@@ -7,6 +7,7 @@ from frappe.model.document import Document
 from grove import failure
 from grove.infrastructure import tls
 from grove.infrastructure.cloud_provider.dns import NO_ZONE, Route53Client, Route53Error, gateway_row
+from grove.infrastructure.doctype.grove_job.grove_job import GroveJob
 from grove.utils import is_hostname
 
 
@@ -96,27 +97,42 @@ class Geography(Document):
 				"Geography Endpoint Move."
 			)
 
+	def get_move(self, *statuses):
+		"""This geography's Geography Endpoint Move, a Grove Job, in one of `statuses`: at most one
+		is unfinished at a time. → its name and arguments, or None."""
+		return frappe.db.get_value(
+			"Grove Job",
+			{
+				"job_type": "Geography Endpoint Move",
+				"reference_doctype": self.doctype,
+				"reference_name": self.name,
+				"status": ("in", statuses),
+			},
+			["name", "arguments"],
+			as_dict=True,
+		)
+
 	@property
 	def is_being_moved(self):
 		"""Whether a running Geography Endpoint Move names the zone and endpoint this doc now has."""
-		return bool(
-			frappe.db.exists(
-				"Geography Endpoint Move",
-				{
-					"geography": self.name,
-					"status": "Running",
-					"fleet_zone": self.fleet_zone,
-					"endpoint": self.endpoint,
-				},
-			)
-		)
+		move = self.get_move("Running")
+		if not move:
+			return False
+		names = frappe.parse_json(move.arguments)
+		return (names.fleet_zone, names.endpoint) == (self.fleet_zone, self.endpoint)
 
 	@property
 	def unfinished_move(self):
 		"""The Geography Endpoint Move that has started on this geography and not finished, if any."""
-		return frappe.db.get_value(
-			"Geography Endpoint Move", {"geography": self.name, "status": ("in", ("Running", "Failure"))}
-		)
+		move = self.get_move("Running", "Failure")
+		return move.name if move else None
+
+	@frappe.whitelist()
+	def move_endpoint(self, fleet_zone: str, endpoint: str):
+		"""Button: a Geography Endpoint Move for this geography, ready to Start from its form."""
+		name = GroveJob.create(self, "Geography Endpoint Move", fleet_zone=fleet_zone, endpoint=endpoint)
+		frappe.msgprint(f"Grove Job {name} is ready — Start it there.", alert=True)
+		return name
 
 	def set_primary_row(self):
 		"""Endpoint owns which row is the primary: the row equal to it is the only one ticked, and
@@ -228,7 +244,7 @@ class Geography(Document):
 			frappe.throw(f"{endpoint} is the primary — move to another endpoint first.")
 		if move := self.unfinished_move:
 			# A reissue now would push a certificate without the names the unmoved boxes are dialled at.
-			frappe.throw(f"Geography Endpoint Move {move} is unfinished — finish it first.")
+			frappe.throw(f"Geography Endpoint Move {move} (a Grove Job) is unfinished — finish it first.")
 		return row
 
 	@failure.reports_failure()
