@@ -46,7 +46,14 @@ class TestUsagePage(IntegrationTestCase):
 			.name
 		)
 		cls.team = (
-			frappe.get_doc({"doctype": "Grove Team", "__newname": "_T-usage-team", "tier": cls.tier})
+			frappe.get_doc(
+				{
+					"doctype": "Grove Team",
+					"__newname": "_T-usage-team",
+					"tier": cls.tier,
+					"can_use_api_platform": 1,
+				}
+			)
 			.insert(ignore_permissions=True)
 			.name
 		)
@@ -188,7 +195,12 @@ class TestUsagePage(IntegrationTestCase):
 	def test_a_total_teams_key_is_read_against_what_it_spent_since_the_mint(self):
 		trial = (
 			frappe.get_doc(
-				{"doctype": "Grove Team", "__newname": "_T-usage-total", "key_cap_window": "Total"}
+				{
+					"doctype": "Grove Team",
+					"__newname": "_T-usage-total",
+					"key_cap_window": "Total",
+					"can_use_api_platform": 1,
+				}
 			)
 			.insert(ignore_permissions=True)
 			.name
@@ -258,7 +270,7 @@ class TestUsagePage(IntegrationTestCase):
 
 	def test_a_handed_over_key_stays_findable_under_the_team_it_left(self):
 		trial, customer = (
-			frappe.get_doc({"doctype": "Grove Team", "__newname": name, **fields})
+			frappe.get_doc({"doctype": "Grove Team", "__newname": name, "can_use_api_platform": 1, **fields})
 			.insert(ignore_permissions=True)
 			.name
 			for name, fields in (

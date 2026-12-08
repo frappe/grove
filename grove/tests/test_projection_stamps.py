@@ -25,13 +25,16 @@ def gateway(name):
 class TestDirtyBuckets(unittest.TestCase):
 	"""Which key buckets a tick rebuilds: a saved key's own, a saved team's every live key's."""
 
-	def dirty(self, keys=(), teams=(), team_keys=()):
+	def dirty(self, keys=(), teams=(), team_keys=(), pooled=()):
+		"""`keys` and `team_keys` are API keys' hashes, `pooled` the saved Subscription keys'."""
 		self.asked = []
 
 		def get_all(doctype, filters=None, pluck=None, **kwargs):
 			self.asked.append((doctype, filters))
 			if doctype == "Grove Team":
 				return list(teams)
+			if doctype == "Grove Subscription Key":
+				return [] if "team" in filters else list(pooled)
 			return list(team_keys) if "team" in filters else list(keys)
 
 		with unittest.mock.patch.object(frappe, "get_all", side_effect=get_all):
@@ -40,14 +43,17 @@ class TestDirtyBuckets(unittest.TestCase):
 	def test_a_saved_key_dirties_its_bucket_revoked_or_not(self):
 		self.assertEqual(self.dirty(keys=["aa"]), {AA})
 		self.assertEqual(self.asked[0], ("Grove API Key", {"modified": (">", STAMP)}))
+		self.assertEqual(self.dirty(pooled=["bb"]), {BB})
+		self.assertEqual(self.asked[1], ("Grove Subscription Key", {"modified": (">", STAMP)}))
 
 	def test_a_saved_team_dirties_its_live_keys_buckets(self):
 		self.assertEqual(self.dirty(teams=["T-1"], team_keys=["aa", "bb"]), {AA, BB})
-		self.assertEqual(self.asked[-1], ("Grove API Key", {"team": ("in", ["T-1"]), "status": "active"}))
+		live = {"team": ("in", ["T-1"]), "status": "active"}
+		self.assertEqual(self.asked[-2:], [("Grove API Key", live), ("Grove Subscription Key", live)])
 
 	def test_a_quiet_minute_dirties_nothing_and_asks_no_team_for_its_keys(self):
 		self.assertEqual(self.dirty(), set())
-		self.assertEqual(len(self.asked), 2)
+		self.assertEqual(len(self.asked), 3)
 
 	def test_a_key_with_no_hash_has_no_bucket(self):
 		self.assertEqual(self.dirty(keys=[None]), set())
@@ -92,7 +98,7 @@ class TestBucketNames(unittest.TestCase):
 			frappe._dict(name="K2", key_hash="bb"),
 			frappe._dict(name="K3", key_hash=None),
 		]
-		with unittest.mock.patch.object(frappe, "get_all", return_value=rows) as get_all:
+		with unittest.mock.patch.object(frappe, "get_all", side_effect=[rows[1:], rows[:1]]) as get_all:
 			names = snapshot.bucket_names({AA})
 		self.assertEqual(names, ["K1"])
 		self.assertEqual(get_all.call_args.kwargs["filters"], {"status": "active"})

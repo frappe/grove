@@ -10,7 +10,6 @@ from frappe.model.naming import make_autoname
 
 from grove.billing.doctype.cost_discrepancy.cost_discrepancy import record
 from grove.billing.pricing import NANO, forget_figures, lock_team
-from grove.grove.doctype.grove_api_key.grove_api_key import start_expiry
 from grove.utils import utc_today
 
 DEAD = "dead:"
@@ -22,6 +21,7 @@ FIELDS = (
 	"owner",
 	"modified_by",
 	"api_key",
+	"subscription_key",
 	"team",
 	"day",
 	"gateway_store",
@@ -46,20 +46,23 @@ class Reconciler:
 		self.landed = landed
 
 	def team(self, team, parsed_by_key):
-		"""`parsed_by_key`: {API key: parsed hash} for `team`'s keys in this drain on this day. A key this
+		"""`parsed_by_key`: {key: parsed hash} for `team`'s keys in this drain on this day. A key this
 		drain already landed for the day is skipped, so a re-sent drain bills nothing twice. The rows
 		go in as one statement however many keys: a store's hourly drain is a lakh of them."""
 		lock_team(team)
+		pooled = set(
+			frappe.get_all(
+				"Grove Subscription Key", filters={"name": ("in", list(parsed_by_key))}, pluck="name"
+			)
+		)
 		rows = [
-			self.row(team, prefix, self.priced(drain.pricings), drain.requests)
+			self.row(team, prefix, self.priced(drain.pricings), drain.requests, prefix in pooled)
 			for prefix, drain in parsed_by_key.items()
 			if not self.has_landed(prefix)
 		]
 		frappe.db.bulk_insert("Usage Record", FIELDS, [[row[field] for field in FIELDS] for row in rows])
-		if rows:
-			start_expiry([row.api_key for row in rows])
-			if frappe.db.get_value("Grove Team", team, "awaiting_first_request"):
-				frappe.db.set_value("Grove Team", team, "awaiting_first_request", 0, update_modified=False)
+		if rows and frappe.db.get_value("Grove Team", team, "awaiting_first_request"):
+			frappe.db.set_value("Grove Team", team, "awaiting_first_request", 0, update_modified=False)
 		for row in rows:
 			self.audit(row)
 		forget_figures(team)
@@ -67,9 +70,9 @@ class Reconciler:
 	def has_landed(self, prefix):
 		return (self.drain_id, prefix, str(self.day)) in self.landed
 
-	def row(self, team, prefix, entries, requests):
-		"""A record as the table takes it, named and stamped as the ORM would have; `entries` ride
-		along for `bill` and `audit`."""
+	def row(self, team, prefix, entries, requests, is_pooled=False):
+		"""A record as the table takes it, named and stamped as the ORM would have, the key under
+		the field of the table that holds it; `entries` ride along for `bill` and `audit`."""
 		now = frappe.utils.now()
 		return frappe._dict(
 			name=make_autoname("hash", "Usage Record"),
@@ -77,7 +80,8 @@ class Reconciler:
 			modified=now,
 			owner=frappe.session.user,
 			modified_by=frappe.session.user,
-			api_key=prefix,
+			api_key=None if is_pooled else prefix,
+			subscription_key=prefix if is_pooled else None,
 			team=team,
 			day=self.day,
 			gateway_store=self.gateway_store,
@@ -131,9 +135,10 @@ class Reconciler:
 		"""The gateway undercharges by at most its truncation; anything else is a discrepancy for a
 		person to decide. A dead line's is decided here: the box charged none of it, so a live key's
 		counter is owed the whole price, sent by the next tick. A revoked key's counter is gone with
-		it: billed, owed nothing."""
+		it: billed, owed nothing. So is a Subscription key's: the pool takes no adjustment."""
 		if self.is_dead:
-			if frappe.db.get_value("Grove API Key", row.api_key, "status") != "active":
+			# ponytail: a pooled dead line never reaches its slice counter; a pool mirror in pathway's adjust script would carry it.
+			if not row.api_key or frappe.db.get_value("Grove API Key", row.api_key, "status") != "active":
 				return
 			for entry in row.entries:
 				self.discrepancy(row, entry, Decimal(0), entry["grove_cost"]).adjust_gateway()
@@ -148,6 +153,7 @@ class Reconciler:
 			usage_record=row.name,
 			team=row.team,
 			api_key=row.api_key,
+			subscription_key=row.subscription_key,
 			pricing=entry["pricing"],
 			gateway_store=self.gateway_store,
 			gateway_value=gateway,

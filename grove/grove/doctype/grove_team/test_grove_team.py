@@ -26,6 +26,7 @@ def team(name, **fields):
 		{
 			"doctype": "Grove Team",
 			"__newname": name,
+			"can_use_api_platform": 1,
 			**fields,
 		}
 	).insert()
@@ -111,6 +112,17 @@ class IntegrationTestGroveTeam(IntegrationTestCase):
 			doc.save()
 			expected = (10, 10) if name == "lower" else (0, 20)
 			self.assertEqual((doc.spend_limit_override, team_limits(doc.name).spend_limit), expected)
+
+	def test_the_api_platform_is_ticked_once_and_a_key_waits_for_it(self):
+		doc = frappe.get_doc({"doctype": "Grove Team", "__newname": "team-probe-platform"}).insert()
+		with self.assertRaisesRegex(frappe.ValidationError, "not on the API platform"):
+			frappe.get_doc({"doctype": "Grove API Key", "team": doc.name}).insert()
+		doc.can_use_api_platform = 1
+		doc.save()
+		frappe.get_doc({"doctype": "Grove API Key", "team": doc.name}).insert()
+		doc.can_use_api_platform = 0
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot be switched off"):
+			doc.save()
 
 	def test_suspend_keys_pushes_the_team_limited_until_resumed(self):
 		from grove.api import usage

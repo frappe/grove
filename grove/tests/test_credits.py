@@ -80,7 +80,12 @@ class CreditsCase(IntegrationTestCase):
 		if not frappe.db.exists("Tier", "credits-tier"):
 			frappe.get_doc({"doctype": "Tier", "__newname": "credits-tier", "spend_limit": 100}).insert()
 		doc = frappe.get_doc(
-			{"doctype": "Grove Team", "__newname": f"credits-{CreditsCase.counter}", "tier": "credits-tier"}
+			{
+				"doctype": "Grove Team",
+				"__newname": f"credits-{CreditsCase.counter}",
+				"tier": "credits-tier",
+				"can_use_api_platform": 1,
+			}
 		).insert(ignore_permissions=True)
 		return doc.name, self.key(doc.name, cap)
 

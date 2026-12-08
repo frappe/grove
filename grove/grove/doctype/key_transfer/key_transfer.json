@@ -6,6 +6,7 @@
  "engine": "InnoDB",
  "field_order": [
   "api_key",
+  "subscription_key",
   "from_title",
   "column_break_teams",
   "from_team",
@@ -21,6 +22,16 @@
    "options": "Grove API Key",
    "read_only": 1,
    "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "description": "Set when the key joined a plan's pool: the Subscription key that took its hash, the API key's own record staying revoked with its team.",
+   "fieldname": "subscription_key",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Subscription Key",
+   "options": "Grove Subscription Key",
+   "read_only": 1,
    "search_index": 1
   },
   {
@@ -60,7 +71,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-11-26 00:00:00",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Key Transfer",

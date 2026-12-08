@@ -31,6 +31,7 @@ class CostDiscrepancy(Document):
 		pricing: DF.Link | None
 		resolution: DF.Literal["", "Grove corrected", "Gateway corrected"]
 		resolved_on: DF.Datetime | None
+		subscription_key: DF.Link | None
 		team: DF.Link | None
 		usage_record: DF.Link | None
 	# end: auto-generated types
@@ -56,6 +57,7 @@ class CostDiscrepancy(Document):
 				"cost_discrepancy": self.name,
 				"team": self.team,
 				"api_key": self.api_key,
+				"subscription_key": self.subscription_key,
 				"day": utc_today(),
 				"cost": self.delta,
 				"usage": frappe.as_json([entry], indent=None),
@@ -74,6 +76,10 @@ class CostDiscrepancy(Document):
 		this for a dead line under whoever pulled, so the row is written past permissions."""
 		if not self.gateway_store:
 			frappe.throw("This drain names no store, so there is nothing to send the correction through.")
+		if self.subscription_key:
+			frappe.throw(
+				"A Subscription key spends its team's pool, which the gateway takes no correction for."
+			)
 		frappe.get_doc(
 			{
 				"doctype": "Gateway Spend Adjustment",

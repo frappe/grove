@@ -8,14 +8,19 @@
  "field_order": [
   "log_payloads",
   "tier",
-  "spend_limit_override",
-  "key_cap_window",
-  "cap_message",
   "column_break_head",
   "suspended",
   "suspended_at_grove",
   "last_reported_at",
   "awaiting_first_request",
+  "section_api_platform",
+  "can_use_api_platform",
+  "spend_limit_override",
+  "column_break_api_platform",
+  "key_cap_window",
+  "cap_message",
+  "section_subscription",
+  "allowance",
   "section_access",
   "model_groups",
   "column_break_access",
@@ -45,15 +50,6 @@
    "read_only_depends_on": "eval:!doc.__islocal"
   },
   {
-   "default": "0",
-   "depends_on": "eval:doc.key_cap_window != \"Total\"",
-   "description": "USD a month, raising the tier's Spend Limit for this team alone; one below the tier's is refused. 0 keeps the tier's. Set here only: the control client's sync leaves it as it is, and a tier limit above it, by a tier change or the tier's own edit, clears it. Lowering it stops no key; it refuses the next raise.",
-   "fieldname": "spend_limit_override",
-   "fieldtype": "Currency",
-   "label": "Spend Limit Override (USD / month)",
-   "precision": "9"
-  },
-  {
    "fieldname": "column_break_head",
    "fieldtype": "Column Break"
   },
@@ -64,6 +60,15 @@
    "fieldtype": "Check",
    "in_list_view": 1,
    "label": "Suspended",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "The suspension is Grove's own, from Suspend Keys here: Central's sync cannot lift it. Resume Keys clears both; Central puts Suspended back on its next sync if the invoice is still unpaid.",
+   "fieldname": "suspended_at_grove",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Suspended at Grove",
    "read_only": 1
   },
   {
@@ -82,6 +87,31 @@
    "read_only": 1
   },
   {
+   "fieldname": "section_api_platform",
+   "fieldtype": "Section Break",
+   "label": "API Platform"
+  },
+  {
+   "default": "0",
+   "description": "Lets this team hold API keys, each with a cap under the tier's Spend Limit. An operator ticks it, once: it cannot be switched off. A Subscription key asks for none.",
+   "fieldname": "can_use_api_platform",
+   "fieldtype": "Check",
+   "label": "Can Use API Platform"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.key_cap_window != \"Total\"",
+   "description": "USD a month, raising the tier's Spend Limit for this team alone; one below the tier's is refused. 0 keeps the tier's. Set here only: the control client's sync leaves it as it is, and a tier limit above it, by a tier change or the tier's own edit, clears it. Lowering it stops no key; it refuses the next raise.",
+   "fieldname": "spend_limit_override",
+   "fieldtype": "Currency",
+   "label": "Spend Limit Override (USD / month)",
+   "precision": "9"
+  },
+  {
+   "fieldname": "column_break_api_platform",
+   "fieldtype": "Column Break"
+  },
+  {
    "default": "Monthly",
    "description": "What each key's cap counts: this UTC month's spend, reset on the 1st, or everything since the key was minted. Stamped on every key of the team. Set when the team is made and fixed after: the gateway keeps a different counter per window, so a change would restart every key's count. Total is an operator's to pick here; a control client makes Monthly teams only. A Total team has no spend limit: its caps are for life, so the month binds nothing; the revokes bound it.",
    "fieldname": "key_cap_window",
@@ -97,13 +127,17 @@
    "label": "Cap Reached Message"
   },
   {
+   "fieldname": "section_subscription",
+   "fieldtype": "Section Break",
+   "label": "Subscription"
+  },
+  {
    "default": "0",
-   "description": "The suspension is Grove's own, from Suspend Keys here: Central's sync cannot lift it. Resume Keys clears both; Central puts Suspended back on its next sync if the invoice is still unpaid.",
-   "fieldname": "suspended_at_grove",
-   "fieldtype": "Check",
-   "in_list_view": 1,
-   "label": "Suspended at Grove",
-   "read_only": 1
+   "description": "The plan's monthly allowance in USD, the one pool every Subscription key of the team draws on. The gateway refuses them once a quarter of it is spent in a week of the UTC month (days 1-7, 8-14, 15-21, 22 to the end); what a week leaves is gone. 0 is no plan. The control client sets it.",
+   "fieldname": "allowance",
+   "fieldtype": "Currency",
+   "label": "Allowance (USD)",
+   "precision": "9"
   },
   {
    "description": "What this team's keys may call. A Model Group and a vendor model are one geography's, so each reaches only the team's keys in that geography; a model of ours reaches them everywhere. Deny wins over everything.",
@@ -142,20 +176,20 @@
    "label": "Rate Limits"
   },
   {
-   "depends_on": "eval:doc.limit_scope != \"Key\"",
-   "description": "A row here replaces the tier's row for the same model, metric and window. A value of 0 lifts that limit.",
-   "fieldname": "limits",
-   "fieldtype": "Table",
-   "label": "Limit Overrides",
-   "options": "Model Limit"
-  },
-  {
    "description": "Its tier's. The override table of that kind is the one shown.",
    "fieldname": "limit_scope",
    "fieldtype": "Data",
    "is_virtual": 1,
    "label": "Limits Count Per",
    "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.limit_scope != \"Key\"",
+   "description": "A row here replaces the tier's row for the same model, metric and window. A value of 0 lifts that limit.",
+   "fieldname": "limits",
+   "fieldtype": "Table",
+   "label": "Limit Overrides",
+   "options": "Model Limit"
   },
   {
    "depends_on": "eval:doc.limit_scope == \"Key\"",
@@ -188,7 +222,7 @@
    "link_fieldname": "team"
   }
  ],
- "modified": "2026-12-08 15:00:00.000000",
+ "modified": "2026-12-08 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Grove Team",

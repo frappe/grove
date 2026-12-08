@@ -6,7 +6,7 @@ from frappe.utils import flt
 
 from grove.access import limit_scopes, limits_in_force, team_limits
 from grove.api.control import for_control_clients
-from grove.api.keys import key_rows
+from grove.api.keys import PROFILES, key_rows
 from grove.api.teams import get_team
 from grove.utils import site_datetime, utc_timestamp, utc_today
 
@@ -25,9 +25,14 @@ def usage(
 	key_hash: str | None = None,
 	pulled_after: str | None = None,
 	pulled_until: str | None = None,
+	profile: str = "API",
 ):
+	"""The usage of `profile`'s keys: the API keys', which is what the bill reads, or the
+	Subscription keys', which the team's plan covers."""
 	from grove.billing.doctype.usage_record.usage_record import money_rows
 
+	if profile not in PROFILES:
+		frappe.throw(f"Unknown profile {profile!r}: one of {', '.join(PROFILES)}.")
 	# The records are summed in SQL, past the permission system: their read is checked here.
 	frappe.has_permission("Usage Record", "read", throw=True)
 	if isinstance(teams, str):
@@ -36,8 +41,8 @@ def usage(
 	known = frappe.get_list("Grove Team", {"name": ("in", teams)}, pluck="name")
 	api_key = None
 	if key_hash:
-		api_key = _key_of(key_hash, known)
-	table, params = money_rows({"team": known, "api_key": api_key}, **window)
+		api_key = _key_of(key_hash, known, PROFILES[profile])
+	table, params = money_rows({"team": known, "api_key": api_key}, **window, profile=profile)
 	rows, daily = [], []
 	if known:
 		rows = frappe.db.sql(
@@ -82,15 +87,39 @@ def figures(team: str):
 		team,
 		lambda: {
 			"spend": spend_of(team),
-			"keys": key_rows(
-				frappe.get_list(
-					"Grove API Key", filters={"team": team}, order_by="creation desc", pluck="name"
-				)
-			),
+			"keys": key_rows(frappe.get_list("Grove API Key", filters={"team": team}, pluck="name")),
+			"subscription": subscription_of(team),
 			"usage": usage([team], period="This Month"),
-			"awaiting_first_request": bool(frappe.db.get_value("Grove Team", team, "awaiting_first_request")),
+			**flags_of(team),
 		},
 	)
+
+
+def flags_of(team):
+	fields = ["awaiting_first_request", "can_use_api_platform"]
+	values = frappe.db.get_value("Grove Team", team, fields)
+	return {field: bool(value) for field, value in zip(fields, values, strict=True)}
+
+
+def subscription_of(team):
+	"""The team's plan and what its Subscription keys drew on it: this week's slice and the month,
+	off the records, so up to an hour behind the gateway's own count."""
+	from frappe.utils import get_first_day
+
+	from grove.billing.pricing import pool_spent, slice_ends, slice_of
+
+	today = utc_today()
+	allowance = flt(frappe.db.get_value("Grove Team", team, "allowance"), 9)
+	spent = pool_spent(team)
+	return {
+		"allowance": allowance,
+		"week_limit": flt(allowance / 4, 9),
+		"week_spent": flt(spent[slice_of(today)], 9),
+		"week_resets_at": f"{slice_ends(today)}T00:00:00Z",
+		"month_spent": flt(sum(spent.values()), 9),
+		"month_resets_at": f"{get_first_day(today, d_months=1)}T00:00:00Z",
+		"keys": key_rows(frappe.get_list("Grove Subscription Key", filters={"team": team}, pluck="name")),
+	}
 
 
 def spend_of(team):
@@ -176,10 +205,10 @@ def _totals_by_model(rows):
 	return sorted(per_model.values(), key=lambda totals: (-totals["cost"], -totals["requests"]))
 
 
-def _key_of(key_hash, teams):
+def _key_of(key_hash, teams, doctype):
 	name = None
 	if teams:
-		name = frappe.db.get_value("Grove API Key", {"key_hash": key_hash, "team": ("in", teams)})
+		name = frappe.db.get_value(doctype, {"key_hash": key_hash, "team": ("in", teams)})
 	if not name:
 		frappe.throw("No such API key for these teams.", frappe.DoesNotExistError)
 	return name

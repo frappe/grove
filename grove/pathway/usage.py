@@ -21,6 +21,7 @@ from frappe.utils import getdate
 
 from grove.billing.doctype.stuck_usage.stuck_usage import record_stuck, resolve_stuck
 from grove.billing.pricing import NANO, PriceBook
+from grove.keys import all_keys
 from grove.pathway.data_models import Drain, DrainAnswer
 from grove.pathway.reconcile import DEAD, Reconciler
 from grove.pathway.run import SyncRun, Target, error_text, gateway_units, in_turn
@@ -82,7 +83,7 @@ class Usage(SyncRun):
 def get_team_keys_and_units(team, gateways=None):
 	"""(the team's keys, the units holding them): the stores of the keys' geographies, unless
 	gateways are named or a key has none. No unit for a team with no key."""
-	keys = frappe.get_all("Grove API Key", filters={"team": team}, fields=["name", "key_hash", "geography"])
+	keys = all_keys(filters={"team": team}, fields=["name", "key_hash", "geography"])
 	if not keys:
 		return keys, []
 	geographies = {k.geography for k in keys}
@@ -148,9 +149,11 @@ def landed_pairs(drain_ids):
 	if not drain_ids:
 		return set()
 	rows = frappe.get_all(
-		"Usage Record", filters={"drain_id": ("in", sorted(drain_ids))}, fields=["drain_id", "api_key", "day"]
+		"Usage Record",
+		filters={"drain_id": ("in", sorted(drain_ids))},
+		fields=["drain_id", "api_key", "subscription_key", "day"],
 	)
-	return {(row.drain_id, row.api_key, str(row.day)) for row in rows}
+	return {(row.drain_id, row.api_key or row.subscription_key, str(row.day)) for row in rows}
 
 
 def acknowledge(gateway, acks, dead_acks):
@@ -219,13 +222,11 @@ def acknowledge_shares(drain, shares):
 
 
 def teams_of_keys(drains: DrainAnswer):
-	"""{key: its team}. A key Grove does not hold is absent."""
+	"""{key: its team}, of either key doctype. A key Grove does not hold is absent."""
 	prefixes = {prefix for keys in drains.values() for prefix in keys}
 	if not prefixes:
 		return {}
-	rows = frappe.get_all(
-		"Grove API Key", filters={"name": ("in", sorted(prefixes))}, fields=["name", "team"]
-	)
+	rows = all_keys(filters={"name": ("in", sorted(prefixes))}, fields=["name", "team"])
 	return {row.name: row.team for row in rows}
 
 
@@ -279,10 +280,10 @@ def parse_dead_line(line):
 	carries none. Raises when Grove cannot land it."""
 	accrual = json.loads(line["line"])
 	prefix, fields = accrual["prefix"], accrual["fields"]
-	team = frappe.db.get_value("Grove API Key", prefix, "team")
-	if not team:
-		raise ValueError(f"No Grove API Key {prefix!r}")
-	return team, prefix, (accrual.get("at") or "")[:10], fields
+	teams = all_keys(filters={"name": prefix}, pluck="team")
+	if not teams:
+		raise ValueError(f"No key {prefix!r}")
+	return teams[0], prefix, (accrual.get("at") or "")[:10], fields
 
 
 def keep_dead_line(line, gateway_store):

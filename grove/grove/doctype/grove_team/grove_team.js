@@ -2,6 +2,17 @@
 // For license information, please see license.txt
 
 frappe.ui.form.on("Grove Team", {
+	can_use_api_platform(frm) {
+		if (!frm.doc.can_use_api_platform) return;
+		frappe.confirm(
+			__(
+				"Switch the API platform on for this team? It can then hold API keys under its tier's spend limit, and this cannot be switched off."
+			),
+			null,
+			() => frm.set_value("can_use_api_platform", 0)
+		);
+	},
+
 	refresh(frm) {
 		if (frm.is_new()) return;
 		frm.add_custom_button(__("Usage page"), () =>

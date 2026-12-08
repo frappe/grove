@@ -7,7 +7,8 @@ from frappe.utils import add_days, cint
 
 from grove.utils import utc_today
 
-RECORD_COLUMNS = {"team": "r.team", "api_key": "r.api_key", "model": "u.model"}
+# Whose records a money read sums, by the key field they carry.
+PROFILES = {"API": "r.api_key", "Subscription": "r.subscription_key"}
 
 RETENTION_DAYS = 90
 # ponytail: chunked DELETEs, each its own transaction, so a day of a lakh keys never holds the table
@@ -24,7 +25,7 @@ class UsageRecord(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
-		api_key: DF.Link
+		api_key: DF.Link | None
 		cost: DF.Float
 		cost_discrepancy: DF.Link | None
 		day: DF.Date
@@ -32,6 +33,7 @@ class UsageRecord(Document):
 		gateway_cost: DF.Float
 		gateway_store: DF.Link | None
 		request_count: DF.Int
+		subscription_key: DF.Link | None
 		team: DF.Link | None
 		total_tokens: DF.Int
 		usage: DF.JSON | None
@@ -63,8 +65,15 @@ def on_doctype_update():
 	frappe.db.add_unique(
 		"Usage Record", ["drain_id", "api_key", "day"], constraint_name="unique_drain_key_day"
 	)
+	# A NULL never collides, so each key field needs its own.
+	frappe.db.add_unique(
+		"Usage Record",
+		["drain_id", "subscription_key", "day"],
+		constraint_name="unique_drain_subscription_key_day",
+	)
 	frappe.db.add_index("Usage Record", ["team", "day"])
 	frappe.db.add_index("Usage Record", ["api_key", "day"])
+	frappe.db.add_index("Usage Record", ["subscription_key", "day"])
 
 
 def tokens_expression(alias="u"):
@@ -73,28 +82,37 @@ def tokens_expression(alias="u"):
 	return " + ".join(f"{alias}.{counter}" for counter in CounterTable.load().whole) or "0"
 
 
-def money_rows(filters, from_date=None, to_date=None, since=None, until=None):
+def money_rows(filters, from_date=None, to_date=None, since=None, until=None, profile="API"):
 	"""The derived table `x` every money read sums over: one row per model entry of a record
 	(team, api_key, model, day, pulled_at, requests, tokens, cost). A Grove correction is a record
 	too — its delta alone, under its model key, on the day it was resolved — so it counts wherever
 	usage does. Narrowed by `filters` (a value or a list; None is skipped) and either a UTC day
-	range or a landing window (site-time datetimes, `until` exclusive). → (sql, params)."""
+	range or a landing window (site-time datetimes, `until` exclusive). `profile` says whose
+	records: the API keys', which is what the bill reads, the Subscription keys', which a plan
+	covers, or None for both; `api_key` is then the key of either kind. → (sql, params)."""
 	given = {field: value for field, value in filters.items() if value is not None}
-	where = [
-		f"{RECORD_COLUMNS[f]} {'in' if isinstance(v, list | tuple) else '='} %({f})s"
-		for f, v in given.items()
-	]
+	keys = [PROFILES[profile]] if profile else list(PROFILES.values())
+	columns = {"team": ["r.team"], "api_key": keys, "model": ["u.model"]}
+	where = [matches(columns[field], field, value) for field, value in given.items()]
+	if profile:
+		where.append(f"{keys[0]} is not null")
 	where.append(
 		"r.creation >= %(since)s and r.creation < %(until)s"
 		if since
 		else "r.day between %(from_date)s and %(to_date)s"
 	)
 	return (
-		f"""(select r.team, r.api_key, u.model, r.day, r.creation as pulled_at,
-		u.requests, {tokens_expression()} as tokens, u.grove_cost as cost
+		f"""(select r.team, coalesce(r.api_key, r.subscription_key) as api_key, u.model, r.day,
+		r.creation as pulled_at, u.requests, {tokens_expression()} as tokens, u.grove_cost as cost
 		from `tabUsage Record` r, {usage_table()} where {" and ".join(where)}) x""",
 		{**given, "from_date": from_date, "to_date": to_date, "since": since, "until": until},
 	)
+
+
+def matches(columns, field, value):
+	"""The condition that any of `columns` holds `field`'s value, or one of its list."""
+	operator = "in" if isinstance(value, list | tuple) else "="
+	return "(" + " or ".join(f"{column} {operator} %({field})s" for column in columns) + ")"
 
 
 def usage_table(record="r"):

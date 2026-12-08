@@ -86,6 +86,7 @@ class PullCase(IntegrationTestCase):
 				{
 					"doctype": "Grove Team",
 					"__newname": email,
+					"can_use_api_platform": 1,
 				}
 			)
 			.insert(ignore_permissions=True)
@@ -324,7 +325,7 @@ class TestDeadLines(PullCase):
 		error = frappe.db.get_value("Stuck Usage", {"dead_line": "r6"}, "last_error")
 		self.assertIn("JSONDecodeError", error)
 		error = frappe.db.get_value("Stuck Usage", {"dead_line": "r7"}, "last_error")
-		self.assertIn("No Grove API Key 'no-such-key'", error)
+		self.assertIn("No key 'no-such-key'", error)
 
 	def test_a_dead_line_row_is_resolved_by_hand(self):
 		self.pull({}, dead=[self.line("r4")])

@@ -7,6 +7,8 @@ from frappe.utils import flt
 
 from grove.access import LIMIT_TABLES, limit_scopes, tier_spend_limit, validate_limit_rows
 from grove.billing.pricing import forget_figures, usd
+from grove.infrastructure.doctype.geography.geography import default_geography
+from grove.keys import KEY_DOCTYPES
 
 
 class GroveTeam(Document):
@@ -29,7 +31,9 @@ class GroveTeam(Document):
 		from grove.grove.doctype.model_limit.model_limit import ModelLimit
 
 		allow: DF.TableMultiSelect[GroveModelRow]
+		allowance: DF.Currency
 		awaiting_first_request: DF.Check
+		can_use_api_platform: DF.Check
 		cap_message: DF.SmallText | None
 		deny: DF.TableMultiSelect[GroveModelRow]
 		key_cap_window: DF.Literal["Monthly", "Total"]
@@ -69,6 +73,8 @@ class GroveTeam(Document):
 		for table in LIMIT_TABLES.values():
 			validate_limit_rows(self.get(table))
 		self.validate_spend_limit_override()
+		self.validate_api_platform()
+		self.validate_allowance()
 
 	def validate_spend_limit_override(self):
 		"""It only raises the tier's limit: one set below it is refused, and a tier change past it
@@ -85,6 +91,25 @@ class GroveTeam(Document):
 		if self.has_value_changed("tier"):
 			self.spend_limit_override = 0
 
+	def validate_api_platform(self):
+		"""One-way in code: set-only-once would refuse the first tick on a team that exists."""
+		before = self.get_doc_before_save()
+		if before and before.can_use_api_platform and not self.can_use_api_platform:
+			frappe.throw("The API platform cannot be switched off for a team that has it.")
+
+	def validate_allowance(self):
+		"""Each Gateway Store counts its own pool, so two in the default geography would give a
+		team twice its plan."""
+		if flt(self.allowance) < 0:
+			frappe.throw("An allowance cannot be negative.")
+		if flt(self.allowance) <= 0 or not self.has_value_changed("allowance"):
+			return
+		stores = frappe.db.count("Gateway Store", {"geography": default_geography(), "status": "Active"})
+		if stores != 1:
+			frappe.throw(
+				f"A plan needs exactly one active Gateway Store in the default geography, which has {stores}."
+			)
+
 	def on_update(self):
 		forget_figures(self.name)
 
@@ -97,9 +122,10 @@ class GroveTeam(Document):
 		self.save()
 
 	def revoke_keys(self):
-		names = frappe.get_list(
-			"Grove API Key", filters={"team": self.name, "status": "active"}, pluck="name"
-		)
-		for name in names:
-			frappe.get_doc("Grove API Key", name).revoke()
+		names = []
+		for doctype in KEY_DOCTYPES:
+			held = frappe.get_list(doctype, filters={"team": self.name, "status": "active"}, pluck="name")
+			for name in held:
+				frappe.get_doc(doctype, name).revoke()
+			names += held
 		return names

@@ -8,6 +8,7 @@
   "usage_record",
   "team",
   "api_key",
+  "subscription_key",
   "pricing",
   "column_break_where",
   "gateway_store",
@@ -43,6 +44,13 @@
    "fieldtype": "Link",
    "label": "API Key",
    "options": "Grove API Key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "subscription_key",
+   "fieldtype": "Link",
+   "label": "Subscription Key",
+   "options": "Grove Subscription Key",
    "read_only": 1
   },
   {
@@ -131,7 +139,7 @@
    "link_fieldname": "cost_discrepancy"
   }
  ],
- "modified": "2026-11-13 12:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Billing",
  "name": "Cost Discrepancy",

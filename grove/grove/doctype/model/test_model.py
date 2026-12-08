@@ -81,7 +81,7 @@ class TestGranted(IntegrationTestCase):
 			frappe.get_doc({"doctype": "Model Group", "__newname": "probe-granted-group"}).insert().name
 		)
 		cls.team = (
-			frappe.get_doc({"doctype": "Grove Team", "__newname": "probe-granted"})
+			frappe.get_doc({"doctype": "Grove Team", "__newname": "probe-granted", "can_use_api_platform": 1})
 			.insert(ignore_permissions=True)
 			.name
 		)
