@@ -7,7 +7,7 @@ from decimal import Decimal
 import frappe
 
 from grove.billing.doctype.usage_record.usage_record import LANDING_WINDOW, team_clause, usage_table
-from grove.pathway.routes import utc_timestamp
+from grove.utils import utc_timestamp
 
 VERSION = 1
 MAXIMUM_BYTES = 8192

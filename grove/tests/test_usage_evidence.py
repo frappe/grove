@@ -17,7 +17,6 @@ from grove.billing.doctype.usage_record.usage_record import landing_window
 from grove.billing.pricing import CounterTable, PriceBook
 from grove.billing.usage_evidence import DayEvidence, fit, size
 from grove.billing.usage_report import CentralReply, ReportLine, UsageReport
-from grove.pathway import routes
 from grove.tests.test_usage_report import NOON, ReportCase
 from grove.utils import site_datetime
 
@@ -53,15 +52,15 @@ def entry(pricing, cost, requests=1, model="m1", **counters):
 
 def book(**rates_by_pricing):
 	"""A price book holding the site's counters and the given {pricing: {counter: rate}}."""
-	prices = PriceBook()
-	prices.counters = CounterTable.load()
-	prices.pricings = {
-		pricing: frappe._dict(
-			model_key="m1", rates={counter: Decimal(rate) for counter, rate in rates.items()}
-		)
-		for pricing, rates in rates_by_pricing.items()
-	}
-	return prices
+	return PriceBook(
+		CounterTable.load(),
+		{
+			pricing: frappe._dict(
+				model_key="m1", rates={counter: Decimal(rate) for counter, rate in rates.items()}
+			)
+			for pricing, rates in rates_by_pricing.items()
+		},
+	)
 
 
 def digest(names):
@@ -236,10 +235,9 @@ class TestTheLineCarriesItsEvidence(ReportCase):
 		self.assertEqual(line["evidence"]["tokens_in"], 5)
 
 	def test_the_evidence_adds_up_to_the_line_over_the_same_landing_window(self):
-		for module in (utils, routes):
-			patcher = unittest.mock.patch.object(module, "get_system_timezone", return_value="Asia/Kolkata")
-			patcher.start()
-			self.addCleanup(patcher.stop)
+		patcher = unittest.mock.patch.object(utils, "get_system_timezone", return_value="Asia/Kolkata")
+		patcher.start()
+		self.addCleanup(patcher.stop)
 		midnight = NOON.replace(hour=0)
 		record(self.team, midnight - timedelta(seconds=1), entry("p1", 7))
 		record(self.team, midnight, entry("p1", 1.25), day=DAY - timedelta(days=1))
