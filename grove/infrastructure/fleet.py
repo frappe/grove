@@ -138,15 +138,11 @@ class NamedHost(Server):
 
 	def move_records(self, former_zone, **play_reference):
 		"""The second half, once renamed: its records written under the new name, the box answering
-		there, its record under `former_zone` deleted, Vector re-rendered for the new labels. Safe
-		to repeat. → the play that deployed its certificate, if one ran."""
+		there, its record under `former_zone` deleted. Safe to repeat. Vector is the move's own
+		step, after every box. → the play that deployed its certificate, if one ran."""
 		self.sync_dns_records()
 		play_name = self.answer_at_hostname(**play_reference)
 		self.delete_former_record(former_zone)
-		# Committed before another worker looks the doc up by its new name.
-		frappe.db.commit()
-		if self.is_vector_setup:
-			self.queue_vector()
 		return play_name
 
 	def answer_at_hostname(self, **play_reference):

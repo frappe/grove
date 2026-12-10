@@ -64,7 +64,8 @@ answering:
   to the new name (gateways), one verified GET at the new name, then the box's A record in the old
   zone deleted as listed (`delete_records_at`). Gateways go first, so the new endpoint resolves
   seconds after the Geography starts handing it out; a caller that got it in the minute before the
-  first gateway holds the new certificate fails verification until it lands.
+  first gateway holds the new certificate fails verification until it lands. Vector is updated
+  afterwards, as the move's last rows, on each box whose name or Machine's name changed.
 - **Remove** on a row deletes that endpoint's A sets as listed, drops the row and reissues the
   certificate without the name. A hosted zone already deleted is tolerated there, since a name on the
   certificate that can no longer be proven fails every renewal.

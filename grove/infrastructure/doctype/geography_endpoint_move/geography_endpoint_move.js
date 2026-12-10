@@ -4,7 +4,7 @@ frappe.ui.form.on("Geography Endpoint Move", {
 		if (frm.doc.status === "Pending") {
 			frm.set_intro(
 				__(
-					"Start gets the certificate for the new names, switches the Geography, then moves each gateway and store. Pathway is not restarted, and {0} keeps answering until its row on the Geography is removed.",
+					"Start gets the certificate for the new names, switches the Geography, moves each gateway and store, then updates Vector on the ones it renamed. Pathway is not restarted, and {0} keeps answering until its row on the Geography is removed.",
 					[frm.doc.from_endpoint]
 				),
 				"orange"
