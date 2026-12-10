@@ -56,8 +56,9 @@ class Network(Document):
 
 	def validate(self):
 		"""The whole address plan is derived: an operator picks a provider and a region, Grove
-		carves the ranges out, and every field below is read-only on the form."""
-		if not self.cloud_provider:
+		carves the ranges out, and every field below is read-only on the form. Atlas has no VPC to
+		plan: its Network only groups the boxes that reach each other over the tenant's mesh."""
+		if not self.cloud_provider or self.provider_type == "atlas":
 			return
 		if not self.cidr_block:
 			self.cidr_block = self.next_available_cidr_block

@@ -251,6 +251,15 @@ class TestTheStorePortIsReconciledToo(unittest.TestCase):
 		self.assertEqual(calls, [("sg-store", 6379, ("10.3.0.0/16",))])
 
 
+class TestAnAtlasNetworkHasNoAddressPlan(unittest.TestCase):
+	def test_no_cidr_is_carved_for_a_provider_without_vpcs(self):
+		network = SimpleNamespace(
+			cloud_provider="atlas-blr", provider_type="atlas", cidr_block="", subnet_cidr_block=""
+		)
+		Network.validate(network)
+		self.assertEqual((network.cidr_block, network.subnet_cidr_block), ("", ""))
+
+
 class TestParseSecurityGroupIds(unittest.TestCase):
 	def test_splits_on_comma(self):
 		self.assertEqual(parse_security_group_ids("sg-abc,sg-def"), ["sg-abc", "sg-def"])

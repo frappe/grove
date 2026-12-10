@@ -5,13 +5,32 @@ Nothing here reads or writes a doctype except `reconcile.py`.
 
 | File | What it is |
 |---|---|
-| `base.py` | `CloudClient` — the contract, and `CloudClientError`. A `Cloud Provider` doc builds its own client (`client(region)`). |
+| `base.py` | `CloudClient` — the contract, `CloudClientError`, and `InstanceNotFound`, which every client raises for an instance its provider no longer has. A `Cloud Provider` doc builds its own client (`client(region)`). |
 | `aws.py` | `EC2Client`. |
+| `atlas.py` | `AtlasClient` — see below. |
 | `runpod.py` | `RunPodClient`. |
 | `dns.py` | `Route53Client`, and the two-tier record design. **Deliberately not a `CloudClient`** — see below. |
 | `provisioner.py` | Turning a doc's wishes into a running instance. A spawn retries only the provider's create call, up to the Pod's `provision_retries`, `SPAWN_RETRY_DELAY` apart; every lifecycle call leaves a `Pod Activity` row, and `fail()` writes the terminal one. A pod whose engine answers its health path but fails the warmup request is left `Loading` with a blank `engine_url` — a Pod's Broken, since the route table needs both — and a Failure doc says why. That is for the bring-up only: `reconcile.sync_all` re-decides on the health path alone, so the pod flips back to Running; the Failure doc is what survives. |
 | `schedule.py` | The hourly job: keeps each Pod inside its daily Up From / Down From window — one scheduled spawn per window (`scheduled_for` marks the day, so a spawn that gave up or a Stop pressed by hand holds), a terminate whenever a live pod is outside it. Jobs are de-duplicated per pod. |
 | `reconcile.py` | The `*/5` job: the provider owns whether an instance is up, so this closes the drift lifecycle jobs leave behind. |
+
+## Atlas
+
+`AtlasClient` talks to one Atlas site's tenant API (`{url}/api/atlas`, bearer token, `X-Tenant-ID`). A
+site is one region, so each Atlas region is its own `Cloud Provider` doc: URL, token (`api_key`) and
+tenant id. Atlas has no GPUs, so it hosts front boxes only.
+
+| AWS has | On Atlas |
+|---|---|
+| Instance types | A shape string in `instance_type`: `2vcpu-4gb`. Any CPU and memory is accepted; a resize is offered a fixed ladder. |
+| Security groups | The VM's own firewall, sent with the create call from `Machine.ingress_rules` (22, plus 80/443 on a Gateway or Ingress). Once the box runs, its tenant's `/64` is admitted whole — the counterpart of a VPC range. |
+| VPC and subnet | Nothing. A `Network` only groups the boxes; they reach each other over the tenant's mesh. `create_network` and the security-group calls raise. |
+| Private IPv4 | The mesh IPv6 address, kept in `private_ip`. Join it to a port with `net.host_port`, which adds the brackets. |
+| Elastic IP | Not built: both static-IP calls raise. An address stays with its VM until it is detached. |
+| AMI | An Atlas image id, typed on the Machine or its Network. |
+
+A public IPv4 is asked for on every box: Grove is outside the mesh and reaches a box over it. `running`
+at Atlas is not booted, so a box is ready once sshd answers on that address. DNS stays on Route53.
 
 ## Why Route53 is not a CloudClient
 

@@ -22,7 +22,7 @@ class Region(Document):
 		from frappe.types import DF
 
 		central_region: DF.Data | None
-		cloud_provider: DF.Literal["", "runpod", "aws"]
+		cloud_provider: DF.Literal["", "runpod", "aws", "atlas"]
 		datum_token: DF.Password | None
 		datum_token_expires_at: DF.Datetime | None
 		geography: DF.Link
