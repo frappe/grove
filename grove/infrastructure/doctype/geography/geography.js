@@ -54,9 +54,10 @@ frappe.ui.form.on("Geography Endpoint", {
 	remove_endpoint(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
 		frappe.confirm(
-			__("Remove {0}? Its DNS records are deleted and the certificate is reissued without it.", [
-				row.endpoint,
-			]),
+			__(
+				"Remove {0}? Its DNS records are deleted and the certificate is reissued without it.",
+				[row.endpoint]
+			),
 			() =>
 				frm
 					.call("remove_endpoint", { endpoint: row.endpoint })

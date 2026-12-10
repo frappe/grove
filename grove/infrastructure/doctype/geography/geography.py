@@ -227,12 +227,18 @@ class Geography(Document):
 		self.fleet_zone, self.endpoint = fleet_zone, endpoint
 		self.save()
 
-	@frappe.whitelist()
+	@frappe.whitelist(methods=["POST"])
 	def remove_endpoint(self, endpoint: str):
 		"""Row button: stop answering at an endpoint this geography moved off."""
 		self.get_removable_row(endpoint)
 		frappe.enqueue_doc(
-			self.doctype, self.name, "_remove_endpoint", queue="long", timeout=900, endpoint=endpoint
+			self.doctype,
+			self.name,
+			"_remove_endpoint",
+			queue="long",
+			timeout=900,
+			enqueue_after_commit=True,
+			endpoint=endpoint,
 		)
 		frappe.msgprint(f"Removing {endpoint} — this takes a minute.", alert=True)
 
@@ -260,7 +266,8 @@ class Geography(Document):
 				raise
 		self.remove(row)
 		self.save()
-		frappe.db.commit()
+		# Its records are gone: a failed reissue must not bring the row back.
+		frappe.db.commit()  # nosemgrep
 		tls.issue_fleet_certificate(self.name)
 
 
