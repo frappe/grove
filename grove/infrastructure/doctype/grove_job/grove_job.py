@@ -194,7 +194,7 @@ class GroveJob(StepHandler, Document):
 		if not failure.was_reported():
 			failure.report(self.doctype, self.name, title, failed.output)
 		# Committed first: on_failure can raise, and the rollback must not take the failure record.
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep
 		self.on_failure()
 
 	def on_trash(self):
