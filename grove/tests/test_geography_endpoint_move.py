@@ -83,13 +83,16 @@ def geography(fleet_zone=OLD_ZONE, endpoint=OLD_HOST, unsettled=(), boxes=BOXES)
 
 
 @contextmanager
-def site(geo=None, servers=None, zones=(OLD_ZONE, ZONE), other_move=None, taken=False):
-	"""Everything a move reads, faked. → the jobs it queued."""
+def site(geo=None, servers=None, zones=(OLD_ZONE, ZONE), other_move=None, taken=False, vector=None):
+	"""Everything a move reads, faked. `vector` is a box's (machine, is_vector_setup) where it is not
+	(its own name, 1). → the jobs it queued."""
 	geo, queued = geo or geography(), []
+
+	def get_value(doctype, name, *arguments, **keywords):
+		return other_move if doctype == "Grove Job" else (vector or {}).get(name, (name, 1))
+
 	database = SimpleNamespace(
-		exists=lambda doctype, filters: taken,
-		get_value=lambda *arguments, **keywords: other_move,
-		commit=lambda: None,
+		exists=lambda doctype, filters: taken, get_value=get_value, commit=lambda: None
 	)
 	boto, credentials = route53(fake_route53(zones=zones))
 	with (
@@ -143,6 +146,31 @@ class TestMakingAMove(unittest.TestCase):
 			[step.step_name for step in doc.steps],
 			["Obtain certificate", "Switch Geography", "Move gw1", "Move gw2", "Move store1"],
 		)
+
+	def test_vector_is_updated_last_and_only_on_a_box_the_move_renames(self):
+		"""Its labels carry the server's name and the Machine's; a box with neither changing, or with
+		no Vector, has nothing to update."""
+		named = {
+			"Gateway Server": ["gw1", "gw2", f"gw3.{OLD_ZONE}"],
+			"Gateway Store": [f"store1.{OLD_ZONE}", f"store2.{OLD_ZONE}"],
+		}
+		vector = {"gw2": (f"gw2-box.{OLD_ZONE}", 1), f"store2.{OLD_ZONE}": (f"store2.{OLD_ZONE}", 0)}
+		doc = self.insert(geo=geography(boxes=named), vector=vector)
+		self.assertEqual(
+			planned(doc)[-4:],
+			[
+				("move_server", "Gateway Store", f"store2.{OLD_ZONE}"),
+				("update_vector", "Gateway Server", "gw2"),
+				("update_vector", "Gateway Server", f"gw3.{OLD_ZONE}"),
+				("update_vector", "Gateway Store", f"store1.{OLD_ZONE}"),
+			],
+		)
+		self.assertEqual(doc.steps[-1].step_name, f"Update Vector on store1.{OLD_ZONE}")
+
+	def test_a_move_inside_the_zone_updates_no_vector(self):
+		named = {"Gateway Server": [f"gw1.{OLD_ZONE}"], "Gateway Store": [f"store1.{OLD_ZONE}"]}
+		doc = self.insert(move(fleet_zone=OLD_ZONE, endpoint=f"api.{OLD_ZONE}"), geo=geography(boxes=named))
+		self.assertEqual([step.method_name for step in doc.steps][2:], ["move_server", "move_server"])
 
 	def test_an_endpoint_one_label_under_the_zone_or_a_move_inside_the_zone_is_taken(self):
 		self.insert(move(endpoint=f"api.{ZONE}"))
@@ -300,6 +328,42 @@ class TestMovingABox(unittest.TestCase):
 		box = server("gw1", status="Terminated")
 		self.assertEqual(self.run_step(box).status, Status.Skipped)
 		self.assertEqual(box.calls, [])
+
+
+class TestUpdatingVector(unittest.TestCase):
+	def run_step(self, box, row_names=f"store1.{OLD_ZONE}"):
+		step = row("update_vector", server_type="Gateway Store", server=row_names)
+		with site(servers={f"store1.{ZONE}": box}):
+			try:
+				GeographyEndpointMoveJob.update_vector(move(), step)
+			finally:
+				self.step = step
+		return step
+
+	def store(self, status="Active", provision_vector=None):
+		provision_vector = provision_vector or Mock(return_value=("play-9", 0))
+		return SimpleNamespace(name=f"store1.{ZONE}", status=status, provision_vector=provision_vector)
+
+	def test_the_box_is_found_under_its_new_name_whichever_the_row_carries(self):
+		for row_names in (f"store1.{OLD_ZONE}", f"store1.{ZONE}"):
+			with self.subTest(row_names):
+				box = self.store()
+				step = self.run_step(box, row_names)
+				box.provision_vector.assert_called_once_with()
+				self.assertEqual((step.status, step.server), (Status.Success, f"store1.{ZONE}"))
+				self.assertEqual((step.job_type, step.job), ("Ansible Play", "play-9"))
+
+	def test_a_vector_that_cannot_be_updated_fails_the_step(self):
+		"""Central not answering for the token, or the play: Continue runs it again."""
+		box = self.store(provision_vector=Mock(side_effect=RuntimeError("Central refused a datum token")))
+		with self.assertRaises(RuntimeError):
+			self.run_step(box)
+		self.assertEqual(self.step.status, Status.Pending)
+
+	def test_a_box_terminated_since_the_start_is_passed_over(self):
+		box = self.store(status="Terminated")
+		self.assertEqual(self.run_step(box).status, Status.Skipped)
+		box.provision_vector.assert_not_called()
 
 
 class TestRunningTheSteps(unittest.TestCase):

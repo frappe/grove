@@ -324,11 +324,9 @@ def box(name, machine=None, **fields):
 		machine=machine or name,
 		fleet_zone=ZONE,
 		short_name=name.partition(".")[0],
-		is_vector_setup=1,
 		steps=steps,
 	)
-	for step in ("sync_dns_records", "queue_vector"):
-		setattr(doc, step, lambda step=step: steps.append(step))
+	doc.sync_dns_records = lambda: steps.append("sync_dns_records")
 	doc.answer_at_hostname = lambda **reference: steps.append(("answer_at_hostname", reference)) or "play-1"
 	doc.delete_former_record = lambda former_zone: steps.append(("delete_former_record", former_zone))
 	doc.__dict__.update(fields)
@@ -362,24 +360,19 @@ class TestABoxUnderItsNewName(unittest.TestCase):
 
 	def move(self, **fields):
 		renamed = box(f"store1.{ZONE}", **fields)
-		with patch.object(frappe, "db", SimpleNamespace(commit=lambda: renamed.steps.append("commit"))):
-			self.assertEqual(NamedHost.move_records(renamed, OLD_ZONE, reference_docname="move-1"), "play-1")
+		self.assertEqual(NamedHost.move_records(renamed, OLD_ZONE, reference_docname="move-1"), "play-1")
 		return renamed.steps
 
 	def test_the_old_record_goes_only_after_the_box_answers_at_the_new_one(self):
+		"""Nothing else: Vector is the move's own step, after every box."""
 		self.assertEqual(
 			self.move(),
 			[
 				"sync_dns_records",
 				("answer_at_hostname", {"reference_docname": "move-1"}),
 				("delete_former_record", OLD_ZONE),
-				"commit",
-				"queue_vector",
 			],
 		)
-
-	def test_a_box_that_never_had_vector_is_not_given_it(self):
-		self.assertNotIn("queue_vector", self.move(is_vector_setup=0))
 
 	def delete(self, former_zone, existing):
 		fake = fake_route53(existing)

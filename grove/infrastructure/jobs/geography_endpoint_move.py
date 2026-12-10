@@ -7,6 +7,7 @@ from grove.infrastructure import tls
 from grove.infrastructure.cloud_provider.dns import Route53Client, Route53Error
 from grove.infrastructure.doctype.grove_job.grove_job import GroveJob
 from grove.infrastructure.runner import Status
+from grove.naming import rezone
 from grove.utils import is_hostname
 
 # Gateways first, so the new endpoint resolves seconds after the Geography starts handing it out.
@@ -16,8 +17,8 @@ SERVER_TYPES = ("Gateway Server", "Gateway Store")
 class GeographyEndpointMoveJob(GroveJob):
 	"""Moves a Geography under a new zone and endpoint with its gateways live: the certificate for
 	the new names, then the Geography, then each Gateway Server and Gateway Store, pathway never
-	restarted. The endpoint it leaves stays a row on the Geography, answering, until it is removed
-	there. Every step is safe to repeat.
+	restarted, then Vector on each box it renamed. The endpoint it leaves stays a row on the
+	Geography, answering, until it is removed there. Every step is safe to repeat.
 
 	Reference: the Geography. Arguments: `fleet_zone` and `endpoint` to move to, and
 	`from_fleet_zone` and `from_endpoint` noted at the insert."""
@@ -27,9 +28,9 @@ class GeographyEndpointMoveJob(GroveJob):
 	@property
 	def intro(self):
 		return (
-			"Start gets the certificate for the new names, switches the Geography, then moves each "
-			f"gateway and store. Pathway is not restarted, and {self.from_endpoint} keeps answering until "
-			"its row on the Geography is removed."
+			"Start gets the certificate for the new names, switches the Geography, moves each gateway "
+			"and store, then updates Vector on the ones it renamed. Pathway is not restarted, and "
+			f"{self.from_endpoint} keeps answering until its row on the Geography is removed."
 		)
 
 	@property
@@ -118,17 +119,32 @@ class GeographyEndpointMoveJob(GroveJob):
 			frappe.throw(str(error))
 
 	def get_rows(self):
-		"""The two steps on the Geography, then one row per box that is not Terminated."""
+		"""The two steps on the Geography, one row per box that is not Terminated, then Vector on
+		each box the move renames: last, so a datum or Central outage stops no box part-way."""
 		geography = self.reference_doc
 		[move] = self.get_steps([self.move_server])
+		[vector] = self.get_steps([self.update_vector])
+		boxes = [
+			{"server_type": doctype, "server": server}
+			for doctype in SERVER_TYPES
+			for server in geography.get_live_boxes(doctype)
+		]
 		return [
 			*self.get_steps([self.obtain_certificate, self.switch_geography]),
+			*[{**move, **box, "step_name": f"Move {box['server']}"} for box in boxes],
 			*[
-				{**move, "server_type": doctype, "server": server, "step_name": f"Move {server}"}
-				for doctype in SERVER_TYPES
-				for server in geography.get_live_boxes(doctype)
+				{**vector, **box, "step_name": f"Update Vector on {box['server']}"}
+				for box in boxes
+				if self.is_relabelled(**box)
 			],
 		]
+
+	def is_relabelled(self, server_type, server):
+		"""Whether Vector on this box ships under a name the move changes: its labels carry the
+		server's and the Machine's, and its datum token is minted for the Machine's."""
+		machine, is_vector_setup = frappe.db.get_value(server_type, server, ["machine", "is_vector_setup"])
+		renamed = [rezone(name, self.from_fleet_zone, self.fleet_zone) != name for name in (server, machine)]
+		return bool(is_vector_setup) and any(renamed)
 
 	def obtain_certificate(self, step):
 		"""Obtain certificate"""
@@ -160,6 +176,20 @@ class GeographyEndpointMoveJob(GroveJob):
 		step.server = server.name
 		if play_name := server.move_records(self.from_fleet_zone, **self.play_reference):
 			step.job_type, step.job = "Ansible Play", play_name
+		step.status = Status.Success
+		step.save()
+
+	def update_vector(self, step):
+		"""Update Vector"""
+		# Planned before the rename: the row may still carry the name the box had.
+		server = frappe.get_doc(step.server_type, rezone(step.server, self.from_fleet_zone, self.fleet_zone))
+		if server.status == "Terminated":
+			step.status = Status.Skipped
+			step.save()
+			return
+		step.server = server.name
+		play_name, _rc = server.provision_vector()
+		step.job_type, step.job = "Ansible Play", play_name
 		step.status = Status.Success
 		step.save()
 
