@@ -7,7 +7,7 @@ firewall hole for nobody."""
 
 import unittest
 
-from grove.infrastructure.net import reachable_ip
+from grove.infrastructure.net import host_port, reachable_ip
 
 NETWORK = "NET-mumbai"
 
@@ -36,3 +36,11 @@ class TestReachableIp(unittest.TestCase):
 
 	def test_a_box_with_no_address_at_all_answers_nothing(self):
 		self.assertIsNone(reachable_ip({}, NETWORK))
+
+
+class TestHostPort(unittest.TestCase):
+	def test_an_ipv4_address_is_joined_plainly(self):
+		self.assertEqual(host_port("10.0.61.9", 6379), "10.0.61.9:6379")
+
+	def test_an_ipv6_address_keeps_its_colons_inside_brackets(self):
+		self.assertEqual(host_port("fdaa:1:0:2a::7", 6379), "[fdaa:1:0:2a::7]:6379")

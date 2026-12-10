@@ -10,7 +10,7 @@ frappe.ui.form.on("Network", {
 	refresh(frm) {
 		if (frm.is_new()) return;
 
-		if (!frm.doc.vpc_id) {
+		if (!frm.doc.vpc_id && frm.doc.provider_type !== "atlas") {
 			frm.add_custom_button(__("Create Network"), () =>
 				frm.call("create_network").then(() => frm.reload_doc())
 			);

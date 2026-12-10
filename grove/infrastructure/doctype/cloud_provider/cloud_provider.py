@@ -6,6 +6,7 @@ import json
 import frappe
 from frappe.model.document import Document
 
+from grove.infrastructure.cloud_provider.atlas import AtlasClient
 from grove.infrastructure.cloud_provider.base import build_cloud_client
 from grove.infrastructure.cloud_provider.runpod import RunPodClient
 
@@ -21,9 +22,11 @@ class CloudProvider(Document):
 
 		access_key_id: DF.Data | None
 		api_key: DF.Password
+		atlas_tenant_id: DF.Int
+		atlas_url: DF.Data | None
 		gpu_types: DF.JSON | None
 		gpu_types_updated: DF.Datetime | None
-		provider_type: DF.Literal["runpod", "aws"]
+		provider_type: DF.Literal["runpod", "aws", "atlas"]
 		resource_type: DF.Literal["Machine", "Pod"]
 	# end: auto-generated types
 
@@ -32,17 +35,21 @@ class CloudProvider(Document):
 
 	@property
 	def credentials(self):
-		"""(access key id, secret): both for AWS, the secret alone for RunPod. Throws when unset."""
+		"""(access key id, secret): both for AWS, the secret alone for RunPod and Atlas, whose
+		secret is its bearer token and which also needs its URL. Throws when unset."""
 		secret = self.get_password("api_key", raise_exception=False)
-		if not secret or (self.provider_type == "aws" and not self.access_key_id):
+		missing = {"aws": not self.access_key_id, "atlas": not self.atlas_url}
+		if not secret or missing.get(self.provider_type):
 			frappe.throw(f"Cloud Provider {self.name} has no credentials set.")
 		return self.access_key_id, secret
 
 	def client(self, region=None):
-		"""The `CloudClient` for `region`, or RunPod's, which has no regions."""
+		"""The `CloudClient` for `region`. RunPod has no regions, and an Atlas site is one."""
 		access_key_id, secret = self.credentials
 		if self.provider_type == "runpod":
 			return RunPodClient(secret)
+		if self.provider_type == "atlas":
+			return AtlasClient(self.atlas_url, secret, self.atlas_tenant_id)
 		return build_cloud_client(self.provider_type, access_key_id, secret, region)
 
 	@frappe.whitelist()
