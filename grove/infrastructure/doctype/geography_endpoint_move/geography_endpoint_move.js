@@ -23,11 +23,7 @@ frappe.ui.form.on("Geography Endpoint Move", {
 		}
 		if (frm.doc.status === "Failure") {
 			frm.add_custom_button(__("Continue"), () =>
-				grove.confirm_call(
-					frm,
-					__("Run the failed step again and carry on?"),
-					"resume"
-				)
+				grove.confirm_call(frm, __("Run the failed step again and carry on?"), "resume")
 			).addClass("btn-primary");
 		}
 	},

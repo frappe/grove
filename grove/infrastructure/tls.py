@@ -41,7 +41,7 @@ def get_certificate_names(zone, endpoints):
 	a wildcard does not cover its own apex, and customers call the apex. An endpoint the wildcard
 	covers is left out: Let's Encrypt refuses a name redundant with a wildcard in the same request."""
 	names = [zone, f"*.{zone}"]
-	for endpoint in filter(None, endpoints):
+	for endpoint in [endpoint for endpoint in endpoints if endpoint]:
 		is_covered = endpoint == zone or endpoint.partition(".")[2] == zone
 		if not is_covered and endpoint not in names:
 			names.append(endpoint)
