@@ -419,14 +419,10 @@ class IntegrationTestOneGeographyPerKey(IntegrationTestCase):
 
 	def other_geography(self, name):
 		if not frappe.db.exists("Geography", name):
-			frappe.get_doc(
-				{
-					"doctype": "Geography",
-					"__newname": name,
-					"fleet_zone": f"{name}.grove.localhost",
-					"endpoint": f"api.{name}.grove.localhost",
-				}
-			).insert(ignore_permissions=True)
+			row = {"endpoint": f"api.{name}.grove.localhost", "hosted_zone": f"{name}.grove.localhost"}
+			frappe.get_doc({"doctype": "Geography", "__newname": name, "endpoints": [row]}).insert(
+				ignore_permissions=True
+			)
 		return name
 
 	def test_a_key_saved_without_one_is_pinned_to_the_default(self):

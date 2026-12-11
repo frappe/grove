@@ -15,7 +15,8 @@ class Geography(Document):
 	"""A residency boundary. Traffic entering `endpoint` is served only by the boxes, pods and vendors
 	in this geography, and a user pinned elsewhere is refused there. Its boxes are named under its own
 	zone and serve its own wildcard certificate. `endpoints` lists every host its gateways answer on:
-	the primary, which is `endpoint`, and the ones a Geography Endpoint Move left behind."""
+	the primary, whose row is its `endpoint` and `fleet_zone`, and the ones a Geography Endpoint Move
+	left behind."""
 
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
@@ -31,14 +32,12 @@ class Geography(Document):
 		backup_bucket: DF.Data | None
 		backup_region: DF.Data | None
 		backup_secret_access_key: DF.Password | None
-		endpoint: DF.Data
 		endpoints: DF.Table[GeographyEndpoint]
 		fleet_tls_cert: DF.SmallText | None
 		fleet_tls_expires_on: DF.Datetime | None
 		fleet_tls_key: DF.Password | None
 		fleet_tls_last_output: DF.Code | None
 		fleet_tls_last_run: DF.Datetime | None
-		fleet_zone: DF.Data
 		is_default: DF.Check
 		label: DF.Data | None
 	# end: auto-generated types
@@ -64,8 +63,29 @@ class Geography(Document):
 
 	def validate(self):
 		self.validate_names()
-		self.validate_fixed_names()
+		self.validate_kept_rows()
 		self.set_primary_row()
+		self.validate_fixed_names()
+
+	def onload(self):
+		"""The form lets the Endpoints table be typed in only while no gateway is live."""
+		self.set_onload("has_gateways", bool(self.gateways()))
+
+	@property
+	def primary_row(self):
+		return next((row for row in self.endpoints if row.is_primary), None)
+
+	@property
+	def endpoint(self):
+		"""The public host handed to callers: the primary row's."""
+		row = self.primary_row
+		return row.endpoint if row else ""
+
+	@property
+	def fleet_zone(self):
+		"""The hosted zone every box here is named under: the primary row's. Blank = no TLS."""
+		row = self.primary_row
+		return (row.hosted_zone or "") if row else ""
 
 	def on_update(self):
 		"""One default: this one ticked unticks every other."""
@@ -73,23 +93,25 @@ class Geography(Document):
 			frappe.db.set_value("Geography", {"is_default": 1, "name": ("!=", self.name)}, "is_default", 0)
 
 	def validate_names(self):
-		for field in ("fleet_zone", "endpoint"):
-			value = (self.get(field) or "").strip()
-			self.set(field, value)
-			if value and not is_hostname(value):
-				frappe.throw(
-					f"{field} '{value}' is not a hostname: labels joined by dots, no scheme, path or port."
-				)
+		for row in self.endpoints:
+			for field in ("endpoint", "hosted_zone"):
+				value = (getattr(row, field) or "").strip()
+				setattr(row, field, value)
+				if value and not is_hostname(value):
+					frappe.throw(
+						f"{field} '{value}' is not a hostname: labels joined by dots, no scheme, path or port."
+					)
 
 	def validate_fixed_names(self):
-		"""The gateways' DNS rows and names sit in the old values, so with a gateway live neither is
-		typed over: a Geography Endpoint Move changes them. Setting a zone for the first time is how
-		a geography moves to TLS, so only changing one that was set is refused."""
+		"""The gateways' DNS rows and names sit in the old values, so with a gateway live the primary
+		row is neither typed over nor swapped for another: a Geography Endpoint Move changes it.
+		Setting a zone for the first time is how a geography moves to TLS, so only changing one
+		that was set is refused."""
 		before = self.get_doc_before_save()
 		moved = [
-			field
-			for field in ("endpoint", "fleet_zone")
-			if before and before.get(field) and before.get(field) != self.get(field)
+			label
+			for field, label in (("endpoint", "endpoint"), ("fleet_zone", "hosted zone"))
+			if before and getattr(before, field) and getattr(before, field) != getattr(self, field)
 		]
 		if moved and not self.is_being_moved and (gateways := self.gateways()):
 			frappe.throw(
@@ -134,20 +156,26 @@ class Geography(Document):
 		frappe.msgprint(f"Grove Job {name} is ready — Start it there.", alert=True)
 		return name
 
+	def validate_kept_rows(self):
+		"""A row leaves only by its Remove, which deletes its DNS records and reissues the certificate
+		without it. A row dropped by a save would leave both behind."""
+		before = self.get_doc_before_save()
+		kept = {row.name for row in self.endpoints}
+		dropped = [
+			row.endpoint
+			for row in (before.endpoints if before else [])
+			if row.name not in kept and row.endpoint != self.flags.removing_endpoint
+		]
+		if dropped:
+			frappe.throw(f"{', '.join(dropped)} still answers — take it away with its row's Remove.")
+
 	def set_primary_row(self):
-		"""Endpoint owns which row is the primary: the row equal to it is the only one ticked, and
-		lives in the Fleet Zone. With no such row the ticked one is rewritten (a typed change, which
-		passes only with no gateway live) or one is added (an existing Geography's first save)."""
-		if not self.endpoint:
-			return
-		row = (
-			next((row for row in self.endpoints if row.endpoint == self.endpoint), None)
-			or next((row for row in self.endpoints if row.is_primary), None)
-			or self.append("endpoints", {})
-		)
-		for other in self.endpoints:
-			other.is_primary = int(other is row)
-		row.endpoint, row.hosted_zone = self.endpoint, self.fleet_zone
+		"""One row is the primary. A table typed by hand has its first row ticked."""
+		ticked = [row.endpoint for row in self.endpoints if row.is_primary]
+		if len(ticked) > 1:
+			frappe.throw(f"One endpoint is the primary — {' and '.join(ticked)} are both ticked.")
+		if self.endpoints and not ticked:
+			self.endpoints[0].is_primary = 1
 
 	def gateways(self):
 		return self.get_live_boxes("Gateway Server")
@@ -219,12 +247,13 @@ class Geography(Document):
 		tls.issue_fleet_certificate(self.name)
 
 	def set_names(self, fleet_zone, endpoint):
-		"""A Geography Endpoint Move's change. The endpoint it leaves stays a row, no longer the
-		primary; validate adds and ticks the new one's."""
-		self.set_primary_row()
-		for row in self.endpoints:
-			row.is_primary = 0
-		self.fleet_zone, self.endpoint = fleet_zone, endpoint
+		"""A Geography Endpoint Move's change: `endpoint`'s row, added unless this geography still
+		holds it, is the primary and lives in `fleet_zone`. The endpoint it leaves stays a row."""
+		row = next((row for row in self.endpoints if row.endpoint == endpoint), None)
+		row = row or self.append("endpoints", {})
+		for other in self.endpoints:
+			other.is_primary = int(other is row)
+		row.endpoint, row.hosted_zone = endpoint, fleet_zone
 		self.save()
 
 	@frappe.whitelist(methods=["POST"])
@@ -264,11 +293,22 @@ class Geography(Document):
 			# Its name on the certificate can no longer be proven, which fails every renewal.
 			if error.code != NO_ZONE:
 				raise
+		self.flags.removing_endpoint = endpoint
 		self.remove(row)
 		self.save()
 		# Its records are gone: a failed reissue must not bring the row back.
 		frappe.db.commit()  # nosemgrep
 		tls.issue_fleet_certificate(self.name)
+
+
+def get_endpoint(geography):
+	"""A geography's public host, off its primary row without loading the doc. None when it has none."""
+	return frappe.db.get_value("Geography Endpoint", {"parent": geography, "is_primary": 1}, "endpoint")
+
+
+def get_fleet_zone(geography):
+	"""The hosted zone a geography's boxes are named under, off its primary row. None = no TLS."""
+	return frappe.db.get_value("Geography Endpoint", {"parent": geography, "is_primary": 1}, "hosted_zone")
 
 
 def default_geography():

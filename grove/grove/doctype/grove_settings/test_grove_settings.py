@@ -49,11 +49,10 @@ class TestLineageStaleness(unittest.TestCase):
 
 class TestRenewalIsPerGeography(unittest.TestCase):
 	def test_each_issued_zone_renews_and_one_failing_does_not_stop_the_rest(self):
-		issued = [
-			frappe._dict(name="in", fleet_zone="in.example.com"),
-			frappe._dict(name="eu", fleet_zone="eu.example.com"),
-		]
 		renewed, pushed = [], []
+
+		def get_doc(doctype, name):
+			return SimpleNamespace(fleet_zone=f"{name}.example.com")
 
 		def run_certbot(settings, arguments, geography):
 			if geography == "in":
@@ -62,7 +61,8 @@ class TestRenewalIsPerGeography(unittest.TestCase):
 
 		with (
 			patch.object(frappe, "get_single"),
-			patch.object(frappe, "get_all", return_value=issued),
+			patch.object(frappe, "get_all", return_value=["in", "eu"]),
+			patch.object(frappe, "get_doc", side_effect=get_doc),
 			patch.object(frappe, "db", SimpleNamespace(rollback=lambda: None)),
 			patch.object(frappe, "log_error"),
 			patch.object(tls, "run_certbot", side_effect=run_certbot),

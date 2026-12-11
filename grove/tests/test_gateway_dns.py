@@ -280,7 +280,7 @@ MODULE = "grove.infrastructure.doctype.gateway_server.gateway_server"
 
 def geography_endpoint(doctype, name, field):
 	"""The shared name is the gateway's Geography's endpoint, not a fleet setting."""
-	assert (doctype, name, field) == ("Geography", "in", "endpoint")
+	assert (doctype, name, field) == ("Geography Endpoint", {"parent": "in", "is_primary": 1}, "endpoint")
 	return GATEWAY_HOST
 
 
@@ -400,7 +400,11 @@ class TestDerivedNames(unittest.TestCase):
 		"""The box's Geography's zone."""
 
 		def get_value(doctype, name, field):
-			assert (doctype, name, field) == ("Geography", "in", "fleet_zone")
+			assert (doctype, name, field) == (
+				"Geography Endpoint",
+				{"parent": "in", "is_primary": 1},
+				"hosted_zone",
+			)
 			return zone
 
 		return patch.object(frappe, "db", SimpleNamespace(get_value=get_value))

@@ -98,9 +98,10 @@ class TestAMachineIsNamedByWhatItBacks(unittest.TestCase):
 	def generated(self, zone="", **fields):
 		"""What the Machine asks next_machine_name for: its prefix, region and its Geography's zone."""
 		machine = SimpleNamespace(**{"machine_type": "Inference", "region": "ap-south-1", **fields})
-		values = {("Region", "ap-south-1", "geography"): "in", ("Geography", "in", "fleet_zone"): zone}
+		values = {("Region", "ap-south-1", "geography"): "in"}
 		with (
 			patch("grove.infrastructure.doctype.machine.machine.next_machine_name", lambda *args: args),
+			patch("grove.infrastructure.doctype.machine.machine.get_fleet_zone", {"in": zone}.get),
 			patch.object(frappe, "db", SimpleNamespace(get_value=lambda *key: values[key])),
 			patch.object(frappe, "throw", side_effect=ValueError),
 		):

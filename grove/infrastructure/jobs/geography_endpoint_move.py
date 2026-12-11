@@ -84,7 +84,9 @@ class GeographyEndpointMoveJob(GroveJob):
 			frappe.throw(
 				f"{self.geography} already answers at {self.endpoint} — a move needs a new endpoint."
 			)
-		if frappe.db.exists("Geography", {"endpoint": self.endpoint, "name": ("!=", self.geography)}):
+		if frappe.db.exists(
+			"Geography Endpoint", {"endpoint": self.endpoint, "parent": ("!=", self.geography)}
+		):
 			frappe.throw(f"Another Geography already answers at {self.endpoint}.")
 
 	def check_no_failed_move(self):
@@ -149,7 +151,7 @@ class GeographyEndpointMoveJob(GroveJob):
 	def obtain_certificate(self, step):
 		"""Obtain certificate"""
 		geography = self.reference_doc
-		kept = [geography.endpoint, *[row.endpoint for row in geography.endpoints]]
+		kept = [row.endpoint for row in geography.endpoints]
 		names = tls.get_certificate_names(self.fleet_zone, [self.endpoint, *kept])
 		tls.obtain_certificate(self.geography, self.fleet_zone, names)
 		step.status = Status.Success
