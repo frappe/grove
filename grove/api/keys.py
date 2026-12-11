@@ -9,6 +9,7 @@ from frappe.utils import flt
 from grove.access import limits_in_force, team_limits
 from grove.api.control import for_control_clients
 from grove.api.teams import get_team
+from grove.infrastructure.doctype.geography.geography import get_endpoint
 from grove.utils import utc_timestamp
 
 KEY_FIELDS = [
@@ -141,7 +142,7 @@ def transfer_key(team: str, key: str, to_team: str, title: str | None = None):
 
 
 def get_gateway_url(geography):
-	host = frappe.db.get_value("Geography", geography, "endpoint")
+	host = get_endpoint(geography)
 	return f"https://{host}" if host else None
 
 

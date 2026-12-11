@@ -7,6 +7,7 @@ from frappe.model.document import Document
 from grove import failure
 from grove.infrastructure.cloud_provider.dns import Route53Error
 from grove.infrastructure.doctype.gateway_store.gateway_store import stores_in
+from grove.infrastructure.doctype.geography.geography import get_endpoint
 from grove.infrastructure.fleet import PathwayHost, agent_release
 from grove.pathway import projection
 
@@ -172,7 +173,7 @@ class GatewayServer(PathwayHost, Document):
 		change = client.upsert_gateway_records(
 			self.fleet_zone,
 			self.hostname,
-			frappe.db.get_value("Geography", self.geography, "endpoint"),
+			get_endpoint(self.geography),
 			self.public_ip,
 			self.name,
 			health_check_id,
@@ -203,7 +204,7 @@ class GatewayServer(PathwayHost, Document):
 			change = client.delete_gateway_records(
 				self.fleet_zone,
 				self.hostname,
-				frappe.db.get_value("Geography", self.geography, "endpoint"),
+				get_endpoint(self.geography),
 				self.public_ip,
 				self.name,
 				self.health_check_id,
@@ -251,9 +252,7 @@ class GatewayServer(PathwayHost, Document):
 			"gateway_id": self.short_name,
 			"gateway_region": self.region or "",
 			"gateway_geography": self.geography or "",
-			"gateway_host": frappe.db.get_value("Geography", self.geography, "endpoint")
-			if self.geography
-			else "",
+			"gateway_host": get_endpoint(self.geography) if self.geography else "",
 			"proxy_hostname": self.hostname,
 			**frappe.get_doc("Gateway Store", store).redis_variables,
 			**tls_variables,

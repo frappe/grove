@@ -16,6 +16,7 @@ from grove.infrastructure import fleet, tls
 from grove.infrastructure.cloud_provider.dns import NO_ZONE, Route53Error, a_record, gateway_row
 from grove.infrastructure.doctype.gateway_server.gateway_server import GatewayServer
 from grove.infrastructure.doctype.geography.geography import Geography
+from grove.infrastructure.doctype.geography.test_geography import GeographyStub
 from grove.infrastructure.fleet import FleetHost, NamedHost
 from grove.tests.test_gateway_dns import FakeRoute53, client
 
@@ -58,17 +59,16 @@ def endpoint_row(endpoint, hosted_zone, is_primary=0):
 
 
 def geography(fleet_zone=OLD_ZONE, endpoint=OLD_HOST, rows=None, **fields):
-	"""A Geography reduced to its names and its Endpoints table, carrying the real row methods."""
+	"""A Geography reduced to its Endpoints table, carrying the real names and row methods."""
 	rows = [endpoint_row(endpoint, fleet_zone, is_primary=1)] if rows is None else rows
-	doc = SimpleNamespace(
+	doc = GeographyStub(
 		doctype="Geography",
 		name="in",
-		fleet_zone=fleet_zone,
-		endpoint=endpoint,
 		unfinished_move=None,
 		endpoints=list(rows),
+		flags=frappe._dict(),
+		**fields,
 	)
-	doc.__dict__.update(fields)
 
 	def append(field, values):
 		doc.endpoints.append(endpoint_row(None, None))
@@ -245,9 +245,6 @@ class TestAGeographyTakingNewNames(unittest.TestCase):
 		self.assertEqual((doc.fleet_zone, doc.endpoint), (ZONE, HOST))
 		self.assertEqual(table(doc), [(OLD_HOST, OLD_ZONE, 0), (HOST, ZONE, 1)])
 
-	def test_a_geography_saved_before_the_table_keeps_its_old_endpoint_too(self):
-		self.assertEqual(table(self.take(geography(rows=[]))), [(OLD_HOST, OLD_ZONE, 0), (HOST, ZONE, 1)])
-
 	def test_a_move_inside_the_zone_keeps_both_rows_in_it(self):
 		doc = self.take(geography("example.com", "api.example.com"), "example.com", "llm.example.com")
 		self.assertEqual(
@@ -281,6 +278,12 @@ class TestRemovingAnEndpoint(unittest.TestCase):
 		self.assertEqual(batch["HostedZoneId"], f"Z-{OLD_ZONE}")
 		self.assertEqual(changes(batch), [("DELETE", listed(GATEWAY))])
 		self.assertEqual(events, [("save", [(HOST, ZONE, 1)]), "reissue"])
+
+	def test_its_save_names_the_row_it_drops(self):
+		"""Any other save that drops a row is refused."""
+		doc = moved()
+		self.remove(doc)
+		self.assertEqual(doc.flags.removing_endpoint, OLD_HOST)
 
 	def test_the_primary_and_a_name_it_does_not_hold_are_refused(self):
 		for endpoint in (HOST, "never.example.com"):

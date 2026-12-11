@@ -4,21 +4,19 @@
 import frappe
 
 from grove.api.control import for_control_clients
-from grove.infrastructure.doctype.geography.geography import default_geography
+from grove.infrastructure.doctype.geography.geography import default_geography, get_endpoint
 
 
 @frappe.whitelist()
 @for_control_clients
 def geographies():
-	rows = frappe.get_list(
-		"Geography", fields=["name", "label", "endpoint", "is_default"], order_by="name asc"
-	)
+	rows = frappe.get_list("Geography", fields=["name", "label", "is_default"], order_by="name asc")
 	return [
 		{
 			"name": r.name,
 			"label": r.label or r.name,
 			"is_default": bool(r.is_default),
-			"endpoint": f"https://{r.endpoint}" if r.endpoint else None,
+			"endpoint": f"https://{endpoint}" if (endpoint := get_endpoint(r.name)) else None,
 		}
 		for r in rows
 	]
