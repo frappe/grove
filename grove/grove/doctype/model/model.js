@@ -15,6 +15,7 @@ frappe.ui.form.on("Model", {
 	},
 
 	refresh(frm) {
+		frm.trigger("offer_endpoints");
 		if (!frm.is_new()) frm.trigger("pricing_headline");
 		if (frm.doc.published && frm.doc.__onload && frm.doc.__onload.is_granted === false) {
 			frm.dashboard.set_headline(
@@ -43,6 +44,17 @@ frappe.ui.form.on("Model", {
 		});
 	},
 
+	offer_endpoints(frm) {
+		// The APIs the provider runs, each with its paths; a new doc has none yet and offers all.
+		const offered = frm.doc.__onload && frm.doc.__onload.endpoint_paths;
+		if (!offered) return;
+		frm.fields_dict.endpoints.grid.update_docfield_property("dialect", "options", [
+			"",
+			...Object.keys(offered),
+		]);
+		(frm.doc.endpoints || []).forEach((row) => offer_paths(frm, row));
+	},
+
 	async pricing_headline(frm) {
 		const { message } = await frappe.db.get_value(
 			"Model Pricing",
@@ -60,3 +72,28 @@ frappe.ui.form.on("Model", {
 		);
 	},
 });
+
+frappe.ui.form.on("Model Endpoint", {
+	dialect(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		const paths = offer_paths(frm, row);
+		if (paths && !paths.includes(row.path)) {
+			frappe.model.set_value(cdt, cdn, "path", paths.length === 1 ? paths[0] : "");
+		}
+	},
+});
+
+function offer_paths(frm, row) {
+	const offered = (frm.doc.__onload && frm.doc.__onload.endpoint_paths) || {};
+	const paths = offered[row.dialect];
+	if (paths)
+		frm.set_df_property(
+			"endpoints",
+			"options",
+			["", ...paths],
+			frm.doc.name,
+			"path",
+			row.name
+		);
+	return paths;
+}

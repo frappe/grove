@@ -1,0 +1,53 @@
+{
+ "actions": [],
+ "creation": "2026-12-11 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "priority",
+  "model",
+  "model_key"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "description": "1 is tried first, lower before higher. Each number once; gaps are fine. Left blank, the row goes last.",
+   "fieldname": "priority",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Priority",
+   "non_negative": 1
+  },
+  {
+   "columns": 4,
+   "fieldname": "model",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Model",
+   "options": "Model",
+   "reqd": 1
+  },
+  {
+   "columns": 4,
+   "description": "The id the gateway is given (provider/model), fetched from the doc.",
+   "fetch_from": "model.model_key",
+   "fieldname": "model_key",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Model Key",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-11 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Grove",
+ "name": "Model Fallback Row",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

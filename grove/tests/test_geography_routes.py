@@ -12,7 +12,7 @@ import frappe
 from grove.pathway import projection, run, snapshot
 from grove.pathway.routes import gateway_routes
 from grove.pathway.run import Target
-from grove.tests.model_rows import model_row, placement
+from grove.tests.model_rows import endpoint_rows, model_row, placement
 
 ZONE = "grove.example.com"
 MODELS = [
@@ -68,6 +68,7 @@ def in_geography(rows, filters):
 def get_all(doctype, filters=None, pluck=None, **kwargs):
 	rows = {
 		"Model": MODELS,
+		"Model Endpoint": endpoint_rows(MODELS),
 		"Model Replica": REPLICAS,
 		"Ingress Server": INGRESSES,
 		"Inference Server": SERVERS,

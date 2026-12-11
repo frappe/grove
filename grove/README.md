@@ -108,7 +108,7 @@ fleet gets re-pushed over row order. Order means nothing on the wire; it exists 
 | `key:<sha256(secret)>` | state push (keys) + the agent | the whole policy: `team`, `group` (comma list: its team's groups of its geography, and its own), `allow`/`deny` (its team's rows that reach its geography; a model of ours reaches every geography), `geography`, `budget` (its cap) and `budget_window`; the agent's own `spent:<YYYY-MM>`, this month's spend |
 | `team:<Grove Team>` | state push (teams) | what is the team's, read beside each of its keys: `limited`, `log_payloads`, `cap_message`, and its rate limit rows (its Tier's, else the default tier's, else the defaults, with the team's own laid over them; a row at 0 is no limit there) as `limits`, counted per model for the team as a whole, or as `key_limits`, counted under each of its keys on its own with every model together (those rows name no model), by its Tier's Limits Count Per (each scope has its own table of rows) |
 | `model_group:<name>` | state push (groups) | the model grant for everyone in it |
-| `deploy:<model>` | state push (routes) | every placement of one model |
+| `deploy:<model>` | state push (routes) | every placement of one model, each row with the `paths` it answers on and, when the operator listed any, its `fallbacks` |
 | `grove:state_hash` | state push | per-section/bucket hashes of what the box holds |
 | `usage:<prefix>:<YYYY-MM-DD>` | the agent | a key's live counters for one UTC day it was served, the `day` its Usage Record carries: `p:<pricing>:<counter>` and `p:<pricing>:cost`, what the pull lands and bills; the `m:<metric>:<model>` fields beside them are the gateway's own and the pull does not read them |
 | `drained:<drain>:<prefix>:<day>`, `drain:unacked` | the agent's drain, or a key push that moves the key's team | a key's day bucket set aside under a drain id (the push stamps its set-aside `team`, the team charged, and Grove lands it there), re-sent until Grove acks that pair; kept for `usage_retention` after |
@@ -144,9 +144,9 @@ input, an output or both, seeded from the catalog. A record's name starts with a
 it was typed; the gateway, the engine and `available_models` get it lowercased (`text`). A list
 left blank is `Text`.
 There is no single `modality` word any more: everything that read it reads the lists. Every row of
-`deploy:<key>` carries both as `input_modalities` and `output_modalities`; the gateway reads which
-surfaces the model answers on off the outputs (`text` for chat, `embeddings` for `/v1/embeddings`,
-`transcription` for `/v1/audio`); the inputs it only carries. `available_models` answers
+`deploy:<key>` carries both as `input_modalities` and `output_modalities`; the gateway reads the
+inputs for a fallback (one that does not take an image is passed over for a request carrying
+one) and only carries the outputs. `available_models` answers
 the two lists per model, the Model ID's `display_name` and the provider's `provider_display_name`
 (the id and the name when blank) for a dashboard to show,
 and whether its provider keeps nothing of a request (`zero_data_retention`, the Self Hosted one
@@ -154,6 +154,41 @@ always). An engine we launch is `--language-model-only` when it is text in and
 text out, and a pooling model (`--runner pooling`) when it gives `embeddings`. A vendor's embedding
 model answers on `/openai` alone and is priced on `prompt_tokens` alone — the only counter its
 usage carries.
+
+Where a model answers is its own table on the Model, **Endpoints**: one row per **API** (`openai`,
+`anthropic`: the gateway base a caller uses) and **Path** under it (`/v1/chat/completions`,
+`/v1/embeddings`, `/v1/audio/transcriptions`, `/v1/audio/translations`, `/v1/messages`; the paths the
+gateway gates, `ENDPOINT_PATHS` in `model_endpoint.py`, mirroring pathway's `endpointOutputs`). It is
+not the modalities: those say what goes in and comes out, this says where.
+
+- A table left blank is filled on save from the outputs, on the APIs the provider has a URL for
+  (every API for a model of ours): `Text` gives chat and messages, `Embeddings` gives
+  `/v1/embeddings`, `Transcription` the two audio paths. So an ordinary model needs no typing. A row
+  must pair a path with its own API, once. Patch `fill_model_endpoints` filled every Model that
+  existed before the table.
+- Every row of `deploy:<key>` carries `paths`, sorted: a vendor row those of its own API, a row we
+  run every one. A vendor API the model lists no endpoint on gets no row at all. The gateway
+  answers 404 `<model> does not serve <path>` on a gated path the row does not list, before the
+  dial, and lists the model on `/v1/models` only under an API it has a path on. An ingress's own
+  table carries no `paths`: it forwards what the gateway admitted.
+- A provider given a new URL later reaches none of its models until each gets a row: the table,
+  not the provider, says where a model answers. Clearing a URL drops the route and keeps the rows.
+- Publishing a vendor model needs a row on an API its provider has a URL for.
+- `available_models` answers the rows that reach the model in the geography as `endpoints`
+  (`[{dialect, path}]`) and the APIs of those as `dialects`.
+- Pathway must be deployed before this Grove: a binary that does not know `paths` refuses the
+  whole routes push with a 400.
+
+**Model Fallback** is the operator's stand-ins for one model in one geography: a table of models,
+each with a **Priority** (1 is tried first; a blank one goes last; each number once; the rows are
+kept in that order). Every row of the model's `deploy:<key>` carries the stand-ins' keys in that
+order as `fallbacks`, never sorted, and nothing when the model has no list. The gateway uses the
+list only for a request whose body says `"server_fallbacks": true`, and hands the request to at
+most 3 of them: one the key is not granted, one with no route for the path called, or one at its
+rate limit is passed over and does not count, which is why the list may hold up to 10. A stand-in
+must share an endpoint with the model in that geography or the save is refused; one that shares
+only some is saved and the operator told which endpoints it leaves out. `available_models`
+answers each model's stand-ins that the team may also call, in order, as `fallbacks`.
 
 **Supported Reasoning Efforts** on the Model is a multi-select of `Reasoning Effort` records, each
 picked once. A record is named as a caller sends the word (`none`, `low`, `xhigh`) and has a **Rank**.

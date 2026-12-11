@@ -15,6 +15,7 @@
   "upstream_model_id",
   "input_modalities",
   "output_modalities",
+  "endpoints",
   "supported_reasoning_efforts",
   "fallback_reasoning_effort",
   "section_launch",
@@ -90,11 +91,18 @@
    "options": "Model Modality Row"
   },
   {
-   "description": "What it answers with. Blank is text. Decides which surfaces it answers on: text for chat, embeddings for /v1/embeddings (a pooling model), transcription for /v1/audio \u2014 the gateway refuses the rest itself, before dialling anything. Text in and text out also sets --language-model-only on an engine we run.",
+   "description": "What it answers with. Blank is text. Shown to callers in the model list. Where it answers is Endpoints, below; a blank Endpoints is filled from this on save. Text in and text out also sets --language-model-only on an engine we run, and Embeddings runs it as a pooling model.",
    "fieldname": "output_modalities",
    "fieldtype": "Table MultiSelect",
    "label": "Output Modalities",
    "options": "Model Modality Row"
+  },
+  {
+   "description": "Where a caller reaches this model: one row per API and path. The gateway answers 404 on any other gated path before dialling, and lists the model only on an API it has a row for. Left blank, it is filled from Output Modalities on the APIs the provider has a URL for (every API for a model we host). A vendor API with no row here gets no route. A provider given a new URL later reaches this model only once a row is added.",
+   "fieldname": "endpoints",
+   "fieldtype": "Table",
+   "label": "Endpoints",
+   "options": "Model Endpoint"
   },
   {
    "description": "The reasoning_effort words the model takes, each once. Listed on /v1/models lowest rank first. The gateway answers 400 to a request naming another; blank takes any.",
@@ -259,7 +267,7 @@
    "link_fieldname": "model"
   }
  ],
- "modified": "2026-12-08 18:00:00.000000",
+ "modified": "2026-12-11 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Model",

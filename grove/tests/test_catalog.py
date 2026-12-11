@@ -218,6 +218,7 @@ class TestExport(CatalogCase):
 		[model] = [m for m in catalog["models"] if seed.get_model_key(m) == self.key(self.model)]
 		self.assertEqual(model["rates"], [{"counter": c, "rate": r} for c, r in self.RATES.items()])
 		self.assertEqual(model["display_name"], "Big Two")
+		self.assertEqual(model["endpoints"], [{"dialect": "openai", "path": "/v1/chat/completions"}])
 		[vendor] = [p for p in catalog["providers"] if p["provider_name"] == "_T-catalog-export"]
 		self.assertEqual(vendor["display_name"], "Catalog Export")
 		self.assertEqual(vendor["extra_headers"], [{"header": "x-export", "value": "1"}])

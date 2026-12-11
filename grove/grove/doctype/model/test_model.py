@@ -10,7 +10,10 @@ from frappe.tests import IntegrationTestCase
 from grove.billing.doctype.model_pricing.test_model_pricing import enabled_pricing
 from grove.catalog import seed
 from grove.grove.doctype.model import model as model_module
+from grove.grove.doctype.model_endpoint.model_endpoint import ENDPOINT_PATHS, get_endpoints
 from grove.grove.doctype.model_id.model_id import ensure_model_id
+from grove.grove.doctype.model_provider.test_model_provider import provider
+from grove.patches.v1_0 import fill_model_endpoints
 
 
 class TestPublishing(IntegrationTestCase):
@@ -191,6 +194,101 @@ class TestModalities(IntegrationTestCase):
 		self.assertEqual(
 			(config["input_modalities"], config["output_modalities"]), (["audio"], ["transcription"])
 		)
+
+
+CHAT, MESSAGES = ("openai", "/v1/chat/completions"), ("anthropic", "/v1/messages")
+
+
+class TestEndpoints(IntegrationTestCase):
+	"""Where a model answers: its Endpoints rows, filled from the outputs when left blank."""
+
+	counter = 0
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		if not frappe.db.exists("Modality", "Transcription"):
+			frappe.get_doc({"doctype": "Modality", "name": "Transcription", "is_output": 1}).insert()
+		openai, anthropic = "https://openai.endpoints.test", "https://anthropic.endpoints.test"
+		cls.openai_only = provider("_T-endpoints-openai", base_url=openai).insert().name
+		cls.dual = provider("_T-endpoints-dual", base_url=openai, anthropic_base_url=anthropic).insert().name
+		cls.bare = provider("_T-endpoints-bare").insert().name
+
+	def model(self, vendor=None, outputs=(), endpoints=()):
+		TestEndpoints.counter += 1
+		model_id = f"endpoints-{TestEndpoints.counter}"
+		fields = {"provider": vendor} if vendor else {"hf_repo": f"org/{model_id}"}
+		fields["output_modalities"] = [{"modality": word} for word in outputs]
+		fields["endpoints"] = [{"dialect": dialect, "path": path} for dialect, path in endpoints]
+		return frappe.get_doc({"doctype": "Model", "model_id": ensure_model_id(model_id), **fields}).insert(
+			ignore_permissions=True
+		)
+
+	def rows(self, doc):
+		return get_endpoints([doc.name])[doc.name]
+
+	def test_a_blank_table_is_filled_from_the_outputs_on_the_apis_the_provider_runs(self):
+		self.assertEqual(self.rows(self.model()), [CHAT, MESSAGES])
+		self.assertEqual(self.rows(self.model(self.dual)), [CHAT, MESSAGES])
+		self.assertEqual(self.rows(self.model(self.openai_only)), [CHAT])
+		self.assertEqual(self.rows(self.model(self.bare)), [])
+		embeddings = self.model(self.dual, outputs=["Embeddings"])
+		self.assertEqual(self.rows(embeddings), [("openai", "/v1/embeddings")])
+		speech = self.model(outputs=["Transcription"])
+		self.assertEqual(
+			self.rows(speech), [("openai", "/v1/audio/transcriptions"), ("openai", "/v1/audio/translations")]
+		)
+
+	def test_the_operators_rows_are_kept_and_only_an_emptied_table_is_filled_again(self):
+		doc = self.model(self.dual, endpoints=[MESSAGES])
+		self.assertEqual(self.rows(doc), [MESSAGES])
+		doc.endpoints = []
+		doc.save()
+		self.assertEqual(self.rows(doc), [CHAT, MESSAGES])
+
+	def test_a_provider_given_a_url_later_moves_no_model(self):
+		doc = self.model(self.openai_only)
+		self.addCleanup(frappe.db.set_value, "Model Provider", self.openai_only, "anthropic_base_url", None)
+		frappe.db.set_value("Model Provider", self.openai_only, "anthropic_base_url", "https://later.test")
+		doc.reload().save()
+		self.assertEqual(self.rows(doc), [CHAT])
+
+	def test_a_path_goes_under_its_own_api_once(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "not a path of the anthropic API"):
+			self.model(endpoints=[("anthropic", "/v1/embeddings")])
+		with self.assertRaisesRegex(frappe.ValidationError, "twice"):
+			self.model(endpoints=[CHAT, CHAT])
+
+	def test_the_form_offers_the_paths_the_check_knows(self):
+		meta = frappe.get_meta("Model Endpoint")
+
+		def options(fieldname):
+			return [option for option in meta.get_field(fieldname).options.split("\n") if option]
+
+		self.assertEqual(options("dialect"), list(ENDPOINT_PATHS))
+		self.assertEqual(
+			sorted(options("path")), sorted(path for paths in ENDPOINT_PATHS.values() for path in paths)
+		)
+
+	def test_publishing_a_vendor_model_needs_an_endpoint_its_provider_runs(self):
+		doc = self.model(self.openai_only, endpoints=[MESSAGES])
+		enabled_pricing(doc.name, completion_tokens=0)
+		doc.reload().published = 1
+		with self.assertRaisesRegex(frappe.ValidationError, "lists no endpoint on an API"):
+			doc.save()
+		doc.reload().published = 1
+		doc.append("endpoints", {"dialect": "openai", "path": "/v1/chat/completions"})
+		doc.save()
+		self.assertEqual(frappe.db.get_value("Model", doc.name, "published"), 1)
+
+	def test_the_patch_fills_a_model_with_no_rows_and_touches_nothing_else(self):
+		blank, kept = self.model(self.dual), self.model(self.dual, endpoints=[MESSAGES])
+		frappe.db.delete("Model Endpoint", {"parent": blank.name})
+		modified = frappe.db.get_value("Model", blank.name, "modified")
+		fill_model_endpoints.execute()
+		self.assertEqual(self.rows(blank), [CHAT, MESSAGES])
+		self.assertEqual(self.rows(kept), [MESSAGES])
+		self.assertEqual(frappe.db.get_value("Model", blank.name, "modified"), modified)
 
 
 class TestReasoningEfforts(IntegrationTestCase):
