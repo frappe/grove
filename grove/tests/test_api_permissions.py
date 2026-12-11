@@ -22,6 +22,7 @@ from grove.api import catalog, control, keys, teams, usage
 from grove.billing.pricing import forget_figures
 from grove.grove.doctype.grove_api_key.grove_api_key import KEY_PREFIX, hash_secret
 from grove.grove.doctype.model_provider.model_provider import self_hosted_provider
+from grove.infrastructure.doctype.geography.geography import get_endpoint
 from grove.infrastructure.doctype.geography.test_geography import make_test_geography
 from grove.utils import utc_today
 
@@ -99,16 +100,16 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		self.addCleanup(frappe.set_user, "Administrator")
 
 	def endpoint(self, geography):
-		return f"https://{frappe.db.get_value('Geography', geography, 'endpoint')}"
+		return f"https://{get_endpoint(geography)}"
 
 	def test_the_catalogue_and_the_usage_report_are_readable(self):
 		self.assertIsInstance(catalog.available_models("nobody"), list)
 		self.assertEqual(usage.usage(["nobody"])["model_summary"], [])
 		[geography] = [g for g in catalog.geographies() if g["name"] == make_test_geography()]
 		self.assertEqual(geography["endpoint"], self.endpoint(geography["name"]))
-		host = frappe.db.get_value("Geography", geography["name"], "endpoint")
-		self.addCleanup(frappe.db.set_value, "Geography", geography["name"], "endpoint", host)
-		frappe.db.set_value("Geography", geography["name"], "endpoint", "")
+		row = frappe.db.get_value("Geography Endpoint", {"parent": geography["name"], "is_primary": 1})
+		self.addCleanup(frappe.db.set_value, "Geography Endpoint", row, "is_primary", 1)
+		frappe.db.set_value("Geography Endpoint", row, "is_primary", 0)
 		[bare] = [g for g in catalog.geographies() if g["name"] == geography["name"]]
 		self.assertIsNone(bare["endpoint"])
 

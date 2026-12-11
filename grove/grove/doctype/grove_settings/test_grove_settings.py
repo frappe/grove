@@ -49,11 +49,10 @@ class TestLineageStaleness(unittest.TestCase):
 
 class TestRenewalIsPerGeography(unittest.TestCase):
 	def test_each_issued_zone_renews_and_one_failing_does_not_stop_the_rest(self):
-		issued = [
-			frappe._dict(name="in", fleet_zone="in.example.com"),
-			frappe._dict(name="eu", fleet_zone="eu.example.com"),
-		]
 		renewed, pushed = [], []
+
+		def get_doc(doctype, name):
+			return SimpleNamespace(fleet_zone=f"{name}.example.com")
 
 		def run_certbot(settings, arguments, geography):
 			if geography == "in":
@@ -62,7 +61,8 @@ class TestRenewalIsPerGeography(unittest.TestCase):
 
 		with (
 			patch.object(frappe, "get_single"),
-			patch.object(frappe, "get_all", return_value=issued),
+			patch.object(frappe, "get_all", return_value=["in", "eu"]),
+			patch.object(frappe, "get_doc", side_effect=get_doc),
 			patch.object(frappe, "db", SimpleNamespace(rollback=lambda: None)),
 			patch.object(frappe, "log_error"),
 			patch.object(tls, "run_certbot", side_effect=run_certbot),
@@ -83,6 +83,54 @@ class TestRenewalIsPerGeography(unittest.TestCase):
 			tls.push_to_proxies("eu")
 		self.assertEqual(len(queried), 3)
 		self.assertEqual({filters["geography"] for filters in queried}, {"eu"})
+
+
+class TestWhatTheCertificateLists(unittest.TestCase):
+	ZONE = "in.example.com"
+
+	def test_the_zone_and_its_wildcard_cover_an_endpoint_at_or_under_the_zone(self):
+		for endpoint in (self.ZONE, f"api.{self.ZONE}", "", None):
+			with self.subTest(endpoint):
+				self.assertEqual(
+					tls.get_certificate_names(self.ZONE, [endpoint]), [self.ZONE, f"*.{self.ZONE}"]
+				)
+
+	def test_an_endpoint_neither_covers_is_listed_once(self):
+		"""The one a geography moved off: a caller still asks for it by name, and the box serves one
+		certificate."""
+		names = tls.get_certificate_names(self.ZONE, ["old.example.net", self.ZONE, "old.example.net"])
+		self.assertEqual(names, [self.ZONE, f"*.{self.ZONE}", "old.example.net"])
+
+	def test_a_name_deeper_than_the_wildcard_reaches_is_listed(self):
+		self.assertIn(
+			"api.eu.in.example.com", tls.get_certificate_names(self.ZONE, ["api.eu.in.example.com"])
+		)
+
+	def obtain(self, names, stale=False):
+		asked = []
+		with (
+			patch.object(frappe, "get_single"),
+			patch.object(tls, "is_lineage_stale", return_value=stale),
+			patch.object(
+				tls, "run_certbot", side_effect=lambda settings, arguments, geography: asked.append(arguments)
+			),
+		):
+			tls.obtain_certificate("in", self.ZONE, names)
+		return asked[0]
+
+	def test_every_name_is_asked_for_under_the_zones_lineage(self):
+		arguments = self.obtain([self.ZONE, f"*.{self.ZONE}", "old.example.net"])
+		self.assertEqual(arguments[:4], ["certonly", "--dns-route53", "--cert-name", self.ZONE])
+		self.assertEqual(
+			[arguments[i + 1] for i, argument in enumerate(arguments) if argument == "-d"],
+			[self.ZONE, f"*.{self.ZONE}", "old.example.net"],
+		)
+
+	def test_a_lineage_listing_other_names_is_reissued_and_an_unchanged_one_kept(self):
+		arguments = self.obtain([self.ZONE])
+		self.assertIn("--renew-with-new-domains", arguments)
+		self.assertIn("--keep-until-expiring", arguments)
+		self.assertIn("--force-renewal", self.obtain([self.ZONE], stale=True))
 
 
 class TestServiceDiscoveryToken(IntegrationTestCase):

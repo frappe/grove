@@ -1,66 +1,50 @@
 {
  "actions": [],
  "autoname": "hash",
- "creation": "2026-11-08 00:00:00",
+ "creation": "2026-12-09 00:00:00",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "server_type",
-  "server",
-  "machine",
-  "column_break_type",
-  "from_instance_type",
-  "instance_type",
+  "job_type",
+  "reference_doctype",
+  "reference_name",
   "column_break_status",
   "status",
   "started_at",
   "ended_at",
+  "section_arguments",
+  "arguments",
   "section_steps",
   "steps",
   "error"
  ],
  "fields": [
   {
-   "fieldname": "server_type",
-   "fieldtype": "Select",
+   "description": "Which job this is. Its steps are in grove/infrastructure/jobs.",
+   "fieldname": "job_type",
+   "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Server Type",
-   "options": "Gateway Server\nGateway Store",
+   "in_standard_filter": 1,
+   "label": "Job Type",
    "reqd": 1,
    "set_only_once": 1
   },
   {
-   "fieldname": "server",
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Reference Doctype",
+   "options": "DocType",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "description": "The doc this job acts on.",
+   "fieldname": "reference_name",
    "fieldtype": "Dynamic Link",
    "in_list_view": 1,
-   "label": "Server",
-   "options": "server_type",
-   "reqd": 1,
-   "set_only_once": 1
-  },
-  {
-   "fieldname": "machine",
-   "fieldtype": "Link",
-   "label": "Machine",
-   "options": "Machine",
-   "read_only": 1
-  },
-  {
-   "fieldname": "column_break_type",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "from_instance_type",
-   "fieldtype": "Data",
-   "label": "From",
-   "read_only": 1
-  },
-  {
-   "description": "Picked from the types the box can move to: same architecture (its image is fixed), virtualised, offered in its zone.",
-   "fieldname": "instance_type",
-   "fieldtype": "Autocomplete",
-   "in_list_view": 1,
-   "label": "Instance Type",
+   "in_standard_filter": 1,
+   "label": "Reference",
+   "options": "reference_doctype",
    "reqd": 1,
    "set_only_once": 1
   },
@@ -73,6 +57,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "in_list_view": 1,
+   "in_standard_filter": 1,
    "label": "Status",
    "no_copy": 1,
    "options": "Pending\nRunning\nSuccess\nFailure",
@@ -93,16 +78,30 @@
    "read_only": 1
   },
   {
+   "fieldname": "section_arguments",
+   "fieldtype": "Section Break",
+   "label": "Arguments"
+  },
+  {
+   "description": "What the job was asked for, and what it noted down when it was made.",
+   "fieldname": "arguments",
+   "fieldtype": "Code",
+   "label": "Arguments",
+   "options": "JSON",
+   "read_only": 1,
+   "set_only_once": 1
+  },
+  {
    "fieldname": "section_steps",
    "fieldtype": "Section Break",
    "label": "Steps"
   },
   {
-   "description": "One background job each, in table order. A failed step starts the box again on whatever type it has and lifts the maintenance this resize set.",
+   "description": "One background job each, in table order.",
    "fieldname": "steps",
    "fieldtype": "Table",
    "label": "Steps",
-   "options": "Server Resize Step",
+   "options": "Grove Job Step",
    "read_only": 1
   },
   {
@@ -113,11 +112,12 @@
    "read_only": 1
   }
  ],
+ "in_create": 1,
  "links": [],
- "modified": "2026-11-08 00:00:00",
+ "modified": "2026-12-09 00:00:00",
  "modified_by": "Administrator",
  "module": "Infrastructure",
- "name": "Server Resize",
+ "name": "Grove Job",
  "owner": "Administrator",
  "permissions": [
   {

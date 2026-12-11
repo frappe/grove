@@ -12,6 +12,7 @@ from frappe.model.document import Document
 from grove import failure
 from grove.infrastructure.ansible import AnsibleHost, task_result
 from grove.infrastructure.cloud_provider.base import CloudClientError
+from grove.infrastructure.doctype.geography.geography import get_fleet_zone
 from grove.infrastructure.doctype.ssh_key.ssh_key import injected_public_keys
 from grove.naming import GeneratedName, next_machine_name
 from grove.utils import vram_gb_from_mib
@@ -79,7 +80,7 @@ class Machine(GeneratedName, AnsibleHost, Document):
 		if not self.machine_type:
 			frappe.throw("Set a Machine Type — it is the start of this box's name.")
 		geography = frappe.db.get_value("Region", self.region, "geography") if self.region else None
-		zone = frappe.db.get_value("Geography", geography, "fleet_zone") if geography else ""
+		zone = get_fleet_zone(geography) if geography else ""
 		return next_machine_name(NAME_PREFIX[self.machine_type], self.region, zone)
 
 	def validate(self):

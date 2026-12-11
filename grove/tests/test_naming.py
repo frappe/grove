@@ -10,7 +10,7 @@ from unittest.mock import patch
 import frappe
 
 from grove.infrastructure.doctype.machine.machine import NAME_PREFIX, Machine
-from grove.naming import next_machine_name, next_replica_name, short_name
+from grove.naming import next_machine_name, next_replica_name, rezone, short_name
 from grove.utils import is_label, slugify
 
 ZONE = "grove.example.com"
@@ -98,9 +98,10 @@ class TestAMachineIsNamedByWhatItBacks(unittest.TestCase):
 	def generated(self, zone="", **fields):
 		"""What the Machine asks next_machine_name for: its prefix, region and its Geography's zone."""
 		machine = SimpleNamespace(**{"machine_type": "Inference", "region": "ap-south-1", **fields})
-		values = {("Region", "ap-south-1", "geography"): "in", ("Geography", "in", "fleet_zone"): zone}
+		values = {("Region", "ap-south-1", "geography"): "in"}
 		with (
 			patch("grove.infrastructure.doctype.machine.machine.next_machine_name", lambda *args: args),
+			patch("grove.infrastructure.doctype.machine.machine.get_fleet_zone", {"in": zone}.get),
 			patch.object(frappe, "db", SimpleNamespace(get_value=lambda *key: values[key])),
 			patch.object(frappe, "throw", side_effect=ValueError),
 		):
@@ -161,6 +162,26 @@ class TestDeploymentNaming(unittest.TestCase):
 		generated = self.name(model="acme/Qwen3.5 Coder")
 		self.assertEqual(generated, "qwen3.5-coder-ap-south-1-inf3-00001")
 		self.assertRegex(generated, r"^[a-z0-9._-]+$")
+
+
+class TestANameUnderANewZone(unittest.TestCase):
+	"""A geography that moves zones renames the docs named under the old one, and only those."""
+
+	def test_a_name_under_the_former_zone_keeps_its_label(self):
+		self.assertEqual(
+			rezone(f"store2-ap-south-1.{ZONE}", ZONE, "new.example.com"),
+			"store2-ap-south-1.new.example.com",
+		)
+
+	def test_a_label_and_a_name_under_another_zone_stay(self):
+		for name in ("gw1-ap-south-1", "gw1-ap-south-1.new.example.com", "", None):
+			with self.subTest(name):
+				self.assertEqual(rezone(name, ZONE, "new.example.com"), name)
+
+	def test_with_no_former_zone_nothing_is_renamed(self):
+		for name in ("gw1-ap-south-1", f"gw1-ap-south-1.{ZONE}"):
+			with self.subTest(name):
+				self.assertEqual(rezone(name, "", "new.example.com"), name)
 
 
 if __name__ == "__main__":

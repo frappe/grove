@@ -15,8 +15,10 @@ from frappe.utils import escape_html
 from grove import failure
 from grove.infrastructure import datum
 from grove.infrastructure.cloud_provider.dns import Route53Client, Route53Error
+from grove.infrastructure.doctype.grove_job.grove_job import GroveJob
 from grove.infrastructure.server import Server
 from grove.infrastructure.tls import dns_credentials
+from grove.naming import rezone
 from grove.pathway.run import Target
 
 INSTANCE_TYPES_TTL_SEC = 6 * 3600
@@ -125,6 +127,36 @@ class NamedHost(Server):
 				raise
 			return None
 
+	def rename_to_zone(self, former_zone):
+		"""A Geography Endpoint Move's first half for this box: Machine and server off `former_zone`
+		and onto the Geography's; a one-label name stays. rename_doc carries every Link to them.
+		→ the server doc as it is now named."""
+		zone = self.fleet_zone
+		for doctype, name in (("Machine", self.machine), (self.doctype, self.name)):
+			if (renamed := rezone(name, former_zone, zone)) != name:
+				frappe.rename_doc(doctype, name, renamed)
+		return frappe.get_doc(self.doctype, rezone(self.name, former_zone, zone))
+
+	def move_records(self, former_zone, **play_reference):
+		"""The second half, once renamed: its records written under the new name, the box answering
+		there, its record under `former_zone` deleted. Safe to repeat. Vector is the move's own
+		step, after every box. → the play that deployed its certificate, if one ran."""
+		self.sync_dns_records()
+		play_name = self.answer_at_hostname(**play_reference)
+		self.delete_former_record(former_zone)
+		return play_name
+
+	def answer_at_hostname(self, **play_reference):
+		"""What a box needs past its record before it is dialled at a new name. Nothing here: a
+		Gateway Store is never dialled by name."""
+
+	def delete_former_record(self, former_zone):
+		"""The A record this box answered at under `former_zone`. A gateway's rows at an endpoint its
+		Geography moved off are not here: the Geography keeps those in step until it is removed."""
+		client = self.dns_client()
+		if client and former_zone and former_zone != self.fleet_zone:
+			client.delete_records_at(former_zone, [f"{self.short_name}.{former_zone}"])
+
 	def on_update(self):
 		if self.has_value_changed("status") and self.status == "Terminated":
 			self.remove_dns_records()
@@ -140,7 +172,7 @@ class NamedHost(Server):
 
 	@frappe.whitelist()
 	def resize_options(self):
-		"""What a Server Resize form shows: this box's type, and the types it can move to — no GPUs
+		"""What the Resize Server prompt shows: this box's type, and the types it can move to — no GPUs
 		(a gateway or store has no use for one). The list is cached six hours: 400-odd types over
 		several pages, changing slower than a form opens. The insert check still has the last word."""
 		machine = frappe.get_doc("Machine", self.machine)
@@ -167,12 +199,10 @@ class NamedHost(Server):
 
 	@frappe.whitelist()
 	def resize(self, instance_type: str):
-		"""Button: a Server Resize for this box, ready to Start from its form. Gateway Server and
-		Gateway Store."""
-		from grove.infrastructure.doctype.server_resize.server_resize import ServerResize
-
-		name = ServerResize.create(self, instance_type)
-		frappe.msgprint(f"Server Resize {name} is ready — Start it there.", alert=True)
+		"""Button: a Server Resize for this box, a Grove Job ready to Start from its form. Gateway
+		Server and Gateway Store."""
+		name = GroveJob.create(self, "Server Resize", instance_type=instance_type)
+		frappe.msgprint(f"Grove Job {name} is ready — Start it there.", alert=True)
 		return name
 
 	@frappe.whitelist()
@@ -252,6 +282,25 @@ class FleetHost(NamedHost):
 	def health_url(self):
 		return (self.admin_url or "").removesuffix("/grove-admin") + "/healthz"
 
+	def answer_at_hostname(self, **play_reference):
+		"""The certificate for the new name onto the box, the Admin URL onto that name, then a GET
+		that has to verify, asked again while the record and the certificate settle. Any status is
+		an answer; a failed lookup or handshake is not. → the play."""
+		play_name, rc = self.deploy_tls(**play_reference)
+		if rc != 0:
+			frappe.throw(f"deploy_tls.yml failed on {self.name} (Ansible Play {play_name}).")
+		self.set_admin_url()
+		frappe.db.set_value(self.doctype, self.name, "admin_url", self.admin_url)
+		error = None
+		for _ in range(30):
+			try:
+				requests.get(self.health_url, timeout=5)
+				return play_name
+			except requests.RequestException as e:
+				error = e
+				time.sleep(2)
+		frappe.throw(f"{self.name} does not answer at {self.health_url}: {error}")
+
 	@frappe.whitelist()
 	def ping(self):
 		"""Button: GET /healthz from the control plane. A 503 is still reachable; its body says why."""
@@ -288,11 +337,12 @@ class FleetHost(NamedHost):
 			frappe.db.set_value(self.doctype, self.name, "agent_version", version)
 
 	@frappe.whitelist()
-	def deploy_tls(self):
+	def deploy_tls(self, **play_reference):
 		return self.run_playbook(
 			"deploy_tls.yml",
 			project="Gateway Server",
 			extravars=self.tls_variables,
+			**play_reference,
 		)
 
 

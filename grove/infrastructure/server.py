@@ -1,6 +1,7 @@
 import frappe
 
 from grove.infrastructure.ansible import AnsibleHost
+from grove.infrastructure.doctype.geography.geography import get_fleet_zone
 from grove.naming import GeneratedName, short_name
 from grove.utils import validate_label_name
 
@@ -24,7 +25,7 @@ class Server(GeneratedName, AnsibleHost):
 
 	@property
 	def fleet_zone(self):
-		return frappe.db.get_value("Geography", self.geography, "fleet_zone")
+		return get_fleet_zone(self.geography)
 
 	@property
 	def archive_blockers(self):

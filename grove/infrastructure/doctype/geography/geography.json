@@ -6,10 +6,10 @@
  "engine": "InnoDB",
  "field_order": [
   "label",
-  "fleet_zone",
   "column_break_htfv",
-  "endpoint",
   "is_default",
+  "section_endpoints",
+  "endpoints",
   "fleet_certificate_tab",
   "section_fleet_tls",
   "fleet_tls_expires_on",
@@ -31,22 +31,6 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Label"
-  },
-  {
-   "description": "Public host clients in this geography hit, e.g. api.eu.grove.example.com. Exactly one label under the Fleet Zone, because that is all the wildcard certificate covers. Every gateway in this geography answers for it behind one health-checked DNS set. Fixed while any gateway is live.",
-   "fieldname": "endpoint",
-   "fieldtype": "Data",
-   "in_list_view": 1,
-   "label": "Endpoint",
-   "reqd": 1,
-   "unique": 1
-  },
-  {
-   "description": "This geography's public Route53 hosted zone, e.g. eu.grove.example.com. Every box in it is named . and serves one wildcard certificate for the zone, which also covers the Endpoint. Blank = no TLS: its boxes serve in the clear on port 80. The DNS Provider in Grove Settings must own it.",
-   "fieldname": "fleet_zone",
-   "fieldtype": "Data",
-   "label": "Fleet Zone",
-   "reqd": 1
   },
   {
    "fieldname": "section_fleet_tls",
@@ -81,7 +65,7 @@
    "read_only": 1
   },
   {
-   "description": "What that run printed, successful or not. A renewal that was not yet due says so here and changes nothing else \u2014 which is the normal nightly result.",
+   "description": "What that run printed, successful or not. A renewal that was not yet due says so here and changes nothing else — which is the normal nightly result.",
    "fieldname": "fleet_tls_last_output",
    "fieldtype": "Code",
    "label": "Last certbot Output",
@@ -134,6 +118,18 @@
    "fieldname": "backup_secret_access_key",
    "fieldtype": "Password",
    "label": "Secret Access Key"
+  },
+  {
+   "fieldname": "section_endpoints",
+   "fieldtype": "Section Break",
+   "label": "Endpoints"
+  },
+  {
+   "description": "Every host this geography's gateways answer on. The ticked row is the primary: its Endpoint is the one handed to callers, and its Hosted Zone is the zone every box here is named under and holds a certificate for. The others are ones it moved off, kept answering and on the certificate until removed. Typed here only while no gateway is live; after that a Geography Endpoint Move writes the rows and Remove takes one away.",
+   "fieldname": "endpoints",
+   "fieldtype": "Table",
+   "label": "Endpoints",
+   "options": "Geography Endpoint"
   }
  ],
  "links": [
@@ -153,7 +149,7 @@
    "link_fieldname": "geography"
   }
  ],
- "modified": "2026-10-14 15:00:00.000000",
+ "modified": "2026-12-11 01:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Geography",

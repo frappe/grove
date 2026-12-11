@@ -36,9 +36,44 @@ unhealthy it still answers with up to eight of them, so the last gateway is neve
 a gateway in maintenance still receives clients, and they get its 503 with Retry-After.
 
 **Ownership.** A Gateway Server owns its own name record, its multivalue row and its endpoint health
-check, which is created once and kept on the box's current address (`GatewayServer.ensure_health_check`:
+check, which is created once and kept on the box's current address and name (`GatewayServer.ensure_health_check`:
 **Sync DNS Records** after a stop/start moves it, else it would probe the old IP for good) and probes
 pathway's `/healthz` on :80. An ingress gets only its own name record.
+
+## A Geography that moved: more than one endpoint
+
+A **Geography Endpoint Move** (a Grove Job) changes a Geography's zone and endpoint with the gateways live. The
+endpoint it left stays a row in the Geography's **Endpoints** table, with the hosted zone it lives in, and keeps
+answering:
+
+```
+<new endpoint>   in <new zone>   the primary; each gateway writes its own row (as above)
+<old endpoint>   in <old zone>   same gateways, same health checks; the Geography writes the set
+```
+
+- **The Geography owns the other endpoints' rows** (`Geography.sync_other_endpoints`). Every gateway
+  DNS sync ends with it, so a new address or a new gateway reaches the old endpoint too. The set is
+  replaced in one change batch (`replace_gateway_rows`): rows whose identifier is no longer a gateway
+  are deleted as listed and the live ones upserted, so the name is never empty and a row written
+  under a doc name since renamed does not linger. A CNAME would be simpler and is not possible: none
+  is allowed at a zone apex, and an alias cannot cross hosted zones.
+- **A gateway leaving** drops out of the other endpoints before its health check is deleted
+  (`GatewayServer.remove_dns_records`): those rows name the check too.
+- **The move, per box** (`NamedHost.rename_to_zone`, then `move_records`): Machine and server renamed
+  under the new zone, records written there (the health check's name follows), the certificate deployed and the Admin URL moved
+  to the new name (gateways), one verified GET at the new name, then the box's A record in the old
+  zone deleted as listed (`delete_records_at`). Gateways go first, so the new endpoint resolves
+  seconds after the Geography starts handing it out; a caller that got it in the minute before the
+  first gateway holds the new certificate fails verification until it lands. Vector is updated
+  afterwards, as the move's last rows, on each box whose name or Machine's name changed.
+- **Remove** on a row deletes that endpoint's A sets as listed, drops the row and reissues the
+  certificate without the name. A hosted zone already deleted is tolerated there, since a name on the
+  certificate that can no longer be proven fails every renewal.
+
+Not followed by the move: an Inference Server, Ingress Server or Monitoring Agent keeps its record
+in the old zone (**Sync DNS Records** on each writes the new one), the old hosted zone and its
+delegation are deleted by hand, and `agent.env` on a gateway takes the new names at the next Deploy
+Agent.
 
 ## Rules Route53 enforces that the code is shaped around
 
