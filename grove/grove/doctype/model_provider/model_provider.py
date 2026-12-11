@@ -15,6 +15,8 @@ ANTHROPIC_VERSION = "2023-06-01"
 HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 CREDENTIAL_HEADERS = ("authorization", "x-api-key")
 BILLING_USES = ("Billing", "API Calls and Billing")
+# The URL field that says a vendor runs an API.
+API_URL_FIELDS = {"openai": "base_url", "anthropic": "anthropic_base_url"}
 
 
 class ModelProvider(Document):
@@ -207,3 +209,10 @@ def on_doctype_update():
 
 def self_hosted_provider():
 	return frappe.db.get_value("Model Provider", {"is_self_hosted": 1}, "name")
+
+
+def get_apis(provider):
+	"""The APIs a provider record answers on: every one when it is ours, else those it has a URL for."""
+	fields = ["is_self_hosted", *API_URL_FIELDS.values()]
+	record = frappe.get_cached_value("Model Provider", provider, fields, as_dict=True)
+	return [api for api, field in API_URL_FIELDS.items() if record.is_self_hosted or record[field]]

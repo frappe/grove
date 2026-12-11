@@ -1,0 +1,92 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-11 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "model",
+  "model_key",
+  "column_break_geography",
+  "geography",
+  "section_fallbacks",
+  "fallbacks"
+ ],
+ "fields": [
+  {
+   "description": "The model these stand in for. One Model Fallback per model per geography. Set once.",
+   "fieldname": "model",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Model",
+   "options": "Model",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fetch_from": "model.model_key",
+   "fieldname": "model_key",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Model Key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_geography",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "The geography whose gateways use this list. Left blank, it is the default Geography. A vendor model, here or below, must be this geography's. Set once.",
+   "fieldname": "geography",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Geography",
+   "options": "Geography",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "description": "Used only for a request that sends \"server_fallbacks\": true. The gateway walks the list in Priority order when the model cannot serve, and hands the request to at most 3 of them: one the caller's key is not granted, one with no row for the endpoint called, or one at its rate limit is passed over and does not count. A stand-in bills at its own price.",
+   "fieldname": "section_fallbacks",
+   "fieldtype": "Section Break",
+   "label": "Stand-ins"
+  },
+  {
+   "description": "Up to 10, nearest to the model first. Each must share an endpoint with the model.",
+   "fieldname": "fallbacks",
+   "fieldtype": "Table",
+   "label": "Fallbacks",
+   "options": "Model Fallback Row",
+   "reqd": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-11 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Grove",
+ "name": "Model Fallback",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "model_key,geography",
+ "show_title_field_in_link": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "model_key",
+ "track_changes": 1
+}

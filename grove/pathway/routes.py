@@ -8,6 +8,9 @@ import frappe
 
 from grove.billing.pricing import PriceBook
 from grove.grove.doctype.model.model import get_modalities, get_reasoning_efforts
+from grove.grove.doctype.model_endpoint.model_endpoint import ENDPOINT_PATHS, get_endpoints
+from grove.grove.doctype.model_fallback.model_fallback import get_fallbacks
+from grove.grove.doctype.model_provider.model_provider import API_URL_FIELDS
 from grove.infrastructure.net import private_url
 from grove.naming import short_name
 from grove.serving.base import engine_class
@@ -118,13 +121,16 @@ def gateway_routes(geography):
 	key_of = {m.name: m.model_key for m in models}
 	vendors = vendor_endpoints(geography)
 	upstream = {m.name: upstream_model(m, m.provider_name in vendors) for m in models}
+	endpoints = get_endpoints([m.name for m in models])
 	engine_rows = replica_rows(replicas, kinds, ingress_targets(geography)) + pod_rows(geography, kinds)
 	routes = {}
 	for model, row in engine_rows:
 		routes.setdefault(key_of[model], []).append({**row, "upstream_model": upstream.get(model, "")})
-	add_vendor_routes(routes, models, vendors, upstream)
+	add_vendor_routes(routes, models, vendors, upstream, endpoints)
+	stamp_paths(routes, models, endpoints)
 	stamp_modalities(routes, models)
 	stamp_reasoning_efforts(routes, models)
+	stamp_fallbacks(routes, geography)
 	routes = published_routes(routes, models)
 	for rows in routes.values():
 		rows.sort(key=lambda r: r["deployment"])  # stable hash whatever the query order
@@ -188,10 +194,32 @@ def pod_rows(geography, kinds):
 	return rows
 
 
+def stamp_paths(routes, models, endpoints):
+	"""The gated paths each model answers on, on every row of it: a vendor row carries those of its
+	own API, a row we run every one. The gateway refuses any other gated path before the dial.
+	Sorted, so reordering the table pushes nothing."""
+	by_key = {m.model_key: endpoints[m.name] for m in models}
+	for key, rows in routes.items():
+		for row in rows:
+			row["paths"] = sorted(
+				path
+				for dialect, path in by_key[key]
+				if row.get("kind") != "provider" or dialect == row["dialect"]
+			)
+
+
+def stamp_fallbacks(routes, geography):
+	"""The operator's stand-ins on every row of the model, in Priority order. Never sorted: the
+	order is the ranking. A model with no Model Fallback carries no field."""
+	for key, fallbacks in get_fallbacks(geography).items():
+		for row in routes.get(key, ()):
+			row["fallbacks"] = fallbacks
+
+
 def stamp_modalities(routes, models):
 	"""What each model takes and gives, on every row of it — deploy:<model> is the only thing
 	pushed per model, and a record of its own would be a new namespace for two short lists. The
-	gateway reads which surfaces the model answers on off the outputs; the inputs it only carries."""
+	gateway reads the inputs for a fallback; the outputs it only carries, now that a row has `paths`."""
 	modalities = get_modalities([m.name for m in models])
 	by_key = {m.model_key: modalities[m.name] for m in models}
 	for key, rows in routes.items():
@@ -284,12 +312,7 @@ def vendor_endpoints(geography):
 	for name in frappe.get_all("Model Provider", filters={"geography": geography}, pluck="name"):
 		provider = frappe.get_cached_doc("Model Provider", name)
 		fronts = [
-			(url, dialect)
-			for url, dialect in (
-				(provider.base_url, "openai"),
-				(provider.get("anthropic_base_url"), "anthropic"),
-			)
-			if url
+			(provider.get(field), dialect) for dialect, field in API_URL_FIELDS.items() if provider.get(field)
 		]
 		if not fronts:
 			continue
@@ -320,31 +343,37 @@ def denied_tools():
 	return {name: sorted(tools) for name, tools in out.items()}
 
 
-def get_dialects(models, geography):
-	"""{model doc name: the client surfaces that reach it in `geography`}, as the gateway routes it:
-	an engine of ours answers chat on both and the rest on OpenAI's, a vendor only on the fronts
-	it runs — and, like an engine, only OpenAI's when it gives no text. `models` carry
-	`provider_name` and `is_self_hosted` as `models_in` reads them."""
+def get_served_endpoints(models, geography):
+	"""{model doc name: the (API, path) rows that reach it in `geography`}, as the gateway routes
+	it: the endpoints the model lists, on every API for a model of ours and on a vendor's fronts
+	for its own. `models` carry `provider_name` and `is_self_hosted` as `models_in` reads them."""
 	fronts = {
 		name: [dialect for _, dialect in vendor["fronts"]]
 		for name, vendor in vendor_endpoints(geography).items()
 	}
-	modalities = get_modalities([model.name for model in models])
-	dialects = {}
-	for model in models:
-		chats = "text" in modalities[model.name]["output_modalities"]
-		if not model.is_self_hosted:
-			dialects[model.name] = [d for d in fronts.get(model.provider_name, []) if chats or d == "openai"]
-		elif chats:
-			dialects[model.name] = ["openai", "anthropic"]
-		else:
-			dialects[model.name] = ["openai"]
-	return dialects
+	endpoints = get_endpoints([model.name for model in models])
+	return {
+		model.name: [
+			(dialect, path)
+			for dialect, path in endpoints[model.name]
+			if model.is_self_hosted or dialect in fronts.get(model.provider_name, ())
+		]
+		for model in models
+	}
 
 
-def add_vendor_routes(routes, models, vendors, upstream):
-	"""One row per published Model per front the third party runs — two for a dual-front vendor
-	(DeepSeek's /anthropic), so one provider record serves both surfaces. No capacity of ours to
+def get_dialects(served):
+	"""{model doc name: the client APIs that reach it}, off `get_served_endpoints`."""
+	return {
+		model: [api for api in ENDPOINT_PATHS if any(dialect == api for dialect, _ in rows)]
+		for model, rows in served.items()
+	}
+
+
+def add_vendor_routes(routes, models, vendors, upstream, endpoints):
+	"""One row per published Model per front the third party runs that the model lists an endpoint
+	on — two for a dual-front vendor (DeepSeek's /anthropic), so one provider record serves both
+	surfaces. No capacity of ours to
 	divide — the vendor's own 429 is the only cap — so capacity stays 0. A vendor is no placement
 	of ours, so `deployment` and `server` stay blank and `vendor` names it. The keys ride
 	`credentials`, never `internal_key`: that is the single-key spelling every engine row keeps.
@@ -354,6 +383,8 @@ def add_vendor_routes(routes, models, vendors, upstream):
 			continue
 		vendor = vendors[model.provider_name]
 		for engine_url, dialect in vendor["fronts"]:
+			if not any(listed == dialect for listed, _ in endpoints[model.name]):
+				continue
 			routes.setdefault(model.model_key, []).append(
 				{
 					"engine_url": engine_url,

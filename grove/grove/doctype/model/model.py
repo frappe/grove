@@ -7,7 +7,12 @@ from frappe.model.document import Document
 
 from grove import failure
 from grove.catalog import seed
-from grove.grove.doctype.model_provider.model_provider import self_hosted_provider
+from grove.grove.doctype.model_endpoint.model_endpoint import ENDPOINT_PATHS, OUTPUT_ENDPOINTS
+from grove.grove.doctype.model_provider.model_provider import (
+	API_URL_FIELDS,
+	get_apis,
+	self_hosted_provider,
+)
 
 HF_CONFIG_URL = "https://huggingface.co/{repo}/resolve/main/config.json"
 HF_TREE_URL = "https://huggingface.co/api/models/{repo}/tree/main?limit=1000"
@@ -29,6 +34,7 @@ class Model(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		from grove.grove.doctype.model_endpoint.model_endpoint import ModelEndpoint
 		from grove.grove.doctype.model_modality_row.model_modality_row import ModelModalityRow
 		from grove.grove.doctype.model_reasoning_effort_row.model_reasoning_effort_row import (
 			ModelReasoningEffortRow,
@@ -37,6 +43,7 @@ class Model(Document):
 		attention_heads: DF.Int
 		enable_auto_tool_choice: DF.Check
 		enable_prefix_caching: DF.Check
+		endpoints: DF.Table[ModelEndpoint]
 		fallback_reasoning_effort: DF.Link | None
 		geography: DF.Link | None
 		hf_repo: DF.Data | None
@@ -61,6 +68,7 @@ class Model(Document):
 	def validate(self):
 		self.set_model_key()
 		self.set_modalities()
+		self.set_endpoints()
 		self.validate_reasoning_efforts()
 		self.provider_is_self_hosted = self.is_self_hosted
 		if self.provider_is_self_hosted and not self.hf_repo:
@@ -75,6 +83,7 @@ class Model(Document):
 
 	def onload(self):
 		self.set_onload("has_catalog_pricing", self.has_catalog_pricing)
+		self.set_onload("endpoint_paths", {api: ENDPOINT_PATHS[api] for api in get_apis(self.provider)})
 		if self.published:
 			self.set_onload("is_granted", self.is_granted)
 
@@ -115,6 +124,13 @@ class Model(Document):
 			frappe.throw(
 				f"{self.model_key} has nothing serving it: no Active replica, Running pod or vendor endpoint."
 			)
+		# An engine of ours also answers paths the table does not gate, so only a vendor is held to it.
+		apis = get_apis(self.provider)
+		if not self.is_self_hosted and not any(row.dialect in apis for row in self.endpoints):
+			frappe.throw(
+				f"{self.model_key} lists no endpoint on an API {self.provider_name} has a URL for. "
+				"Add one under Endpoints."
+			)
 
 	def set_model_key(self):
 		"""`<provider name>/<model id>`, set once and then frozen — the key is inside every route,
@@ -149,6 +165,22 @@ class Model(Document):
 					f"{self.meta.get_label(fieldname)} takes each of {', '.join(sorted(known))} once; "
 					f"not {', '.join(wrong)}."
 				)
+
+	def set_endpoints(self):
+		"""A blank table is every endpoint the outputs answer on, on the APIs the provider runs. Each
+		row is a path of its own API, listed once."""
+		if not self.endpoints:
+			apis = get_apis(self.provider)
+			for output in [row.modality for row in self.output_modalities]:
+				for dialect, path in OUTPUT_ENDPOINTS.get(output, ()):
+					if dialect in apis:
+						self.append("endpoints", {"dialect": dialect, "path": path})
+		pairs = [(row.dialect, row.path) for row in self.endpoints]
+		for dialect, path in pairs:
+			if path not in ENDPOINT_PATHS.get(dialect, ()):
+				frappe.throw(f"Endpoints: {path} is not a path of the {dialect} API.")
+			if pairs.count((dialect, path)) > 1:
+				frappe.throw(f"Endpoints lists {dialect} {path} twice.")
 
 	def validate_reasoning_efforts(self):
 		words = [row.reasoning_effort for row in self.supported_reasoning_efforts]
@@ -385,7 +417,7 @@ def has_vendor_front(provider):
 	"""Whether this provider record dials a vendor: the model's own geography, not any other's."""
 	if not provider:
 		return False
-	fronts = frappe.db.get_value("Model Provider", provider, ["base_url", "anthropic_base_url"])
+	fronts = frappe.db.get_value("Model Provider", provider, list(API_URL_FIELDS.values()))
 	return any(fronts or ())
 
 

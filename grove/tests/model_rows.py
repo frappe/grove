@@ -2,9 +2,12 @@
 names its docs by the key for readability; `model_key` is set from the name unless given. What a
 model takes and gives rides on the fixture as two lists, text unless given; `modality_rows` turns
 them into the child rows the code reads, each naming its Modality record (`Text` for `text`).
-Reasoning efforts ride the same way, a list in rank order; `reasoning_effort_rows` makes their rows."""
+Reasoning efforts ride the same way, a list in rank order; `reasoning_effort_rows` makes their rows.
+Endpoints are a list of (API, path) under `endpoints`; a fixture without one has what a blank table
+is filled with for its outputs, on both APIs. `endpoint_rows` makes their rows."""
 
 from grove.catalog.seed import MODALITY_FIELDS
+from grove.grove.doctype.model_endpoint.model_endpoint import OUTPUT_ENDPOINTS
 
 
 def model_row(name, provider_name="frappe", geography=None, **fields):
@@ -29,6 +32,21 @@ def modality_rows(models):
 		for model in models
 		for fieldname in MODALITY_FIELDS
 		for word in model[fieldname]
+	]
+
+
+def endpoint_rows(models):
+	"""The rows as `get_endpoints` reads them."""
+	return [
+		{"parent": model["name"], "dialect": dialect, "path": path}
+		for model in models
+		for dialect, path in model.get("endpoints", default_endpoints(model))
+	]
+
+
+def default_endpoints(model):
+	return [
+		pair for word in model["output_modalities"] for pair in OUTPUT_ENDPOINTS.get(word.capitalize(), ())
 	]
 
 

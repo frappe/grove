@@ -1,0 +1,44 @@
+{
+ "actions": [],
+ "creation": "2026-12-11 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "dialect",
+  "path"
+ ],
+ "fields": [
+  {
+   "columns": 3,
+   "description": "The gateway base a caller uses: /openai or /anthropic.",
+   "fieldname": "dialect",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "API",
+   "options": "\nopenai\nanthropic",
+   "reqd": 1
+  },
+  {
+   "columns": 7,
+   "description": "A path of that API, as the caller sends it after the base.",
+   "fieldname": "path",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Path",
+   "options": "\n/v1/chat/completions\n/v1/embeddings\n/v1/audio/transcriptions\n/v1/audio/translations\n/v1/messages",
+   "reqd": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-11 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Grove",
+ "name": "Model Endpoint",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

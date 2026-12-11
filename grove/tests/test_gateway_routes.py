@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import frappe
 
-from grove.tests.model_rows import modality_rows, model_row
+from grove.tests.model_rows import endpoint_rows, modality_rows, model_row
 
 ZONE = "grove.example.com"
 
@@ -94,6 +94,7 @@ class FakeQuery:
 		rows = {
 			"Model": MODELS,
 			"Model Modality Row": modality_rows(MODELS),
+			"Model Endpoint": endpoint_rows(MODELS),
 			"Model Replica": DEPLOYMENTS,
 			"Pod": PODS,
 			"Ingress Server": INGRESSES,

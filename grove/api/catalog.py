@@ -29,18 +29,24 @@ def geographies():
 def available_models(team: str, geography: str | None = None):
 	"""The published models a key of `team` in `geography` (the default one when none) may call:
 	the team's own reach, never another team's, nor the default group's unless the team is in it,
-	nor a key's own groups (a trial's). A team the caller cannot read has none."""
+	nor a key's own groups (a trial's). A team the caller cannot read has none. `endpoints` is where
+	each answers, `dialects` the APIs of those; `fallbacks` is the operator's stand-ins a request
+	gets with `server_fallbacks`, nearest first, only the ones listed here."""
 	from grove.access import get_reachable_models
 	from grove.grove.doctype.model.model import get_modalities
-	from grove.pathway.routes import get_dialects, models_in
+	from grove.grove.doctype.model_fallback.model_fallback import get_fallbacks
+	from grove.pathway.routes import get_dialects, get_served_endpoints, models_in
 
 	geography = geography or default_geography()
 	reachable = set(get_reachable_models(team, geography))
 	if not reachable:
 		return []
 	models = [m for m in models_in(geography) if m.published and m.model_key in reachable]
-	dialects = get_dialects(models, geography)
+	endpoints = get_served_endpoints(models, geography)
+	dialects = get_dialects(endpoints)
 	modalities = get_modalities([m.name for m in models])
+	listed = {m.model_key for m in models}
+	fallbacks = get_fallbacks(geography)
 	return [
 		{
 			"name": m.model_key,
@@ -52,6 +58,8 @@ def available_models(team: str, geography: str | None = None):
 			"zero_data_retention": bool(m.zero_data_retention),
 			"geography": m.geography,
 			"dialects": dialects[m.name],
+			"endpoints": [{"dialect": dialect, "path": path} for dialect, path in endpoints[m.name]],
+			"fallbacks": [key for key in fallbacks.get(m.model_key, []) if key in listed],
 		}
 		for m in sorted(models, key=lambda m: m.model_key)
 	]

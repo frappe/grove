@@ -13,7 +13,13 @@ from unittest.mock import patch
 
 import frappe
 
-from grove.tests.model_rows import modality_rows, model_row, placement, reasoning_effort_rows
+from grove.tests.model_rows import (
+	endpoint_rows,
+	modality_rows,
+	model_row,
+	placement,
+	reasoning_effort_rows,
+)
 
 MODELS = [
 	model_row("frappe/qwen3-8b", model_id="qwen3-8b"),
@@ -51,6 +57,14 @@ MODELS = [
 		supported_reasoning_efforts=["max"],
 	),
 	model_row("kimi/embed", "kimi", model_id="embed", output_modalities=["embeddings"]),
+	model_row("dual/chat-only", "dual", model_id="chat-only", endpoints=[("openai", "/v1/chat/completions")]),
+]
+# The operator's stand-ins as `get_fallbacks` reads them, already in Priority order.
+FALLBACKS = [{"name": "MF-1", "model_key": "kimi/k2"}, {"name": "MF-2", "model_key": "nobody/routed"}]
+FALLBACK_ROWS = [
+	{"parent": "MF-1", "model_key": "kimi/embed"},
+	{"parent": "MF-1", "model_key": "deepseek/deepseek-chat"},
+	{"parent": "MF-2", "model_key": "kimi/k2"},
 ]
 PROVIDERS = {
 	# `keys` become the record's keys: (key id, secret[, disabled]), a blank secret standing for
@@ -101,6 +115,9 @@ class FakeQuery:
 		rows = {
 			"Model": MODELS,
 			"Model Modality Row": modality_rows(MODELS),
+			"Model Endpoint": endpoint_rows(MODELS),
+			"Model Fallback": FALLBACKS,
+			"Model Fallback Row": FALLBACK_ROWS,
 			"Model Reasoning Effort Row": reasoning_effort_rows(MODELS),
 			"Model Replica": DEPLOYMENTS,
 			"Pod": PODS,
@@ -110,6 +127,8 @@ class FakeQuery:
 		}.get(doctype, [])
 		if pluck:
 			return [r[pluck] for r in rows]
+		if kwargs.get("as_list"):
+			return [[r[field] for field in fields] for r in rows]
 		return [frappe._dict(r) for r in rows]
 
 
@@ -205,6 +224,32 @@ class TestAVendorModelIsRoutable(unittest.TestCase):
 		[row] = table["deepseek/deepseek-chat"]
 		self.assertNotIn("fallback_reasoning_effort", row)
 
+	def test_a_vendor_row_carries_the_paths_of_its_own_api(self):
+		paths = {row["dialect"]: row["paths"] for row in routes()["kimi/k2"]}
+		self.assertEqual(paths, {"openai": ["/v1/chat/completions"], "anthropic": ["/v1/messages"]})
+
+	def test_a_front_the_model_lists_no_endpoint_on_gets_no_row(self):
+		table = routes()
+		[row] = table["dual/chat-only"]
+		self.assertEqual((row["dialect"], row["paths"]), ("openai", ["/v1/chat/completions"]))
+		[row] = table["kimi/embed"]
+		self.assertEqual((row["dialect"], row["paths"]), ("openai", ["/v1/embeddings"]))
+
+	def test_a_row_we_run_carries_every_path_sorted(self):
+		table = routes()
+		[row] = table["frappe/qwen3-8b"]
+		self.assertEqual(row["paths"], ["/v1/chat/completions", "/v1/messages"])
+		[row] = table["frappe/nemo-asr"]
+		self.assertEqual(row["paths"], ["/v1/audio/transcriptions", "/v1/audio/translations"])
+
+	def test_every_row_carries_the_operators_stand_ins_in_their_order_and_none_without_a_list(self):
+		table = routes()
+		for row in table["kimi/k2"]:
+			self.assertEqual(row["fallbacks"], ["kimi/embed", "deepseek/deepseek-chat"])
+		[row] = table["deepseek/deepseek-chat"]
+		self.assertNotIn("fallbacks", row)
+		self.assertNotIn("nobody/routed", table)
+
 	def test_another_geographys_doc_of_the_same_key_is_not_routed_here(self):
 		rows = routes()["kimi/k2"]
 		self.assertEqual(len(rows), 2)
@@ -257,7 +302,7 @@ class TestWhichSurfacesReachAModel(unittest.TestCase):
 			patch.object(frappe, "get_all", side_effect=get_all),
 			patch.object(frappe, "get_cached_doc", side_effect=fake_cached_doc),
 		):
-			return routes.get_dialects(models, "in")
+			return routes.get_dialects(routes.get_served_endpoints(models, "in"))
 
 	def test_our_chat_engines_answer_on_both(self):
 		self.assertEqual(self.dialects()["frappe/qwen3-8b"], ["openai", "anthropic"])
@@ -273,6 +318,9 @@ class TestWhichSurfacesReachAModel(unittest.TestCase):
 
 	def test_a_vendor_embedding_model_answers_on_openai_only(self):
 		self.assertEqual(self.dialects()["kimi/embed"], ["openai"])
+
+	def test_a_model_answers_only_on_the_apis_it_lists_an_endpoint_on(self):
+		self.assertEqual(self.dialects()["dual/chat-only"], ["openai"])
 
 
 class TestWhatTheUpstreamIsAskedFor(unittest.TestCase):

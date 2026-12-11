@@ -10,6 +10,7 @@ from grove.access import LIMIT_TABLES, limit_entries, model_rows
 from grove.billing.pricing import CounterTable
 from grove.catalog.seed import CATALOG, get_model_key
 from grove.grove.doctype.model.model import get_modality_names, get_reasoning_efforts
+from grove.grove.doctype.model_endpoint.model_endpoint import get_endpoints
 from grove.infrastructure.doctype.geography.geography import default_geography
 
 MAIN = "Main"
@@ -151,6 +152,7 @@ def get_models():
 	default = default_geography()
 	modalities = get_modality_names([row.name for row in rows])
 	efforts = get_reasoning_efforts([row.name for row in rows])
+	endpoints = get_endpoints([row.name for row in rows])
 	entries = {}
 	for row in sorted(rows, key=lambda row: (row.model_key, row.geography != default)):
 		if row.model_key in entries:
@@ -159,6 +161,7 @@ def get_models():
 		entry.update({field: row[field] for field in (*MODEL_FIELDS, "display_name") if row[field]})
 		if row.name in efforts:
 			entry["supported_reasoning_efforts"] = efforts[row.name]
+		entry["endpoints"] = [{"dialect": dialect, "path": path} for dialect, path in endpoints[row.name]]
 		entries[row.model_key] = entry
 	return list(entries.values())
 

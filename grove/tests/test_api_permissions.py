@@ -37,6 +37,14 @@ def probe_model_id(model_id):
 	return frappe.get_doc({"doctype": "Model ID", "model_id": model_id}).insert(ignore_permissions=True).name
 
 
+def published_model(model_id):
+	"""A model of ours, published past its checks: reach is what these tests read, not serving."""
+	fields = {"model_id": probe_model_id(model_id), "hf_repo": f"org/{model_id}"}
+	model = frappe.get_doc({"doctype": "Model", **fields}).insert(ignore_permissions=True).name
+	frappe.db.set_value("Model", model, "published", 1)
+	return model
+
+
 def billed_record(key, team, day, cost, drain=""):
 	"""A pulled Usage Record of `cost` served on `day`, the figures forgotten as the pull does:
 	what month_spent reads."""
@@ -112,18 +120,39 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		[bare] = [g for g in catalog.geographies() if g["name"] == geography["name"]]
 		self.assertIsNone(bare["endpoint"])
 
-	def test_a_key_is_shown_only_the_models_it_may_call(self):
-		def published_model(model_id):
-			model = (
-				frappe.get_doc(
-					{"doctype": "Model", "model_id": probe_model_id(model_id), "hf_repo": f"org/{model_id}"}
-				)
-				.insert(ignore_permissions=True)
-				.name
-			)
-			frappe.db.set_value("Model", model, "published", 1)
-			return model
+	def test_a_model_shows_where_it_answers_and_the_stand_ins_the_team_may_call(self):
+		model, granted, withheld = (published_model(f"probe-standin-{n}") for n in "abc")
+		group = {"__newname": "probe-standin", "models": [{"model": model}, {"model": granted}]}
+		frappe.get_doc({"doctype": "Model Group", **group}).insert(ignore_permissions=True)
+		team = "probe-standin"
+		teams.provision_team(team)
+		policy = frappe.get_doc("Grove Team", team)
+		policy.update({"model_groups": [{"model_group": "probe-standin"}]})
+		policy.save()
+		ranked = [{"model": withheld, "priority": 1}, {"model": granted, "priority": 2}]
+		frappe.get_doc({"doctype": "Model Fallback", "model": model, "fallbacks": ranked}).insert(
+			ignore_permissions=True
+		)
 
+		def model_key(doc):
+			return frappe.db.get_value("Model", doc, "model_key")
+
+		rows = {row["name"]: row for row in catalog.available_models(team)}
+		self.assertEqual(sorted(rows), sorted([model_key(model), model_key(granted)]))
+		shown = rows[model_key(model)]
+		# The operator's list, less what this team could not be handed.
+		self.assertEqual(shown["fallbacks"], [model_key(granted)])
+		self.assertEqual(rows[model_key(granted)]["fallbacks"], [])
+		self.assertEqual(shown["dialects"], ["openai", "anthropic"])
+		self.assertEqual(
+			shown["endpoints"],
+			[
+				{"dialect": "openai", "path": "/v1/chat/completions"},
+				{"dialect": "anthropic", "path": "/v1/messages"},
+			],
+		)
+
+	def test_a_key_is_shown_only_the_models_it_may_call(self):
 		grouped, denied, allowed, other = (published_model(f"probe-reach-{n}") for n in "abcd")
 		frappe.get_doc(
 			{
