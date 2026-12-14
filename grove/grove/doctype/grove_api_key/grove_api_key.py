@@ -42,6 +42,7 @@ class GroveAPIKey(Document):
 		key_hash: DF.Data | None
 		masked: DF.Data | None
 		model_groups: DF.TableMultiSelect[ModelGroupRow]
+		revoked_at: DF.Datetime | None
 		status: DF.Literal["active", "revoked"]
 		team: DF.Link
 		title: DF.Data | None
@@ -142,6 +143,7 @@ class GroveAPIKey(Document):
 		spend limit free for another key, and the gateways' copy goes when the next sync prunes the
 		unprojected key."""
 		self.status = "revoked"
+		self.revoked_at = now_datetime()
 		self.save()
 
 	def transfer(self, to_team: str, title: str | None = None):

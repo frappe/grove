@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
-from frappe.utils import flt
+from frappe.utils import add_days, flt, now_datetime
 
 from grove.access import limit_scopes, limits_in_force, team_limits
 from grove.api.control import for_control_clients
@@ -12,6 +12,8 @@ from grove.utils import site_datetime, utc_timestamp, utc_today
 
 USAGE_FIELDS = ("requests", "tokens", "cost")
 PULLS_PER_HOUR = 5
+# The longest named period, Last Month, reaches back 61 days: a key revoked before this has no usage to show.
+REVOKED_KEY_LISTED_DAYS = 65
 
 
 @frappe.whitelist()
@@ -84,7 +86,14 @@ def figures(team: str):
 			"spend": spend_of(team),
 			"keys": key_rows(
 				frappe.get_list(
-					"Grove API Key", filters={"team": team}, order_by="creation desc", pluck="name"
+					"Grove API Key",
+					filters={"team": team},
+					or_filters={
+						"status": "active",
+						"revoked_at": (">", add_days(now_datetime(), -REVOKED_KEY_LISTED_DAYS)),
+					},
+					order_by="creation desc",
+					pluck="name",
 				)
 			),
 			"usage": usage([team], period="This Month"),

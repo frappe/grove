@@ -160,6 +160,15 @@ class TestWhereTheCheckRuns(SpendLimitCase):
 		figures = (spend["capped"], spend["month_spent"], spend["committed"], spend["spend_limit"])
 		self.assertEqual(figures, (3.0, 6.0, 6.0, 10.0))
 
+	def test_figures_stop_listing_a_key_65_days_after_its_revoke(self):
+		team = self.team(spend_limit=10)
+		live, recent, old = (self.key(team, cap=1) for _ in range(3))
+		for key, days in ((recent, 64), (old, 66)):
+			keys.revoke_key(team, key)
+			revoked_at = frappe.utils.add_days(frappe.utils.now_datetime(), -days)
+			frappe.db.set_value("Grove API Key", key, "revoked_at", revoked_at)
+		self.assertEqual({row.name for row in usage.figures(team)["keys"]}, {live, recent})
+
 
 class TestATiersLimitIsNotLoweredUnderAnActiveKey(SpendLimitCase):
 	def set_limit(self, tier_name, spend_limit):
