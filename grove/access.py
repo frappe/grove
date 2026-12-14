@@ -144,10 +144,11 @@ def limit_scopes(teams):
 	return {team: scopes.get(named or fallback) or "Model" for team, named in teams.items()}
 
 
-def limits_in_force(teams):
+def limits_in_force(teams, scopes=None):
 	"""{team: rows} for `teams` ({team: tier}): the table its tier's scope names, the team's own
-	rows laid over it by model, metric and window. No tier at all: DEFAULT_LIMITS."""
-	scopes = limit_scopes(teams)
+	rows laid over it by model, metric and window. No tier at all: DEFAULT_LIMITS. `scopes` is
+	`limit_scopes(teams)`, for a caller that read it."""
+	scopes = scopes or limit_scopes(teams)
 	own, by_tier = limit_entries("Grove Team", list(teams)), limit_entries("Tier")
 	fallback = default_tier()
 	rows = {}

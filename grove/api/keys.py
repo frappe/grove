@@ -133,7 +133,8 @@ def get_api_key(team, key, ptype="write"):
 	return frappe.get_doc("Grove API Key", names[0], check_permission=ptype)
 
 
-def key_rows(names):
+def key_rows(names, limits=None):
+	"""The keys named. `limits` is {team: its rows in force}, for a caller that read them."""
 	from grove.billing.pricing import month_spent_by
 
 	if not names:
@@ -145,14 +146,16 @@ def key_rows(names):
 		order_by="creation desc",
 	)
 	month = month_spent_by("api_key", names)
-	teams = frappe.get_list(
-		"Grove Team", filters={"name": ("in", {row.team for row in rows})}, fields=["name", "tier"]
-	)
-	limits = limits_in_force({team.name: team.tier for team in teams})
+	if limits is None:
+		teams = frappe.get_list(
+			"Grove Team", filters={"name": ("in", {row.team for row in rows})}, fields=["name", "tier"]
+		)
+		limits = limits_in_force({row.name: row.tier for row in teams})
+	gateway_urls = {geography: get_gateway_url(geography) for geography in {row.geography for row in rows}}
 	for row in rows:
 		# A client reads `limits` off every key: the rows its team runs under, never missing.
 		row["limits"] = limits.get(row.pop("team"), [])
-		row["gateway_url"] = get_gateway_url(row.geography)
+		row["gateway_url"] = gateway_urls[row.geography]
 		row["month_spent"] = flt(month.get(row.name, 0), 9)
 		row["expires_at"] = utc_timestamp(row.expires_at) if row.expires_at else None
 		row["expiry_from_first_use"] = bool(row.expiry_from_first_use)

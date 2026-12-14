@@ -14,6 +14,11 @@ def row(model, requests=0, tokens=0, cost=0.0):
 	return {"model": model, "requests": requests, "tokens": tokens, "cost": cost}
 
 
+def grouped(team, day, model, requests, tokens, cost):
+	"""A row as the grouped read of `usage` gives it: every sum a float."""
+	return {"team": team, "day": day, "model": model, "requests": requests, "tokens": tokens, "cost": cost}
+
+
 class TestTotalsByModel(unittest.TestCase):
 	def test_no_rows_is_no_summary(self):
 		self.assertEqual(totals_by_model([]), [])
@@ -41,6 +46,33 @@ class TestTotalsByModel(unittest.TestCase):
 	def test_missing_metrics_count_as_zero(self):
 		summary = totals_by_model([{"model": "qwen3-35b", "requests": None}])
 		self.assertEqual(summary, [{"model": "qwen3-35b", "requests": 0, "tokens": 0, "cost": 0}])
+
+
+class TestSummed(unittest.TestCase):
+	"""One grouped read serves the per-team, per-model and per-day sums."""
+
+	ROWS = (
+		grouped("a", "2026-09-01", "big", 1.0, 10.0, 0.1),
+		grouped("b", "2026-09-01", "big", 2.0, 20.0, 0.2),
+		grouped("a", "2026-09-02", "big", None, 5.0, None),
+		grouped("a", "2026-09-02", None, 4.0, 0.0, 0.7),
+	)
+
+	def test_days_are_summed_across_teams_in_the_order_read(self):
+		"""0.1 and 0.2 make 0.3: added as floats they would not."""
+		self.assertEqual(
+			usage.summed(self.ROWS, "day", "model"),
+			[
+				{"day": "2026-09-01", "model": "big", "requests": 3, "tokens": 30, "cost": 0.3},
+				{"day": "2026-09-02", "model": "big", "requests": 0, "tokens": 5, "cost": 0.0},
+				{"day": "2026-09-02", "model": None, "requests": 4, "tokens": 0, "cost": 0.7},
+			],
+		)
+
+	def test_a_teams_model_is_summed_across_days(self):
+		[big, *_] = usage.summed(self.ROWS, "model", "team")
+		self.assertEqual(big, {"model": "big", "team": "a", "requests": 1, "tokens": 15, "cost": 0.1})
+		self.assertEqual(usage.summed([], "day", "model"), [])
 
 
 class TestUsageWindow(unittest.TestCase):

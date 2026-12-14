@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
+from decimal import Decimal
+
 import frappe
 from frappe.utils import add_days, flt, now_datetime
 
@@ -38,25 +40,20 @@ def usage(
 	if key_hash:
 		api_key = _key_of(key_hash, known)
 	table, params = money_rows({"team": known, "api_key": api_key}, **window)
-	rows, daily = [], []
+	rows = []
 	if known:
-		rows = frappe.db.sql(
-			f"""select team, model, sum(requests) as requests, sum(tokens) as tokens, sum(cost) as cost,
-		max(pulled_at) as as_of from {table} group by team, model""",
+		rows = frappe.db.sql(  # nosemgrep
+			f"""select team, day, model, sum(requests) as requests, sum(tokens) as tokens,
+			sum(cost) as cost, max(pulled_at) as as_of,
+			dense_rank() over (order by team, model) as place from {table}
+			group by team, day, model order by day, model""",
 			params,
 			as_dict=True,
 		)
-		daily = _daily_summary(table, params)
-	per_model = [
-		{
-			"model": row.model,
-			"team": row.team,
-			"requests": int(row.requests or 0),
-			"tokens": int(row.tokens or 0),
-			"cost": float(row.cost or 0),
-		}
-		for row in rows
-	]
+	for row in rows:
+		row.day = str(row.day)
+	# By team and model as the database sorts them: the totals add floats, and a tie keeps the order.
+	per_model = summed(sorted(rows, key=lambda row: row.place), "model", "team")
 	totals = {team: {"requests": 0, "tokens": 0, "cost": 0.0} for team in known}
 	for row in per_model:
 		for field in USAGE_FIELDS:
@@ -67,7 +64,7 @@ def usage(
 		"to_date": str(window["to_date"]) if "to_date" in window else None,
 		"as_of": utc_timestamp(max(row.as_of for row in rows)) if rows else None,
 		"model_summary": _totals_by_model(per_model),
-		"daily_summary": daily,
+		"daily_summary": summed(rows, "day", "model"),
 		**totals,
 	}
 
@@ -77,26 +74,28 @@ def figures(team: str):
 	from grove.billing.pricing import remembered_figures
 
 	team = get_team(team)
-	return remembered_figures(
-		team,
-		lambda: {
-			"spend": spend_of(team),
-			"keys": key_rows(
-				frappe.get_list(
-					"Grove API Key",
-					filters={"team": team},
-					or_filters={
-						"status": "active",
-						"revoked_at": (">", add_days(now_datetime(), -REVOKED_KEY_LISTED_DAYS)),
-					},
-					order_by="creation desc",
-					pluck="name",
-				)
-			),
-			"usage": usage([team], period="This Month"),
-			"awaiting_first_request": bool(frappe.db.get_value("Grove Team", team, "awaiting_first_request")),
+	return remembered_figures(team, lambda: read_figures(team))
+
+
+def read_figures(team):
+	"""The team's limits are read once, for its spend and for its keys."""
+	spend = spend_of(team)
+	listed = frappe.get_list(
+		"Grove API Key",
+		filters={"team": team},
+		or_filters={
+			"status": "active",
+			"revoked_at": (">", add_days(now_datetime(), -REVOKED_KEY_LISTED_DAYS)),
 		},
+		order_by="creation desc",
+		pluck="name",
 	)
+	return {
+		"spend": spend,
+		"keys": key_rows(listed, limits={team: spend["limits"]}),
+		"usage": usage([team], period="This Month"),
+		"awaiting_first_request": bool(frappe.db.get_value("Grove Team", team, "awaiting_first_request")),
+	}
 
 
 def spend_of(team):
@@ -104,13 +103,15 @@ def spend_of(team):
 	from grove.grove.doctype.grove_api_key.grove_api_key import capped
 
 	doc = team_limits(team)
+	tiers = {team: doc.tier}
+	scopes = limit_scopes(tiers)
 	return {
 		"month_spent": flt(month_spent_by("team", [team]).get(team, 0), 9),
 		"capped": capped(team),
 		"committed": committed(team, lock=False),
 		"spend_limit": None if doc.key_cap_window == "Total" else flt(doc.spend_limit, 9),
-		"limits": limits_in_force({team: doc.tier})[team],
-		"limit_scope": limit_scopes({team: doc.tier})[team],
+		"limits": limits_in_force(tiers, scopes)[team],
+		"limit_scope": scopes[team],
 		"suspended": bool(doc.suspended),
 		"log_payloads": bool(doc.log_payloads),
 		"allowed_ips": frappe.get_doc("Grove Team", team).allowed_ip_rows,
@@ -172,6 +173,27 @@ def usage_window(from_date, to_date, period, month):
 	return windows[period]
 
 
+def summed(rows, *by):
+	"""`rows` added up per `by`, in the order met. A sum of SQL's arrives as a float: each is added
+	as the decimal it prints as, so a sum of sums is the float the one sum would have been."""
+	sums = {}
+	for row in rows:
+		key = tuple(row[field] for field in by)
+		if key not in sums:
+			sums[key] = dict(zip(by, key, strict=True)) | dict.fromkeys(USAGE_FIELDS, Decimal(0))
+		for field in USAGE_FIELDS:
+			sums[key][field] += Decimal(str(row[field] or 0))
+	return [
+		{
+			**total,
+			"requests": int(total["requests"]),
+			"tokens": int(total["tokens"]),
+			"cost": float(total["cost"]),
+		}
+		for total in sums.values()
+	]
+
+
 def _totals_by_model(rows):
 	per_model = {}
 	for row in rows:
@@ -189,22 +211,3 @@ def _key_of(key_hash, teams):
 	if not name:
 		frappe.throw("No such API key for these teams.", frappe.DoesNotExistError)
 	return name
-
-
-def _daily_summary(table, params):
-	rows = frappe.db.sql(
-		f"""select day, model, sum(requests) as requests, sum(tokens) as tokens, sum(cost) as cost
-		from {table} group by day, model order by day, model""",
-		params,
-		as_dict=True,
-	)
-	return [
-		{
-			"day": str(row.day),
-			"model": row.model,
-			"requests": int(row.requests or 0),
-			"tokens": int(row.tokens or 0),
-			"cost": float(row.cost or 0),
-		}
-		for row in rows
-	]

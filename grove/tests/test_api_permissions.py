@@ -555,9 +555,9 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		tomorrow = frappe.utils.add_days(utc_today(), 1)
 		with (
 			unittest.mock.patch("grove.billing.pricing.utc_today", return_value=tomorrow),
-			unittest.mock.patch("grove.api.usage.spend_of", return_value={"stub": 1}),
+			unittest.mock.patch("grove.api.usage.spend_of", return_value={"stub": 1, "limits": []}),
 		):
-			self.assertEqual(usage.figures(team)["spend"], {"stub": 1})
+			self.assertEqual(usage.figures(team)["spend"], {"stub": 1, "limits": []})
 
 	def pull_counter(self, team):
 		"""A team to pull and its counter, cleared now and after: Redis is not rolled back."""
