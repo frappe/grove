@@ -138,7 +138,9 @@ class IntegrationTestGroveAPIKey(IntegrationTestCase):
 		"""The form posts the doc back as JSON."""
 		doc = key("key-probe-desk-revoke")
 		frappe.get_doc(frappe.parse_json(frappe.as_json(doc))).revoke()
-		self.assertEqual(frappe.db.get_value("Grove API Key", doc.name, "status"), "revoked")
+		status, revoked_at = frappe.db.get_value("Grove API Key", doc.name, ["status", "revoked_at"])
+		self.assertEqual(status, "revoked")
+		self.assertIsNotNone(revoked_at)
 
 
 class IntegrationTestNewTeamsStartInTheDefaultGroups(IntegrationTestCase):
