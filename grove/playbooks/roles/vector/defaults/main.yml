@@ -30,7 +30,9 @@ vector_redis_exporter_url: "http://127.0.0.1:9121/metrics"
 # parsed line and the values that match; such a line stays in the local log and never reaches datum.
 vector_log_files: []
 vector_unshipped_lines: []
-vector_log_max_line_bytes: 8388608
+# Vector drops a longer line whole. 32 MiB is pathway's own max_body_bytes; higher takes Vector past the
+# 512 MB the box keeps for everything but pathway.
+vector_log_max_line_bytes: 33554432
 
 vector_metrics_url: ""
 vector_logs_url: ""

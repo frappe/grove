@@ -29,7 +29,7 @@ sources:
     type: file
     include: {{ vector_log_files | tojson }}
     ignore_older_secs: 86400
-    # A payload line tops Vector's 100 KiB default and would be dropped whole; datum takes a 12 MiB body.
+    # A payload line tops Vector's 100 KiB default and would be dropped whole.
     max_line_bytes: {{ vector_log_max_line_bytes }}
 
 transforms:
