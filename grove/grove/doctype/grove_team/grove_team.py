@@ -105,6 +105,10 @@ class GroveTeam(Document):
 					f"Allowed IPs row {row.idx}: {row.ip_range} is not an IPv4 address or CIDR range ({e})."
 				)
 
+	@property
+	def allowed_ip_rows(self):
+		return [{"ip_range": row.ip_range, "note": row.note or ""} for row in self.allowed_ips]
+
 	def on_update(self):
 		forget_figures(self.name)
 

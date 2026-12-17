@@ -65,6 +65,18 @@ def update_team(
 
 @frappe.whitelist()
 @for_control_clients
+def set_allowed_ips(team: str, allowed_ips: list[dict]):
+	"""`allowed_ips` is every `ip_range` the team's keys may be used from, each with a `note`;
+	none is anywhere."""
+	doc = frappe.get_doc("Grove Team", get_team(team), check_permission="write")
+	rows = [{"ip_range": row.get("ip_range"), "note": row.get("note")} for row in allowed_ips]
+	doc.set("allowed_ips", rows)
+	doc.save()
+	return {"team": doc.name, "allowed_ips": doc.allowed_ip_rows}
+
+
+@frappe.whitelist()
+@for_control_clients
 def archive_team(team: str):
 	return frappe.get_doc("Grove Team", get_team(team)).revoke_keys()
 
