@@ -10,6 +10,7 @@ from frappe.tests import IntegrationTestCase
 
 from grove.access import team_limits
 from grove.infrastructure.doctype.geography.test_geography import make_test_geography
+from grove.pathway import snapshot
 
 
 def team(name, **fields):
@@ -102,6 +103,31 @@ class IntegrationTestGroveTeam(IntegrationTestCase):
 		doc.save()
 		self.assertEqual(doc.spend_limit_override, 10)
 
+	def test_allowed_ips_are_kept_as_the_ranges_the_gateway_reads(self):
+		rows = [{"ip_range": " 203.0.113.7 ", "note": "office"}, {"ip_range": "198.51.100.0/24"}]
+		doc = team("team-probe-ips", allowed_ips=rows)
+		self.assertEqual([row.ip_range for row in doc.allowed_ips], ["203.0.113.7/32", "198.51.100.0/24"])
+		[pushed] = snapshot.effective_teams([doc.name])
+		self.assertEqual(pushed["allowed_ips"], "198.51.100.0/24,203.0.113.7/32")
+		doc.set("allowed_ips", [])
+		doc.save()
+		self.assertEqual(snapshot.effective_teams([doc.name])[0]["allowed_ips"], "")
+
+	def test_allowed_ips_the_gateway_would_refuse_are_refused_here(self):
+		doc = team("team-probe-bad-ips")
+		too_many = [f"203.0.113.{n}" for n in range(51)]
+		for refused in (
+			["office"],
+			["203.0.113.7/24"],
+			["203.0.113.0/33"],
+			["2001:db8::/32"],
+			[""],
+			too_many,
+		):
+			doc.reload().set("allowed_ips", [{"ip_range": ip_range} for ip_range in refused])
+			with self.assertRaisesRegex(frappe.ValidationError, "Allowed IPs", msg=refused):
+				doc.save()
+
 	def test_a_tier_change_past_the_override_lets_go_of_it(self):
 		doc = team("team-probe-outgrown", spend_limit=5, spend_limit_override=10)
 		self.assertEqual(doc.spend_limit_override, 10, "kept at insert: no tier changed")
@@ -114,7 +140,6 @@ class IntegrationTestGroveTeam(IntegrationTestCase):
 
 	def test_suspend_keys_pushes_the_team_limited_until_resumed(self):
 		from grove.api import usage
-		from grove.pathway import snapshot
 
 		doc = team("team-probe-suspend")
 

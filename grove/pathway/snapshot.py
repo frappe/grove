@@ -13,6 +13,7 @@ import json
 import frappe
 
 from grove.access import (
+	allowed_ips,
 	group_geographies,
 	group_rows,
 	limit_scopes,
@@ -107,6 +108,7 @@ def effective_teams(names=None, geography=""):
 	)
 	tiers = {team.name: team.tier for team in teams}
 	limits, scopes = limits_in_force(tiers), limit_scopes(tiers)
+	addresses = allowed_ips(names)
 	records = []
 	for team in sorted(teams, key=lambda team: team.name):
 		rows = wire_limits(limits_reaching(limits[team.name], geography))
@@ -118,6 +120,7 @@ def effective_teams(names=None, geography=""):
 				"log_payloads": bool(team.log_payloads),
 				# Blank when none: the box merges fields, so leaving one out would keep what was removed in force.
 				"cap_message": team.cap_message or "",
+				"allowed_ips": ",".join(addresses.get(team.name, [])),
 				"limits": "" if is_per_key else rows,
 				"key_limits": rows if is_per_key else "",
 			}

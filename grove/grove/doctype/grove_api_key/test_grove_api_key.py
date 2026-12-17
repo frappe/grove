@@ -83,7 +83,7 @@ class IntegrationTestGroveAPIKey(IntegrationTestCase):
 		doc = frappe.get_doc({"doctype": "Grove API Key", "team": name, "cap": 1}).insert()
 		record = projected(doc.name)
 		self.assertEqual((record["team"], record["budget"]), (name, 1_000_000_000))
-		self.assertFalse({"limited", "log_payloads", "cap_message"} & set(record))
+		self.assertFalse({"limited", "log_payloads", "cap_message", "allowed_ips"} & set(record))
 		self.assertEqual(
 			team_pushed(name),
 			{
@@ -91,6 +91,7 @@ class IntegrationTestGroveAPIKey(IntegrationTestCase):
 				"limited": False,
 				"log_payloads": True,
 				"cap_message": "trial over",
+				"allowed_ips": "",
 				"limits": "",
 				"key_limits": "",
 			},

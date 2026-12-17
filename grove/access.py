@@ -68,6 +68,18 @@ def group_rows(parents=None, parenttype="Grove Team"):
 	return {parent: sorted(names) for parent, names in grouped.items()}
 
 
+def allowed_ips(teams=None):
+	"""{team: [CIDR range, ...]}, sorted: where the keys of every Grove Team, or of `teams`, may be
+	used from. A team with no rows is absent: anywhere."""
+	filters = {"parenttype": "Grove Team"}
+	if teams is not None:
+		filters["parent"] = ("in", list(teams))
+	grouped = {}
+	for row in frappe.get_all("Allowed IP", filters=filters, fields=["parent", "ip_range"]):
+		grouped.setdefault(row.parent, set()).add(row.ip_range)
+	return {team: sorted(ranges) for team, ranges in grouped.items()}
+
+
 def group_geographies():
 	return {g.name: g.geography for g in frappe.get_all("Model Group", fields=["name", "geography"])}
 

@@ -272,6 +272,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 				"limit_scope": "Model",
 				"suspended": False,
 				"log_payloads": True,
+				"allowed_ips": [],
 				"key_cap_window": "Monthly",
 			},
 		)
@@ -281,6 +282,18 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		self.assertEqual(
 			(usage.figures(team)["spend"]["capped"], usage.figures(team)["spend"]["committed"]), (2.0, 2.0)
 		)
+
+	def test_the_allowed_ips_are_replaced_whole_or_not_at_all(self):
+		team = "probe-ips"
+		teams.provision_team(team)
+		office = {"ip_range": "203.0.113.0/24", "note": "office"}
+		sent = [{**office, "parent": "another-team"}, {"ip_range": "198.51.100.7"}]
+		kept = [office, {"ip_range": "198.51.100.7/32", "note": ""}]
+		self.assertEqual(teams.set_allowed_ips(team, sent), {"team": team, "allowed_ips": kept})
+		with self.assertRaisesRegex(frappe.ValidationError, "row 2: office is not an IPv4 address"):
+			teams.set_allowed_ips(team, [{"ip_range": "192.0.2.1"}, {"ip_range": "office"}])
+		self.assertEqual(usage.figures(team)["spend"]["allowed_ips"], kept)
+		self.assertEqual(teams.set_allowed_ips(team, [])["allowed_ips"], [])
 
 	def test_caps_move_between_keys_in_one_call_or_not_at_all(self):
 		team = "probe-caps"
@@ -526,6 +539,10 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		self.assertTrue(usage.figures(team)["spend"]["suspended"])
 		self.assertFalse(teams.update_team(team, log_payloads=False)["log_payloads"])
 		self.assertFalse(usage.figures(team)["spend"]["log_payloads"])
+		teams.set_allowed_ips(team, [{"ip_range": "203.0.113.7"}])
+		self.assertEqual(
+			usage.figures(team)["spend"]["allowed_ips"], [{"ip_range": "203.0.113.7/32", "note": ""}]
+		)
 
 		tomorrow = frappe.utils.add_days(utc_today(), 1)
 		with (
@@ -676,6 +693,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			"provision_team": lambda: teams.provision_team(team),
 			# Older than the report on record: answered without a save.
 			"update_team": lambda: teams.update_team(team, suspended=True, observed_at="2020-01-01 00:00:00"),
+			"set_allowed_ips": lambda: teams.set_allowed_ips(team, []),
 			"archive_team": lambda: teams.archive_team(team),
 			"rename_tier": lambda: teams.rename_tier(f"{team}-tier", f"{team}-renamed"),
 			"usage": lambda: usage.usage([team]),
@@ -794,6 +812,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			lambda: keys.update_caps(team, {key: 2}),
 			lambda: keys.revoke_key(team, key),
 			lambda: teams.update_team(team, suspended=True, observed_at="2020-01-01 00:00:00"),
+			lambda: teams.set_allowed_ips(team, []),
 			lambda: usage.usage([team]),
 		)
 		frappe.set_user(reader)
