@@ -24,7 +24,9 @@
   "section_limits",
   "limit_scope",
   "limits",
-  "key_limits"
+  "key_limits",
+  "security_tab",
+  "allowed_ips"
  ],
  "fields": [
   {
@@ -164,6 +166,18 @@
    "fieldtype": "Table",
    "label": "Limit Overrides Per Key",
    "options": "Key Limit"
+  },
+  {
+   "fieldname": "security_tab",
+   "fieldtype": "Tab Break",
+   "label": "Security"
+  },
+  {
+   "description": "Where this team's keys may be used from, at most 50 rows. The gateway answers 403 to a key used from anywhere else. No rows is anywhere. In force from the next sync, about a minute.",
+   "fieldname": "allowed_ips",
+   "fieldtype": "Table",
+   "label": "Allowed IPs",
+   "options": "Allowed IP"
   }
  ],
  "links": [
@@ -188,7 +202,7 @@
    "link_fieldname": "team"
   }
  ],
- "modified": "2026-12-08 15:00:00.000000",
+ "modified": "2026-12-17 23:55:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Grove Team",
