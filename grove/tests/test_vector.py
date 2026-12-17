@@ -142,8 +142,8 @@ class TestTheConfig(unittest.TestCase):
 			["/var/log/redis/*.log"],
 			config(vector_log_files=["/var/log/redis/*.log"])["sources"]["files"]["include"],
 		)
-		# A payload line runs past Vector's 100 KiB default, which drops the line whole.
-		self.assertGreater(config()["sources"]["files"]["max_line_bytes"], 102400)
+		# Vector drops a longer line whole: a prompt as big as pathway accepts (max_body_bytes) must fit.
+		self.assertGreaterEqual(config()["sources"]["files"]["max_line_bytes"], 32 << 20)
 
 	def test_host_metrics_are_a_switch_and_vectors_own_health_is_not(self):
 		on = config(vector_ship_host_metrics=True)
