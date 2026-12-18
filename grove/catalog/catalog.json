@@ -199,6 +199,7 @@
     "baseten/deepseek-v4.1-flash",
     "morph/ergo",
     "morph/glm-5.3-flash",
+    "morph/transcribe",
     "morph/transcribe-live",
     "openai/gpt-6-luna",
     "openai/gpt-6-sol",
@@ -522,6 +523,24 @@
     "max"
    ],
    "upstream_model_id": "morph-ergo"
+  },
+  {
+   "display_name": "Transcribe",
+   "input_modalities": [
+    "Audio"
+   ],
+   "model_id": "transcribe",
+   "output_modalities": [
+    "Transcription"
+   ],
+   "provider": "morph",
+   "rates": [
+    {
+     "counter": "audio_seconds",
+     "rate": 0.003
+    }
+   ],
+   "upstream_model_id": "morph-transcribe"
   },
   {
    "display_name": "Transcribe Live",
