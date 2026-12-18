@@ -155,6 +155,11 @@
  ],
  "modalities": [
   {
+   "is_input": 1,
+   "is_output": 0,
+   "name": "Audio"
+  },
+  {
    "is_input": 0,
    "is_output": 1,
    "name": "Embeddings"
@@ -176,6 +181,11 @@
    "name": "Text"
   },
   {
+   "is_input": 0,
+   "is_output": 1,
+   "name": "Transcription"
+  },
+  {
    "is_input": 1,
    "is_output": 0,
    "name": "Video"
@@ -189,6 +199,7 @@
     "baseten/deepseek-v4.1-flash",
     "morph/ergo",
     "morph/glm-5.3-flash",
+    "morph/transcribe-live",
     "openai/gpt-6-luna",
     "openai/gpt-6-sol",
     "openai/text-embedding-3-large",
@@ -511,6 +522,24 @@
     "max"
    ],
    "upstream_model_id": "morph-ergo"
+  },
+  {
+   "display_name": "Transcribe Live",
+   "input_modalities": [
+    "Audio"
+   ],
+   "model_id": "transcribe-live",
+   "output_modalities": [
+    "Transcription"
+   ],
+   "provider": "morph",
+   "rates": [
+    {
+     "counter": "audio_seconds",
+     "rate": 0.0033
+    }
+   ],
+   "upstream_model_id": "morph-transcribe-live"
   }
  ],
  "providers": [
