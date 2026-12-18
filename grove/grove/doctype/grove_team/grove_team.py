@@ -5,9 +5,10 @@ import ipaddress
 
 import frappe
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from grove.access import LIMIT_TABLES, limit_scopes, tier_spend_limit, validate_limit_rows
+from grove.api.usage import REVOKED_KEY_LISTED_DAYS
 from grove.billing.pricing import forget_figures, usd
 
 MAX_ALLOWED_IPS = 50
@@ -37,6 +38,8 @@ class GroveTeam(Document):
 		allowed_ips: DF.Table[AllowedIP]
 		awaiting_first_request: DF.Check
 		cap_message: DF.SmallText | None
+		clear_revoked_keys: DF.Check
+		clear_revoked_keys_after_days: DF.Int
 		deny: DF.TableMultiSelect[GroveModelRow]
 		key_cap_window: DF.Literal["Monthly", "Total"]
 		key_limits: DF.Table[KeyLimit]
@@ -76,6 +79,9 @@ class GroveTeam(Document):
 			validate_limit_rows(self.get(table))
 		self.validate_spend_limit_override()
 		self.validate_allowed_ips()
+		# Usage a box still holds lands well inside it; landed, its records hold the key.
+		if self.clear_revoked_keys and cint(self.clear_revoked_keys_after_days) < REVOKED_KEY_LISTED_DAYS:
+			frappe.throw(f"Revoked keys are cleared after {REVOKED_KEY_LISTED_DAYS} days at the soonest.")
 
 	def validate_spend_limit_override(self):
 		"""It only raises the tier's limit: one set below it is refused, and a tier change past it
