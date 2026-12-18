@@ -131,5 +131,8 @@ class GroveTeam(Document):
 			"Grove API Key", filters={"team": self.name, "status": "active"}, pluck="name"
 		)
 		for name in names:
-			frappe.get_doc("Grove API Key", name).revoke()
+			key = frappe.get_doc("Grove API Key", name)
+			# Closing the team goes through its suspension.
+			key.flags.archive = True
+			key.revoke()
 		return names

@@ -447,6 +447,10 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			with self.assertRaisesRegex(frappe.ValidationError, "team is suspended"):
 				change()
 		self.assertEqual(len(usage.figures(team)["keys"]), 2, "reads stay open")
+		# The freeze is the client's: an operator at Desk still changes the key.
+		frappe.set_user(other_user("probe-suspended-operator@example.com", "System Manager"))
+		frappe.get_doc("Grove API Key", second).update({"cap": 1}).save()
+		frappe.set_user(PROBE)
 
 		# Closing the team is Grove's own doing: it goes through a suspension.
 		self.assertCountEqual(teams.archive_team(team), [first, second])
