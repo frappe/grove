@@ -57,7 +57,7 @@ def billed_record(key, team, day, cost, drain=""):
 
 def other_user(email, *roles):
 	"""A user holding `roles` alone, the test's fixture: the probe may not make a User. → its id,
-	which is not the email on a Frappe that names users by a random id."""
+	which is not its email on a site that names users at random."""
 	user = {
 		"doctype": "User",
 		"email": email,

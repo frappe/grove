@@ -80,6 +80,11 @@ jobs:
           sudo apt update
           sudo apt-get install mariadb-client
 
+      - name: Turn MariaDB's snapshot isolation off
+        # On by default since 11.6: a locking read of a row changed since the transaction's snapshot
+        # fails with error 1020. Grove counts on plain REPEATABLE READ, where it reads the new row.
+        run: mariadb --host 127.0.0.1 --port 3306 --user root --password=root --execute "SET GLOBAL innodb_snapshot_isolation = OFF"
+
       - name: Setup
         run: |
           pip install frappe-bench
