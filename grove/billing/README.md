@@ -120,7 +120,7 @@ over `usage_record.money_rows`: `JSON_TABLE` of the records (one column per Usag
 the (team, day) and (api_key, day) indexes: nothing is summed in Python.
 
 **Nothing here is deleted.** No role holds `delete` on Grove Team, Grove API Key, Usage Record, Stuck Usage, Cost Discrepancy, Model Pricing, Model or Model Provider
-(`tests/test_delete_permissions.py` pins the list). A key is revoked (stamped `revoked_at`; `figures` stops listing it after `REVOKED_KEY_LISTED_DAYS`, 65) and a pricing is superseded.
+(`tests/test_delete_permissions.py` pins the list). A key is revoked (stamped `revoked_at`; `figures` stops listing it after `REVOKED_KEY_LISTED_DAYS`, 65) and a pricing is superseded. The one exception is a team that asks: with `Grove Team.clear_revoked_keys` ticked, the daily `grove_api_key.clear_revoked` deletes its keys revoked more than `clear_revoked_keys_after_days` ago, and only those no Usage Record, Stuck Usage, Cost Discrepancy, Gateway Spend Adjustment or Key Transfer names.
 DocPerm does not bind Administrator or `ignore_permissions`. Two exceptions, both through Log Settings and never by hand: a resolved Stuck Usage row is
 history and is cleared after 90 days; a Usage Record served more than 90 days ago (its UTC `day`, `usage_record.RETENTION_DAYS`) is purged in chunks, except one a Cost Discrepancy names (`usage_record`), which stays as that correction's evidence; the correction itself is a record like any other and goes with its day.
 No money read needs a record that old (`month_spent` is this month's, an invoice is a landing window), so what goes is history: the usage API and the Revenue report stop at the retention.

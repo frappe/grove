@@ -252,12 +252,34 @@ def revoke_expired():
 			frappe.log_error(title=f"Expired key {name} could not be revoked")
 
 
+def clear_revoked():
+	"""Daily, for the teams that ask (`Grove Team.clear_revoked_keys`). A key that a record still
+	names is refused by Frappe's link check and left for a later day."""
+	teams = frappe.get_all(
+		"Grove Team", filters={"clear_revoked_keys": 1}, fields=["name", "clear_revoked_keys_after_days"]
+	)
+	for team in teams:
+		cutoff = add_days(now_datetime(), -team.clear_revoked_keys_after_days)
+		due = frappe.get_all(
+			"Grove API Key",
+			filters={"team": team.name, "status": "revoked", "revoked_at": ("<", cutoff)},
+			pluck="name",
+		)
+		# ponytail: one delete_doc per key, each a link check; a chunked SQL delete if a team's sweep outgrows a job.
+		for name in due:
+			try:
+				frappe.delete_doc("Grove API Key", name)
+			except frappe.LinkExistsError:
+				frappe.clear_last_message()
+
+
 def on_doctype_update():
 	"""The hash is what the gateways key on and what every lookup here uses: unique, so a
 	collision, however unlikely at 192 random bits, refuses the insert rather than merging two
 	keys into one, and indexed, so a lookup by hash does not scan the table."""
 	frappe.db.add_unique("Grove API Key", ["key_hash"], constraint_name="unique_key_hash")
-	# A title is set once and used once per team, ever, revoked keys included: Press titles a trial
-	# site's key by the site, and a site must never get a second. NULL titles do not collide.
+	# A title is set once and used once per team, revoked keys included, until the key is cleared:
+	# Press titles a trial site's key by the site, and a site must never get a second. NULL titles
+	# do not collide.
 	# Title leads: Frappe names a twin by the index's first column ("Title must be unique").
 	frappe.db.add_unique("Grove API Key", ["title", "team"], constraint_name="unique_title_team")

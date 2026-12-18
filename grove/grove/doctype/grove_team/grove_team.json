@@ -11,6 +11,8 @@
   "spend_limit_override",
   "key_cap_window",
   "cap_message",
+  "clear_revoked_keys",
+  "clear_revoked_keys_after_days",
   "column_break_head",
   "suspended",
   "suspended_at_grove",
@@ -97,6 +99,21 @@
    "fieldname": "cap_message",
    "fieldtype": "Small Text",
    "label": "Cap Reached Message"
+  },
+  {
+   "default": "0",
+   "description": "Delete this team's revoked keys once they have been revoked for the days below, daily. A key that a usage record, a correction or a transfer still names stays until nothing names it. A cleared key's title can be used again.",
+   "fieldname": "clear_revoked_keys",
+   "fieldtype": "Check",
+   "label": "Clear Revoked Keys"
+  },
+  {
+   "default": "90",
+   "depends_on": "clear_revoked_keys",
+   "description": "65 at the least: the days a revoked key stays listed to the team.",
+   "fieldname": "clear_revoked_keys_after_days",
+   "fieldtype": "Int",
+   "label": "Clear Revoked Keys After (days)"
   },
   {
    "default": "0",
@@ -202,7 +219,7 @@
    "link_fieldname": "team"
   }
  ],
- "modified": "2026-12-17 23:55:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Grove Team",
