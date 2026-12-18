@@ -430,30 +430,35 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			["revoked", "revoked"],
 		)
 
-	def test_a_suspended_teams_keys_change_only_by_its_archive(self):
-		team = "probe-suspended"
+	def test_a_suspended_team_takes_no_mint_cap_change_or_hand_over_and_still_revokes(self):
+		team, trial = "probe-suspended", "probe-suspended-trial"
 		teams.provision_team(team)
 		teams.update_team(team, tier=tier("probe-suspended-tier", spend_limit=10))
 		first = keys.provision_key(team, title="first", cap=2)["name"]
 		second = keys.provision_key(team, title="second", cap=2)["name"]
+		# A hand-over crosses cap windows.
+		teams.provision_team(trial)
+		frappe.db.set_value("Grove Team", trial, "key_cap_window", "Total")
+		moving = keys.provision_key(trial, title="moving")["name"]
 		teams.update_team(team, suspended=True)
 		for change in (
 			lambda: keys.provision_key(team, title="third"),
 			lambda: keys.update_key(team, first, cap=1),
 			lambda: keys.update_caps(team, {first: 1}),
-			lambda: keys.revoke_key(team, first),
-			lambda: keys.revoke_keys(team, [first]),
+			lambda: keys.transfer_key(trial, moving, team),
 		):
 			with self.assertRaisesRegex(frappe.ValidationError, "team is suspended"):
 				change()
+		self.assertEqual(frappe.db.get_value("Grove API Key", moving, "team"), trial)
 		self.assertEqual(len(usage.figures(team)["keys"]), 2, "reads stay open")
 		# The freeze is the client's: an operator at Desk still changes the key.
 		frappe.set_user(other_user("probe-suspended-operator@example.com", "System Manager"))
 		frappe.get_doc("Grove API Key", second).update({"cap": 1}).save()
 		frappe.set_user(PROBE)
 
-		# Closing the team is Grove's own doing: it goes through a suspension.
-		self.assertCountEqual(teams.archive_team(team), [first, second])
+		# A revoke only takes access away: one key or, closing the team, every one.
+		keys.revoke_key(team, first)
+		self.assertEqual(teams.archive_team(team), [second])
 		self.assertEqual(frappe.db.count("Grove API Key", {"team": team, "status": "active"}), 0)
 		teams.update_team(team, suspended=False)
 		keys.provision_key(team, title="after")

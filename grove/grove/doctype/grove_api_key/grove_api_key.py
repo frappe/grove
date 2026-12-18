@@ -5,6 +5,7 @@ import hashlib
 import secrets
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, flt, get_datetime, now_datetime
 
@@ -82,12 +83,14 @@ class GroveAPIKey(Document):
 			self.validate_cap()
 
 	def validate_team_is_not_suspended(self):
-		"""A suspended team's keys are frozen for its control client: no mint, cap change or
-		revoke. An operator, the expiry sweep, the team's archive and a hand-over still go through."""
-		if self.flags.transfer or self.flags.archive or "System Manager" in frappe.get_roles():
+		"""A suspended team takes no mint, cap change or hand-over from its control client. A revoke
+		only takes access away, so it goes through; an operator is not held."""
+		if self.status == "revoked" or "System Manager" in frappe.get_roles():
 			return
 		if frappe.db.get_value("Grove Team", self.team, "suspended"):
-			frappe.throw("This team is suspended: this operation cannot be performed until that is lifted.")
+			frappe.throw(
+				_("This team is suspended: this operation cannot be performed until that is lifted.")
+			)
 
 	def validate_groups(self):
 		"""A group is one geography's, as the key is: every group named here is of the key's."""
