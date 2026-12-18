@@ -91,6 +91,10 @@ class TestPriceBook(unittest.TestCase):
 		counts = {"audio_tokens": 500_000, "audio_seconds": 90, "request_count": 4}
 		self.assertEqual(self.priced().pricing_cost("p1", counts), D("20"))
 
+	def test_audio_seconds_is_priced_per_minute(self):
+		priced = book(pricings={"p1": ("frappe/qwen3-asr", {"audio_seconds": "0.006"})})
+		self.assertEqual(priced.pricing_cost("p1", {"audio_seconds": 90, "request_count": 1}), D("0.009"))
+
 	def test_amounts_charged_above_272k_are_priced_at_those_rates(self):
 		rates = {
 			"prompt_tokens": "2.5",
@@ -137,7 +141,7 @@ class TestMoneyUnits(unittest.TestCase):
 		self.assertEqual(pricing.nano(D("1.000000001")), 1_000_000_001)
 
 	def test_tolerance_is_one_nano_per_root_a_request_can_move(self):
-		self.assertEqual(table().tolerance(3), D("0.000000024"))
+		self.assertEqual(table().tolerance(3), D("0.000000027"))
 
 
 class TestCounterTable(unittest.TestCase):
@@ -172,6 +176,7 @@ class TestCounterTable(unittest.TestCase):
 				"completion_tokens",
 				"completion_audio_tokens",
 				"request_count",
+				"audio_seconds",
 			],
 		)
 		self.assertEqual(
@@ -181,7 +186,10 @@ class TestCounterTable(unittest.TestCase):
 		self.assertEqual(
 			t.parts("prompt_tokens_above_272k"), ["cached_tokens_above_272k", "cache_write_tokens_above_272k"]
 		)
-		self.assertEqual((t.divisor("prompt_tokens_above_272k"), t.divisor("request_count")), (1_000_000, 1))
+		self.assertEqual(
+			(t.divisor("prompt_tokens_above_272k"), t.divisor("request_count"), t.divisor("audio_seconds")),
+			(1_000_000, 1, 60),
+		)
 		self.assertEqual(t.base("cached_tokens_above_272k"), "cached_tokens")
 		self.assertIs(t.validate(), t)
 
@@ -227,6 +235,7 @@ class TestCounterTable(unittest.TestCase):
 			},
 		)
 		self.assertEqual(rows["request_count"], {"name": "request_count", "divisor": 1})
+		self.assertEqual(rows["audio_seconds"], {"name": "audio_seconds", "divisor": 60})
 
 
 class TestValidatePriceRows(unittest.TestCase):

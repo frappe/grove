@@ -52,6 +52,11 @@
    "unit": "request"
   },
   {
+   "counter_name": "audio_seconds",
+   "label": "Audio duration",
+   "unit": "minute"
+  },
+  {
    "base_counter": "prompt_tokens",
    "counter_name": "prompt_tokens_above_272k",
    "label": "Prompt >272k",

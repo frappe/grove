@@ -10,6 +10,7 @@
   "synthetic_session_ttl",
   "usage_retention",
   "upstream_keepalive_timeout",
+  "realtime_max_duration",
   "pause_projection",
   "pause_usage_pull",
   "default_tier",
@@ -218,6 +219,12 @@
    "fieldname": "upstream_keepalive_timeout",
    "fieldtype": "Data",
    "label": "Upstream Keepalive Timeout"
+  },
+  {
+   "description": "Maximum duration of a hijacked realtime WebSocket session (/v1/realtime), as a Go duration (e.g. 1h; 0 disables the cap). Rendered into each gateway's config.json, which it re-reads on a signal; blank keeps the gateway's default (4h). Set it only once every gateway runs a pathway release that knows the key.",
+   "fieldname": "realtime_max_duration",
+   "fieldtype": "Data",
+   "label": "Realtime Max Duration"
   },
   {
    "description": "Grove asks Central for each box's datum write token, presenting Central Token as X-Grove-Token; Central's AI Settings holds its SHA-256 (Grove Token Hash). Minted inside the job, never stored; minted again with a day left.",

@@ -54,8 +54,9 @@ with a user in it) — routed, but every key is told access not allowed and `/v1
 
 Usage is recorded whatever the price. A counter with no sell row bills 0, and nothing is logged.
 Every counter a model emits needs a row (vLLM emits `prompt_tokens`,
-`cached_tokens` with `--enable-prompt-tokens-details`, `completion_tokens`). A transcription that
-reports a duration moves no priced counter but `request_count`: audio is priced by the token.
+`cached_tokens` with `--enable-prompt-tokens-details`, `completion_tokens`). A duration-shaped
+transcription or a realtime session (`101`) emits `audio_seconds` beside `request_count`, priced per
+minute when the model carries an `audio_seconds` rate.
 
 The counters are the `Usage Counter` table, shipped in the catalog (`catalog/catalog.json`,
 inserted when missing) and pushed to the gateways inside each pricing, so the two sides count
@@ -73,6 +74,7 @@ prompt exceeds `min_prompt_tokens`. Today's rows:
 | `completion_tokens` | USD / Mtok | the whole completion, `completion_tokens` / `output_tokens`; its rate charges what audio output left of it |
 | `completion_audio_tokens` | USD / Mtok | audio in the completion: `completion_tokens_details.audio_tokens`; capped at the completion |
 | `request_count` | USD / request | every request the upstream took (2xx or a realtime 101), finished or cut short; a refusal, a 5xx or no answer is not a request |
+| `audio_seconds` | USD / minute | duration-shaped transcriptions (`usage.seconds` or `verbose_json` `duration`) and hijacked realtime sessions (`101`, connected seconds rounded up) |
 | `*_above_272k` | USD / Mtok | derived from `prompt_tokens`, `cached_tokens`, `cache_write_tokens` and `completion_tokens` at 272 000: that counter's tokens of a request whose prompt exceeds it |
 
 **The prompt rate charges the uncached part.** Counting records what the vendor reports; charging
