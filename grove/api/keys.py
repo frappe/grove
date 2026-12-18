@@ -7,7 +7,6 @@ import frappe
 from frappe.utils import flt
 
 from grove.access import limits_in_force, team_limits
-from grove.api.control import for_control_clients
 from grove.api.teams import get_team
 from grove.utils import utc_timestamp
 
@@ -33,7 +32,7 @@ def changes_keys(endpoint):
 			frappe.throw("This team is suspended: this operation cannot be performed until that is lifted.")
 		return endpoint(team, *args, **kwargs)
 
-	return for_control_clients(wrapper)
+	return wrapper
 
 
 @frappe.whitelist()
@@ -127,7 +126,6 @@ def revoke_keys(team: str, keys: list[str]):
 
 
 @frappe.whitelist()
-@for_control_clients
 def transfer_key(team: str, key: str, to_team: str, title: str | None = None):
 	"""What Central sends when a trial converts, so the secret the customer's server holds keeps
 	working."""

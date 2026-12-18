@@ -5,7 +5,6 @@ import frappe
 from frappe.utils import add_days, flt, now_datetime
 
 from grove.access import limit_scopes, limits_in_force, team_limits
-from grove.api.control import for_control_clients
 from grove.api.keys import key_rows
 from grove.api.teams import get_team
 from grove.utils import site_datetime, utc_timestamp, utc_today
@@ -17,7 +16,6 @@ REVOKED_KEY_LISTED_DAYS = 65
 
 
 @frappe.whitelist()
-@for_control_clients
 def usage(
 	teams: list[str] | str,
 	from_date: str | None = None,
@@ -75,7 +73,6 @@ def usage(
 
 
 @frappe.whitelist()
-@for_control_clients
 def figures(team: str):
 	from grove.billing.pricing import remembered_figures
 
@@ -122,7 +119,6 @@ def spend_of(team):
 
 
 @frappe.whitelist()
-@for_control_clients
 def pull_usage(team: str):
 	from grove.pathway.usage import pull_all
 

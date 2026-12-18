@@ -13,13 +13,12 @@ from frappe.utils import get_datetime
 from frappe.utils.password import get_decrypted_password
 
 from grove.access import team_limits
-from grove.api.control import CONTROL_ROLE, for_control_clients
+from grove.api.control import CONTROL_ROLE
 
 CONTROL_KEY_HEADER = "X-Grove-Control-Key"
 
 
 @frappe.whitelist()
-@for_control_clients
 def provision_team(team: str):
 	try:
 		doc = frappe.get_doc("Grove Team", team)
@@ -33,7 +32,6 @@ def provision_team(team: str):
 
 
 @frappe.whitelist()
-@for_control_clients
 def update_team(
 	team: str,
 	suspended: bool | None = None,
@@ -64,7 +62,6 @@ def update_team(
 
 
 @frappe.whitelist()
-@for_control_clients
 def set_allowed_ips(team: str, allowed_ips: list[dict]):
 	"""`allowed_ips` is every `ip_range` the team's keys may be used from, each with a `note`;
 	none is anywhere."""
@@ -76,7 +73,6 @@ def set_allowed_ips(team: str, allowed_ips: list[dict]):
 
 
 @frappe.whitelist()
-@for_control_clients
 def archive_team(team: str):
 	return frappe.get_doc("Grove Team", get_team(team)).revoke_keys()
 
@@ -131,7 +127,6 @@ def is_signed_with(secret: str) -> bool:
 
 
 @frappe.whitelist()
-@for_control_clients
 def rename_tier(old: str, new: str):
 	tiers = frappe.get_list("Tier", filters={"name": ["in", [old, new]]}, pluck="name")
 	if old == new or old not in tiers or new in tiers:

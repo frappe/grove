@@ -487,12 +487,8 @@ class TestTheWindow(ReportCase):
 
 
 class TestCentralSetsTheReportSecret(IntegrationTestCase):
-	def test_only_a_control_client_sets_it(self):
+	def test_a_control_client_sets_it_holding_no_write_on_the_settings(self):
 		self.addCleanup(frappe.set_user, "Administrator")
-		frappe.set_user(other_user("report-outsider@example.com", "System Manager"))
-		with self.assertRaises(frappe.PermissionError):
-			control.set_report_secret("stolen")
-
 		frappe.set_user(other_user("report-central@example.com", control.CONTROL_ROLE))
 		control.set_report_secret("from-central")
 
