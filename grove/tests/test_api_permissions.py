@@ -56,17 +56,16 @@ def billed_record(key, team, day, cost, drain=""):
 
 
 def other_user(email, *roles):
-	"""A user holding `roles` alone, the test's fixture: the probe may not make a User."""
-	frappe.get_doc(
-		{
-			"doctype": "User",
-			"email": email,
-			"first_name": "Probe",
-			"send_welcome_email": 0,
-			"roles": [{"role": role} for role in roles],
-		}
-	).insert(ignore_permissions=True)
-	return email
+	"""A user holding `roles` alone, the test's fixture: the probe may not make a User. → its id,
+	which is not the email on a Frappe that names users by a random id."""
+	user = {
+		"doctype": "User",
+		"email": email,
+		"first_name": "Probe",
+		"send_welcome_email": 0,
+		"roles": [{"role": role} for role in roles],
+	}
+	return frappe.get_doc(user).insert(ignore_permissions=True).name
 
 
 WITHHELD = ("Machine", "Inference Server", "Model Replica", "Monitoring Agent")
@@ -621,7 +620,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			return teams.team_webhook(**body)
 
 		applied = deliver(team=team, tier="probe-hook-a", observed_at="2026-10-15 10:00:00.000001")
-		self.assertEqual((applied["tier"], frappe.session.user), ("probe-hook-a", PROBE))
+		self.assertEqual((applied["tier"], frappe.session.user), ("probe-hook-a", credential["user"]))
 		self.assertEqual(
 			str(frappe.db.get_value("Grove Team", team, "last_reported_at")), "2026-10-15 10:00:00.000001"
 		)

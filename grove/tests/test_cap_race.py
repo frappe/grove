@@ -60,7 +60,8 @@ class TestTwoRaisesOnOneTeam(IntegrationTestCase):
 		allowed = [key for key, verdict in verdicts.items() if verdict == 3]
 		refused = [verdict for verdict in verdicts.values() if verdict != 3]
 		self.assertEqual((len(allowed), len(refused)), (1, 1), verdicts)
-		self.assertIn("add up to 6 of a spend limit of 5", refused[0])
+		# Under snapshot isolation (MariaDB 11.6 on) the database refuses the second itself.
+		self.assertRegex(refused[0], "add up to 6 of a spend limit of 5|Record has changed since last read")
 		self.assertEqual(committed(TEAM, lock=False), 3.0)
 
 	def delete_fixtures(self):
