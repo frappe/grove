@@ -90,7 +90,7 @@ class TestRealtimeMaxDurationValidation(unittest.TestCase):
 
 		for valid in ("0", "30m", "1h", "1h30m", "250ms"):
 			self.assertRegex(valid, GO_DURATION_PATTERN)
-		for invalid in ("1 hour", "-5m", "١h", "9999999999999h"):
+		for invalid in ("1 hour", "-5m", "\u0661h", "9999999999999h"):
 			self.assertNotRegex(invalid, GO_DURATION_PATTERN)
 
 

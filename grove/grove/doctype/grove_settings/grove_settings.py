@@ -92,9 +92,7 @@ class GroveSettings(Document):
 		raw = (self.realtime_max_duration or "").strip()
 		self.realtime_max_duration = raw
 		if raw and not GO_DURATION_PATTERN.fullmatch(raw):
-			frappe.throw(
-				_("Realtime Max Duration must be a non-negative Go duration (e.g. 0, 30m, 1h).")
-			)
+			frappe.throw(_("Realtime Max Duration must be a non-negative Go duration (e.g. 0, 30m, 1h)."))
 
 	@property
 	def resend_days(self):
