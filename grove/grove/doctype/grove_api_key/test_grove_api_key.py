@@ -583,6 +583,7 @@ class IntegrationTestExpiry(IntegrationTestCase):
 		self.assertEqual((forever.expiry, forever.expires_at), ("Never", None))
 		row = keys.key_rows([doc.name])[0]
 		self.assertEqual((row.expiry, row.expires_at), ("7 Days", utc_timestamp(doc.expires_at)))
+		self.assertEqual(row.creation, utc_timestamp(doc.creation))
 
 	def test_the_sweep_revokes_every_key_past_its_moment_and_no_other(self):
 		due, later, forever = (key("key-probe-sweep", expiry=rule) for rule in ("1 Day", "30 Days", "Never"))

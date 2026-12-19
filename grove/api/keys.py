@@ -157,6 +157,7 @@ def key_rows(names, limits=None):
 		row["limits"] = limits.get(row.pop("team"), [])
 		row["gateway_url"] = gateway_urls[row.geography]
 		row["month_spent"] = flt(month.get(row.name, 0), 9)
+		row["creation"] = utc_timestamp(row.creation)
 		row["expires_at"] = utc_timestamp(row.expires_at) if row.expires_at else None
 	rows.sort(key=lambda row: row.status == "revoked")
 	return rows
