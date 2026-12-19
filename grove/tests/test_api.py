@@ -69,9 +69,17 @@ class TestSummed(unittest.TestCase):
 			],
 		)
 
-	def test_a_teams_model_is_summed_across_days(self):
-		[big, *_] = usage.summed(self.ROWS, "model", "team")
-		self.assertEqual(big, {"model": "big", "team": "a", "requests": 1, "tokens": 15, "cost": 0.1})
+	def test_a_team_and_a_model_are_summed_exactly(self):
+		"""0.1 and 0.7 make 0.8: added as floats they would not."""
+		self.assertEqual(
+			usage.summed(self.ROWS, "team"),
+			[
+				{"team": "a", "requests": 5, "tokens": 15, "cost": 0.8},
+				{"team": "b", "requests": 2, "tokens": 20, "cost": 0.2},
+			],
+		)
+		[big, _] = usage.summed(self.ROWS, "model")
+		self.assertEqual(big, {"model": "big", "requests": 3, "tokens": 35, "cost": 0.3})
 		self.assertEqual(usage.summed([], "day", "model"), [])
 
 

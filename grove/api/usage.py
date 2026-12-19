@@ -44,26 +44,22 @@ def usage(
 	if known:
 		rows = frappe.db.sql(  # nosemgrep
 			f"""select team, day, model, sum(requests) as requests, sum(tokens) as tokens,
-			sum(cost) as cost, max(pulled_at) as as_of,
-			dense_rank() over (order by team, model) as place from {table}
+			sum(cost) as cost, max(pulled_at) as as_of from {table}
 			group by team, day, model order by day, model""",
 			params,
 			as_dict=True,
 		)
 	for row in rows:
 		row.day = str(row.day)
-	# By team and model as the database sorts them: the totals add floats, and a tie keeps the order.
-	per_model = summed(sorted(rows, key=lambda row: row.place), "model", "team")
 	totals = {team: {"requests": 0, "tokens": 0, "cost": 0.0} for team in known}
-	for row in per_model:
-		for field in USAGE_FIELDS:
-			totals[row["team"]][field] += row[field]
+	for total in summed(rows, "team"):
+		totals[total.pop("team")] = total
 	return {
 		"teams": teams,
 		"from_date": str(window["from_date"]) if "from_date" in window else None,
 		"to_date": str(window["to_date"]) if "to_date" in window else None,
 		"as_of": utc_timestamp(max(row.as_of for row in rows)) if rows else None,
-		"model_summary": _totals_by_model(per_model),
+		"model_summary": _totals_by_model(summed(rows, "model")),
 		"daily_summary": summed(rows, "day", "model"),
 		**totals,
 	}
