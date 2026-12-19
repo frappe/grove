@@ -69,7 +69,7 @@ def update_caps(team: str, caps: dict[str, float]):
 	holds is this month's spend and the caps together (`pricing.committed`), with what the boxes
 	count read under the team row: a cap a key already spent frees nothing when moved. Checked once
 	for the batch; no save checks again, and a batch that raises nothing asks no box."""
-	from grove.billing.pricing import committed, usd
+	from grove.billing.pricing import committed, usd, usd_rounded_up
 	from grove.pathway.usage import peek_team
 
 	team = get_team(team)
@@ -85,7 +85,8 @@ def update_caps(team: str, caps: dict[str, float]):
 		total = committed(team, proposed, box_spent=peek_team(team))
 		if total > flt(team_doc.spend_limit, 9):
 			frappe.throw(
-				f"This month's spend and caps would add up to {usd(total)} of a spend limit of {usd(team_doc.spend_limit)}."
+				f"This month's spend and caps would add up to {usd_rounded_up(total)} of a spend limit of "
+				f"{usd(team_doc.spend_limit)}."
 			)
 	for doc in sorted(docs, key=lambda doc: flt(caps[doc.name]) - flt(doc.cap)):
 		doc.cap = flt(caps[doc.name])
