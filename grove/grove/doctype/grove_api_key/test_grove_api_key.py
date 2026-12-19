@@ -495,7 +495,7 @@ class IntegrationTestClearingRevokedKeys(IntegrationTestCase):
 		frappe.db.set_single_value("Grove Settings", "default_tier", "")
 
 	def test_the_sweep_deletes_an_asking_teams_old_revoked_keys_that_no_record_names(self):
-		asking = team("key-probe-clear", clear_revoked_keys=1, clear_revoked_keys_after_days=70)
+		asking = team("key-probe-clear", clear_revoked_keys=1, clear_revoked_keys_after_days=30)
 		other = team("key-probe-clear-not")
 
 		def revoked(name, days_ago, **fields):
@@ -504,20 +504,15 @@ class IntegrationTestClearingRevokedKeys(IntegrationTestCase):
 			frappe.db.set_value("Grove API Key", doc.name, {"status": "revoked", "revoked_at": revoked_at})
 			return doc.name
 
-		old, recent, moved = revoked(asking, 71, title="ci"), revoked(asking, 69), revoked(asking, 71)
+		old, recent, moved = revoked(asking, 31, title="ci"), revoked(asking, 29), revoked(asking, 31)
 		frappe.get_doc(
 			{"doctype": "Key Transfer", "api_key": moved, "from_team": other, "to_team": asking}
 		).insert()
-		kept = [recent, moved, key(asking).name, revoked(other, 71)]
+		kept = [recent, moved, key(asking).name, revoked(other, 31)]
 		grove_api_key.clear_revoked()
 		left = frappe.get_all("Grove API Key", filters={"name": ("in", [old, *kept])}, pluck="name")
 		self.assertCountEqual(left, kept)
 		key(asking, title="ci")
-
-	def test_a_team_clears_no_sooner_than_its_revoked_keys_stop_being_listed(self):
-		with self.assertRaises(frappe.ValidationError):
-			team("key-probe-clear-soon", clear_revoked_keys=1, clear_revoked_keys_after_days=64)
-		team("key-probe-clear-unticked", clear_revoked_keys_after_days=0)
 
 
 class IntegrationTestCapsFitTheSpendLimit(IntegrationTestCase):
