@@ -1,13 +1,10 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-import functools
-
 import frappe
 from frappe.utils import flt
 
 from grove.access import limits_in_force, team_limits
-from grove.api.control import for_control_clients
 from grove.api.teams import get_team
 from grove.utils import utc_timestamp
 
@@ -26,18 +23,7 @@ KEY_FIELDS = [
 ]
 
 
-def changes_keys(endpoint):
-	@functools.wraps(endpoint)
-	def wrapper(team: str, *args, **kwargs):
-		if frappe.get_list("Grove Team", filters={"name": team, "suspended": 1}, limit=1):
-			frappe.throw("This team is suspended: this operation cannot be performed until that is lifted.")
-		return endpoint(team, *args, **kwargs)
-
-	return for_control_clients(wrapper)
-
-
 @frappe.whitelist()
-@changes_keys
 def provision_key(
 	team: str,
 	title: str | None = None,
@@ -68,7 +54,6 @@ def provision_key(
 
 
 @frappe.whitelist()
-@changes_keys
 def update_key(team: str, key: str, cap: float | None = None):
 	doc = get_api_key(team, key)
 	if cap is not None:
@@ -78,7 +63,6 @@ def update_key(team: str, key: str, cap: float | None = None):
 
 
 @frappe.whitelist()
-@changes_keys
 def update_caps(team: str, caps: dict[str, float]):
 	"""`caps` is {key: USD}. Lowered caps are saved first, so moving a cap from one key to another
 	fits the spend limit midway as well; any refusal leaves every cap as it was. What the limit
@@ -111,14 +95,12 @@ def update_caps(team: str, caps: dict[str, float]):
 
 
 @frappe.whitelist()
-@changes_keys
 def revoke_key(team: str, key: str):
 	get_api_key(team, key).revoke()
 	return "Revoked. Might take some time to reflect."
 
 
 @frappe.whitelist()
-@changes_keys
 def revoke_keys(team: str, keys: list[str]):
 	docs = [get_api_key(team, key) for key in frappe.parse_json(keys)]
 	for doc in docs:
@@ -127,7 +109,6 @@ def revoke_keys(team: str, keys: list[str]):
 
 
 @frappe.whitelist()
-@for_control_clients
 def transfer_key(team: str, key: str, to_team: str, title: str | None = None):
 	"""What Central sends when a trial converts, so the secret the customer's server holds keeps
 	working."""

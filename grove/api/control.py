@@ -1,7 +1,6 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-import functools
 import hmac
 
 import frappe
@@ -9,19 +8,6 @@ from frappe import _
 from frappe.utils.password import set_encrypted_password
 
 CONTROL_ROLE = "Grove Control"
-
-
-def for_control_clients(endpoint):
-	"""An endpoint of the control clients (Central, Press) alone: refused before it runs for a
-	caller without the role. What it reads and writes is checked again by the doc permissions of
-	that role, so neither gate stands in for the other."""
-
-	@functools.wraps(endpoint)
-	def wrapper(*args, **kwargs):
-		frappe.only_for(CONTROL_ROLE)
-		return endpoint(*args, **kwargs)
-
-	return wrapper
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -46,7 +32,6 @@ def create_control_client(email: str):
 
 
 @frappe.whitelist()
-@for_control_clients
 def create_control_client_key():
 	control_user = frappe.get_doc("User", frappe.session.user)
 	api_secret = frappe.generate_hash(length=15)
@@ -59,14 +44,13 @@ def create_control_client_key():
 
 
 @frappe.whitelist(methods=["POST"])
-@for_control_clients
 def set_report_secret(secret: str):
 	"""Central hands Grove the `ai` Service's report secret, which signs every usage report."""
 	# the secret should not be stored in the Request Log.
 	frappe.form_dict.pop("secret", None)
 	if not secret:
 		frappe.throw(_("A report secret is required."))
-	# Grove Control holds no write on Grove Settings; the control role is the gate.
+	# Grove Control holds no write on Grove Settings; `auth.hook` is the gate.
 	set_encrypted_password("Grove Settings", "Grove Settings", secret, "central_report_secret")
 	frappe.db.set_single_value("Grove Settings", "central_report_secret", "*" * len(secret))
 

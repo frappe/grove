@@ -2,8 +2,8 @@
 # See license.txt
 """grove.api runs under permission checks, not around them: the reads go through
 frappe.get_list and the writes through a plain save, so the Grove Control role has to carry
-exactly what those endpoints touch — and nothing more. The role is checked as well
-(`for_control_clients`), and each gate holds with the other off. Site-backed: DocPerms are the
+exactly what those endpoints touch — and nothing more. The role itself is checked once, at the
+door (`auth.hook`); the endpoints are called past it here. Site-backed: DocPerms are the
 behaviour under test."""
 
 import base64
@@ -56,17 +56,16 @@ def billed_record(key, team, day, cost, drain=""):
 
 
 def other_user(email, *roles):
-	"""A user holding `roles` alone, the test's fixture: the probe may not make a User."""
-	frappe.get_doc(
-		{
-			"doctype": "User",
-			"email": email,
-			"first_name": "Probe",
-			"send_welcome_email": 0,
-			"roles": [{"role": role} for role in roles],
-		}
-	).insert(ignore_permissions=True)
-	return email
+	"""A user holding `roles` alone, the test's fixture: the probe may not make a User. → its id,
+	which is not its email on a site that names users at random."""
+	user = {
+		"doctype": "User",
+		"email": email,
+		"first_name": "Probe",
+		"send_welcome_email": 0,
+		"roles": [{"role": role} for role in roles],
+	}
+	return frappe.get_doc(user).insert(ignore_permissions=True).name
 
 
 WITHHELD = ("Machine", "Inference Server", "Model Replica", "Monitoring Agent")
@@ -430,26 +429,35 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			["revoked", "revoked"],
 		)
 
-	def test_a_suspended_teams_keys_change_only_by_its_archive(self):
-		team = "probe-suspended"
+	def test_a_suspended_team_takes_no_mint_cap_change_or_hand_over_and_still_revokes(self):
+		team, trial = "probe-suspended", "probe-suspended-trial"
 		teams.provision_team(team)
 		teams.update_team(team, tier=tier("probe-suspended-tier", spend_limit=10))
 		first = keys.provision_key(team, title="first", cap=2)["name"]
 		second = keys.provision_key(team, title="second", cap=2)["name"]
+		# A hand-over crosses cap windows.
+		teams.provision_team(trial)
+		frappe.db.set_value("Grove Team", trial, "key_cap_window", "Total")
+		moving = keys.provision_key(trial, title="moving")["name"]
 		teams.update_team(team, suspended=True)
 		for change in (
 			lambda: keys.provision_key(team, title="third"),
 			lambda: keys.update_key(team, first, cap=1),
 			lambda: keys.update_caps(team, {first: 1}),
-			lambda: keys.revoke_key(team, first),
-			lambda: keys.revoke_keys(team, [first]),
+			lambda: keys.transfer_key(trial, moving, team),
 		):
 			with self.assertRaisesRegex(frappe.ValidationError, "team is suspended"):
 				change()
+		self.assertEqual(frappe.db.get_value("Grove API Key", moving, "team"), trial)
 		self.assertEqual(len(usage.figures(team)["keys"]), 2, "reads stay open")
+		# The freeze is the client's: an operator at Desk still changes the key.
+		frappe.set_user(other_user("probe-suspended-operator@example.com", "System Manager"))
+		frappe.get_doc("Grove API Key", second).update({"cap": 1}).save()
+		frappe.set_user(PROBE)
 
-		# Closing the team is Grove's own doing: it goes through a suspension.
-		self.assertCountEqual(teams.archive_team(team), [first, second])
+		# A revoke only takes access away: one key or, closing the team, every one.
+		keys.revoke_key(team, first)
+		self.assertEqual(teams.archive_team(team), [second])
 		self.assertEqual(frappe.db.count("Grove API Key", {"team": team, "status": "active"}), 0)
 		teams.update_team(team, suspended=False)
 		keys.provision_key(team, title="after")
@@ -612,7 +620,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			return teams.team_webhook(**body)
 
 		applied = deliver(team=team, tier="probe-hook-a", observed_at="2026-10-15 10:00:00.000001")
-		self.assertEqual((applied["tier"], frappe.session.user), ("probe-hook-a", PROBE))
+		self.assertEqual((applied["tier"], frappe.session.user), ("probe-hook-a", credential["user"]))
 		self.assertEqual(
 			str(frappe.db.get_value("Grove Team", team, "last_reported_at")), "2026-10-15 10:00:00.000001"
 		)
@@ -701,33 +709,24 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			"pull_usage": lambda: usage.pull_usage(team),
 		}
 
-	def test_an_operator_without_the_role_is_refused_by_every_endpoint(self):
-		"""The role alone: a System Manager holds every doc permission these touch."""
-		calls = self.control_calls(*self.team_with_a_key("probe-role-gate"))
-		listed = {fn.__name__ for fn in frappe.whitelisted if fn.__module__.startswith("grove.api.")}
-		self.assertEqual(set(calls) | GUEST_GATED, listed, "an endpoint is not asked here")
-		frappe.set_user(other_user("probe-operator@example.com", "System Manager"))
-		for name, call in calls.items():
-			with self.assertRaises(frappe.PermissionError, msg=name):
-				call()
-
 	def test_a_caller_without_the_doc_permissions_is_refused_before_anything_moves(self):
-		"""The doc permissions alone, the role check switched off: what a role handed out too
-		widely would meet. Refused before a remembered answer, a store or an unsaved write."""
+		"""The doc permissions alone, past the hook: what a role handed out too widely would
+		meet. Refused before a remembered answer, a store or an unsaved write."""
 		team, key = self.team_with_a_key("probe-doc-gate")
 		# Suspended, which is not said to a caller who cannot read the team; remembered again after.
 		teams.update_team(team, suspended=True)
 		usage.figures(team)
 		calls = self.control_calls(team, key)
+		listed = {fn.__name__ for fn in frappe.whitelisted if fn.__module__.startswith("grove.api.")}
+		self.assertEqual(set(calls) | GUEST_GATED, listed, "an endpoint is not asked here")
 		# They touch the caller's own User or the report secret, which no doc permission covers: the
-		# role is their gate.
+		# hook is their gate.
 		del calls["create_control_client_key"], calls["set_report_secret"]
-		# Read off the projection, which checks nothing: the role is its gate.
+		# Read off the projection, which checks nothing: the hook is its gate.
 		del calls["available_models"]
 		expires_at = frappe.db.get_value("Grove API Key", key, "expires_at")
 		frappe.set_user(other_user("probe-no-role@example.com"))
 		with (
-			unittest.mock.patch("frappe.only_for"),
 			unittest.mock.patch("grove.pathway.usage.pull_all") as pull_all,
 			unittest.mock.patch("grove.pathway.usage.peek_team") as peek_team,
 			unittest.mock.patch("grove.api.usage._count_pull") as count_pull,
@@ -743,7 +742,8 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		"""The control role writes Grove Team and Grove API Key so that its endpoints run under
 		permission checks. Over REST, `frappe.client` or a Desk button that same write would reach
 		the operator's field (`suspended_at_grove`). And any signed-in user may call whatever is
-		whitelisted: everyone signed in but an operator is kept to `grove.api`."""
+		whitelisted: everyone signed in but an operator is kept to `grove.api`, and reaches that
+		only with the control role, which no endpoint checks again."""
 		self.assertIn("grove.auth.hook", frappe.get_hooks("auth_hooks"))
 		self.addCleanup(setattr, frappe.local, "request", getattr(frappe.local, "request", None))
 
@@ -764,12 +764,16 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		)
 		for user in (PROBE, other_user("probe-roleless@example.com")):
 			frappe.set_user(user)
-			ask(own)
 			for path in elsewhere:
 				with self.assertRaises(frappe.PermissionError, msg=f"{user}: {path}"):
 					ask(path)
 			with self.assertRaises(frappe.PermissionError, msg="cmd names what runs, whatever the path"):
 				ask(own, cmd="frappe.client.set_value")
+		with self.assertRaises(frappe.PermissionError, msg="signed in without the role"):
+			ask(own)
+		frappe.set_user(PROBE)
+		ask(own)
+		ask("/", cmd="grove.api.teams.update_team")
 		# What that prefix reaches is Grove's own: nothing whitelisted is borrowed into the modules.
 		borrowed = [
 			f"{module.__name__}.{name}"
@@ -785,7 +789,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		operator = other_user("probe-both@example.com", control.CONTROL_ROLE, "System Manager")
 		for user in ("Guest", "Administrator", operator):
 			frappe.set_user(user)
-			for path in ("/app", "/login", "/api/method/login", elsewhere[0]):
+			for path in ("/app", "/login", "/api/method/login", elsewhere[0], own):
 				ask(path)
 
 	def test_a_guest_can_call_nothing_of_groves_past_the_api_but_the_scrape_list(self):
@@ -816,10 +820,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			lambda: usage.usage([team]),
 		)
 		frappe.set_user(reader)
-		with (
-			unittest.mock.patch("frappe.only_for"),
-			unittest.mock.patch("grove.pathway.usage.peek_team") as peek_team,
-		):
+		with unittest.mock.patch("grove.pathway.usage.peek_team") as peek_team:
 			for call in refused:
 				with self.assertRaises(frappe.PermissionError):
 					call()
