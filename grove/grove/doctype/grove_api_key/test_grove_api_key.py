@@ -623,33 +623,6 @@ class IntegrationTestExpiry(IntegrationTestCase):
 		)
 		logged.assert_called_once_with(title=f"Expired key {stuck.name} could not be revoked")
 
-	def test_a_key_minted_to_expire_from_first_use_gets_its_moment_at_its_first_record_once(self):
-		name = team("key-probe-first-use")
-		first_use = key(name, expiry="7 Days", expiry_from_first_use=1)
-		ruled = key(name, expiry="1 Day")
-		ruled.reload()
-		self.assertEqual(
-			(first_use.expiry, first_use.expiry_from_first_use, first_use.expires_at), ("7 Days", 1, None)
-		)
-		row = keys.key_rows([first_use.name])[0]
-		self.assertEqual((row.expiry_from_first_use, row.expires_at), (True, None))
-
-		grove_api_key.start_expiry([first_use.name, ruled.name])
-
-		moment = frappe.db.get_value("Grove API Key", first_use.name, "expires_at")
-		self.assertAlmostEqual(
-			moment, frappe.utils.add_days(frappe.utils.now_datetime(), 7), delta=timedelta(seconds=5)
-		)
-		# A key counting from the mint keeps its moment; a second record moves nothing.
-		self.assertEqual(frappe.db.get_value("Grove API Key", ruled.name, "expires_at"), ruled.expires_at)
-		grove_api_key.start_expiry([first_use.name])
-		self.assertEqual(frappe.db.get_value("Grove API Key", first_use.name, "expires_at"), moment)
-
-	def test_never_takes_no_moment_at_first_use(self):
-		doc = key("key-probe-first-use-never", expiry_from_first_use=1)
-		grove_api_key.start_expiry([doc.name])
-		self.assertIsNone(frappe.db.get_value("Grove API Key", doc.name, "expires_at"))
-
 	def test_extending_moves_the_moment_by_days_from_the_later_of_it_and_now(self):
 		ahead, lapsed = key("key-probe-extend", expiry="7 Days"), key("key-probe-extend", expiry="1 Day")
 		yesterday = frappe.utils.add_days(frappe.utils.now_datetime(), -1)
@@ -671,11 +644,9 @@ class IntegrationTestExpiry(IntegrationTestCase):
 		)
 
 	def test_a_key_without_a_moment_is_not_extended_and_a_revoked_one_refuses(self):
-		unused = key("key-probe-extend-none", expiry="7 Days", expiry_from_first_use=1)
 		forever = key("key-probe-extend-none")
-		for doc in (unused, forever):
-			doc.extend_expiry(3)
-			self.assertIsNone(frappe.db.get_value("Grove API Key", doc.name, "expires_at"))
+		forever.extend_expiry(3)
+		self.assertIsNone(frappe.db.get_value("Grove API Key", forever.name, "expires_at"))
 		gone = key("key-probe-extend-none", expiry="7 Days")
 		frappe.db.set_value("Grove API Key", gone.name, "status", "revoked")
 		gone.reload()
@@ -707,8 +678,7 @@ class IntegrationTestTransfer(IntegrationTestCase):
 
 	def test_team_and_title_move_and_the_trials_rules_go_in_one_save_the_log_and_the_wire_record(self):
 		customer = team("key-handover-customer", spend_limit=10)
-		doc = self.trial_key("key-handover-trial", cap=2, expiry="30 Days", expiry_from_first_use=1)
-		grove_api_key.start_expiry([doc.name])
+		doc = self.trial_key("key-handover-trial", cap=2, expiry="30 Days")
 		doc.reload()
 		trial, stamp = doc.team, doc.modified
 		self.assertIsNotNone(doc.expires_at)
@@ -718,7 +688,7 @@ class IntegrationTestTransfer(IntegrationTestCase):
 
 		doc.reload()
 		self.assertEqual((doc.team, doc.title), (customer, "site.example.test"))
-		self.assertEqual((doc.expiry, doc.expiry_from_first_use, doc.expires_at), ("Never", 0, None))
+		self.assertEqual((doc.expiry, doc.expires_at), ("Never", None))
 		self.assertEqual(doc.model_groups, [])
 		self.assertGreater(doc.modified, frappe.utils.get_datetime(stamp))
 		record = projected(doc.name)

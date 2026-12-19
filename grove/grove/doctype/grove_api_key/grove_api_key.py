@@ -38,7 +38,6 @@ class GroveAPIKey(Document):
 		cap: DF.Currency
 		expires_at: DF.Datetime | None
 		expiry: DF.Literal["Never", "1 Day", "7 Days", "14 Days", "30 Days"]
-		expiry_from_first_use: DF.Check
 		geography: DF.Link
 		key_hash: DF.Data | None
 		masked: DF.Data | None
@@ -57,7 +56,7 @@ class GroveAPIKey(Document):
 		self.api_secret = full_key
 		self.masked = f"{full_key[: len(KEY_PREFIX) + 4]}…"
 		days = EXPIRY_DAYS.get(self.expiry)
-		self.expires_at = add_days(self.creation, days) if days and not self.expiry_from_first_use else None
+		self.expires_at = add_days(self.creation, days) if days else None
 		self.set_geography()
 
 	def set_geography(self):
@@ -181,7 +180,7 @@ class GroveAPIKey(Document):
 		if window != "Total":
 			self.validate_cap()
 		self.title = title
-		self.expiry, self.expiry_from_first_use, self.expires_at = "Never", 0, None
+		self.expiry, self.expires_at = "Never", None
 		self.set("model_groups", [])
 		self.flags.transfer = True
 		self.save()
@@ -198,8 +197,8 @@ class GroveAPIKey(Document):
 
 	def extend_expiry(self, days: int):
 		"""`days` more from now, or from its moment when that is later — the arithmetic of the trial
-		it follows. A key without a moment (Never, or from first use and unused) keeps none. No
-		`modified` bump, as `start_expiry`: the boxes have nothing to learn."""
+		it follows. A key without a moment (Never) keeps none. No `modified` bump: the wire carries
+		no expiry, so the boxes have nothing to learn."""
 		if self.status != "active":
 			frappe.throw("A revoked key stays revoked. Mint a new one.")
 		if days <= 0:
@@ -218,31 +217,6 @@ def capped(team):
 		[team],
 	)
 	return flt(rows[0][0], 9)
-
-
-def start_expiry(keys):
-	"""A usage record landed for each of `keys`: the ones minted to expire from first use get their
-	`expires_at` now, from their own rule, once; a key that has its moment keeps it."""
-	due = frappe.get_all(
-		"Grove API Key",
-		filters=[
-			["name", "in", keys],
-			["status", "=", "active"],
-			["expiry_from_first_use", "=", 1],
-			["expiry", "!=", "Never"],
-			["expires_at", "is", "not set"],
-		],
-		fields=["name", "expiry"],
-	)
-	for key in due:
-		# No `modified` bump: the wire carries no expiry, so the boxes have nothing to learn.
-		frappe.db.set_value(
-			"Grove API Key",
-			key.name,
-			"expires_at",
-			add_days(now_datetime(), EXPIRY_DAYS[key.expiry]),
-			update_modified=False,
-		)
 
 
 def revoke_expired():

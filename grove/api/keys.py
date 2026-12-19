@@ -18,7 +18,6 @@ KEY_FIELDS = [
 	"geography",
 	"cap",
 	"expiry",
-	"expiry_from_first_use",
 	"expires_at",
 ]
 
@@ -155,6 +154,5 @@ def key_rows(names):
 		row["gateway_url"] = get_gateway_url(row.geography)
 		row["month_spent"] = flt(month.get(row.name, 0), 9)
 		row["expires_at"] = utc_timestamp(row.expires_at) if row.expires_at else None
-		row["expiry_from_first_use"] = bool(row.expiry_from_first_use)
 	rows.sort(key=lambda row: row.status == "revoked")
 	return rows
