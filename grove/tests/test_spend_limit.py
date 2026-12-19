@@ -13,7 +13,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from grove.api import keys, teams, usage
-from grove.billing.pricing import committed, usd
+from grove.billing.pricing import committed, usd, usd_rounded_up
 from grove.grove.doctype.grove_api_key import grove_api_key
 from grove.infrastructure.doctype.geography.test_geography import make_test_geography
 from grove.tests.test_api_permissions import billed_record, tier
@@ -108,6 +108,16 @@ class TestWhatTheMonthSpentBindsTheLimit(SpendLimitCase):
 		self.assertEqual(keys.update_key(team, second, cap=4)["cap"], 4)
 		keys.revoke_key(team, first)
 		self.refused(lambda: self.key(team, cap=1), "add up to 11")
+
+	def test_a_total_a_hair_over_the_limit_reads_over_it_to_the_cent(self):
+		team = self.team(spend_limit=10)
+		first, second = self.key(team, cap=6), self.key(team, cap=3)
+		self.peek.return_value = {first: Decimal("6.003218734")}
+		for raise_it in (
+			lambda: keys.update_key(team, second, cap=4),
+			lambda: keys.update_caps(team, {second: 4}),
+		):
+			self.refused(raise_it, "add up to 10.01 of a spend limit of 10.")
 
 	def test_a_keys_month_is_the_records_or_the_boxes_whichever_is_more(self):
 		"""The records lag the boxes by up to an hour and the boxes lose what a restore or a dead
@@ -209,3 +219,7 @@ class TestTheMessage(unittest.TestCase):
 	def test_amounts_read_as_themselves_to_the_nano(self):
 		amounts = (10, 10.5, Decimal("0.0000465"), 0, 0.000000001)
 		self.assertEqual([usd(x) for x in amounts], ["10", "10.5", "0.0000465", "0", "0.000000001"])
+
+	def test_an_amount_over_a_limit_reads_up_to_the_cent(self):
+		amounts = (10.003218734, 10, 10.07, Decimal("0.0000465"))
+		self.assertEqual([usd_rounded_up(x) for x in amounts], ["10.01", "10", "10.07", "0.01"])

@@ -4,7 +4,7 @@ pricing id the gateway tagged each request with, so both sides price the same co
 rates. No spend is stored on a key or a team: `month_spent_by` sums this month off the records and
 the corrections."""
 
-from decimal import Decimal
+from decimal import ROUND_UP, Decimal
 
 import frappe
 
@@ -186,6 +186,11 @@ def usd(amount):
 	"""An amount for a message: as many decimals as it has, up to nano, so a cap of a few cents or a
 	few millionths reads as itself rather than as 0.00."""
 	return f"{float(amount):.9f}".rstrip("0").rstrip(".") or "0"
+
+
+def usd_rounded_up(amount):
+	"""An amount over a limit, for a message: up to the cent, so a hair over does not read as within."""
+	return usd(Decimal(str(amount)).quantize(Decimal("0.01"), ROUND_UP))
 
 
 def committed(team, caps=None, lock=True, box_spent=None):
