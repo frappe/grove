@@ -171,7 +171,6 @@ class TestUsagePage(IntegrationTestCase):
 			(self.tier, 1, 100.0, str(self.today), 3.5),
 		)
 		self.assertEqual(row["month_spent"], expected)
-		self.assertGreaterEqual(row["committed"], 10.0)
 
 	def test_keys_read_cap_and_last_use(self):
 		rows = {row["name"]: row for row in usage.keys(self.filters())}

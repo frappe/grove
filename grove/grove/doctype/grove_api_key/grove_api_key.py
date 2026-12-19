@@ -10,7 +10,7 @@ from frappe.model.document import Document
 from frappe.utils import add_days, flt, get_datetime, now_datetime
 
 from grove.access import team_limits
-from grove.billing.pricing import committed, forget_figures, lock_team, usd
+from grove.billing.pricing import committed, forget_figures, lock_team, usd, usd_rounded_up
 from grove.infrastructure.doctype.geography.geography import default_geography
 
 KEY_PREFIX = "gr_"
@@ -144,7 +144,7 @@ class GroveAPIKey(Document):
 		total = committed(self.team, {self.name: self.cap}, box_spent=peek_team(self.team))
 		if total > flt(team.spend_limit, 9):
 			frappe.throw(
-				f"This month's spend and caps would add up to {usd(total)} of a spend limit of "
+				f"This month's spend and caps would add up to {usd_rounded_up(total)} of a spend limit of "
 				f"{usd(team.spend_limit)}."
 			)
 

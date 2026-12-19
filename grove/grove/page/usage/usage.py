@@ -13,7 +13,7 @@ from grove.access import team_limits
 from grove.api.keys import key_rows
 from grove.api.usage import usage_window
 from grove.billing.doctype.usage_record.usage_record import money_rows
-from grove.billing.pricing import committed, month_spent_by
+from grove.billing.pricing import month_spent_by
 from grove.grove.doctype.key_transfer.key_transfer import transfers_of
 from grove.pathway.key_stats import COUNTS, LAST
 from grove.utils import site_datetime, utc_timestamp, utc_today
@@ -252,8 +252,6 @@ def teams(filters: dict | str | None = None) -> list[dict]:
 				"keys_live": live.get(team.name, 0),
 				"month_spent": flt(spent.get(team.name, 0), 9),
 				"spend_limit": None if team.key_cap_window == "Total" else flt(limits.spend_limit, 9),
-				# ponytail: two queries a team; one grouped read past ~200 teams.
-				"committed": committed(team.name, lock=False),
 				"last_used": used.get(team.name),
 				**usage_of(usage.get(team.name)),
 			}
@@ -323,7 +321,7 @@ def keys(filters: dict | str | None = None) -> list[dict]:
 			"Grove API Key", filters={"name": ("in", names)}, fields=["name", "team"], as_list=True
 		)
 	)
-	groups, used, moves = model_groups_of(names), last_used("api_key", names), transfers_of(names)
+	used, moves = last_used("api_key", names), transfers_of(names)
 	since_mint = spent_since_mint(names)
 	rows = []
 	for row in key_rows(names):
@@ -334,7 +332,6 @@ def keys(filters: dict | str | None = None) -> list[dict]:
 			{
 				**row,
 				"team": teams.get(row.name),
-				"model_groups": groups.get(row.name, []),
 				"cap_spent": cap_spent,
 				"cap_pct": round(cap_spent / cap * 100, 1) if cap else None,
 				"last_used": used.get(row.name),
@@ -344,19 +341,6 @@ def keys(filters: dict | str | None = None) -> list[dict]:
 		)
 	rows.sort(key=lambda row: (row["status"] != "active", -row["cost"]))
 	return rows
-
-
-def model_groups_of(names):
-	rows = frappe.get_list(
-		"Model Group Row",
-		filters={"parenttype": "Grove API Key", "parent": ("in", names)},
-		fields=["parent", "model_group"],
-		parent_doctype="Grove API Key",
-	)
-	groups = {}
-	for row in rows:
-		groups.setdefault(row.parent, []).append(row.model_group)
-	return groups
 
 
 @frappe.whitelist()
