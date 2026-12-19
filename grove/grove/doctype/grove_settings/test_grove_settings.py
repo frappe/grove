@@ -81,8 +81,17 @@ class TestRenewalIsPerGeography(unittest.TestCase):
 			frappe, "get_all", side_effect=lambda doctype, filters, pluck: queried.append(filters) or []
 		):
 			tls.push_to_proxies("eu")
-		self.assertEqual(len(queried), 3)
-		self.assertEqual({filters["geography"] for filters in queried}, {"eu"})
+		self.assertEqual(queried, [{"geography": "eu"}, {"geography": "eu"}, {"geography": "eu"}])
+
+
+class TestRealtimeMaxDurationValidation(unittest.TestCase):
+	def test_valid_and_invalid_go_durations(self):
+		from grove.grove.doctype.grove_settings.grove_settings import GO_DURATION_PATTERN
+
+		for valid in ("0", "30m", "1h", "1h30m", "250ms"):
+			self.assertRegex(valid, GO_DURATION_PATTERN)
+		for invalid in ("1 hour", "-5m", "\u0661h", "9999999999999h"):
+			self.assertNotRegex(invalid, GO_DURATION_PATTERN)
 
 
 class TestServiceDiscoveryToken(IntegrationTestCase):

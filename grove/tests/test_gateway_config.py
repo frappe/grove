@@ -51,6 +51,7 @@ KNOWN_TUNABLES = {
 	"isolate_caches",
 	"usage_retention",
 	"upstream_keepalive_timeout",
+	"realtime_max_duration",
 }
 
 PLAYS = (
@@ -426,3 +427,13 @@ class TestMaintenanceIsATunable(unittest.TestCase):
 				self.assertEqual("reload pathway config", config["tasks"][0]["notify"])
 				[handler] = config["handlers"]
 				self.assertIn("SIGUSR1", handler["ansible.builtin.command"])
+
+	def test_realtime_max_duration_is_rendered_only_when_set(self):
+		env = Environment(loader=FileSystemLoader(PLAYBOOKS / "gateway_server"))
+		env.filters["to_json"] = json.dumps
+		tpl = env.get_template("config.json.j2")
+		self.assertNotIn("realtime_max_duration", json.loads(tpl.render()))
+		self.assertEqual(
+			json.loads(tpl.render(realtime_max_duration="1h"))["realtime_max_duration"],
+			"1h",
+		)

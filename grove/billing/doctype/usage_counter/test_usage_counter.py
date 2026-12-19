@@ -16,9 +16,9 @@ class TestUsageCounter(IntegrationTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
-	def test_the_catalog_seeds_todays_twelve(self):
+	def test_the_catalog_seeds_todays_thirteen(self):
 		table = CounterTable.load()
-		self.assertEqual(len(table.names), 12)
+		self.assertEqual(len(table.names), 13)
 		self.assertEqual(table.base("prompt_tokens_above_272k"), "prompt_tokens")
 		self.assertEqual(
 			table.parts("prompt_tokens_above_272k"),

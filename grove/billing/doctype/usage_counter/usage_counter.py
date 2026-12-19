@@ -22,7 +22,7 @@ class UsageCounter(Document):
 		label: DF.Data | None
 		min_prompt_tokens: DF.Int
 		part_of: DF.Link | None
-		unit: DF.Literal["", "Mtok", "request"]
+		unit: DF.Literal["", "Mtok", "request", "minute"]
 	# end: auto-generated types
 
 	def validate(self):

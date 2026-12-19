@@ -11,7 +11,7 @@
  "fields": [
   {
    "columns": 4,
-   "description": "What the rate is quoted per: USD per Mtok for a token counter, per request for request_count or a search. The Usage Counter table lists them.",
+   "description": "What the rate is quoted per: USD per Mtok for a token counter, per request for request_count, or per minute for audio_seconds. The Usage Counter table lists them.",
    "fieldname": "counter",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -21,7 +21,7 @@
   },
   {
    "columns": 3,
-   "description": "USD per Mtok for token counters, per request for request_count. 0 is a price: free.",
+   "description": "USD per Mtok for token counters, per request for request_count, per minute for audio_seconds. 0 is a price: free.",
    "fieldname": "rate",
    "fieldtype": "Currency",
    "in_list_view": 1,
