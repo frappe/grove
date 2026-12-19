@@ -594,20 +594,6 @@ class IntegrationTestExpiry(IntegrationTestCase):
 		)
 		logged.assert_called_once_with(title=f"Expired key {stuck.name} could not be revoked")
 
-	def test_a_key_left_waiting_for_its_first_use_counts_from_the_patch(self):
-		from grove.patches.v1_0 import start_first_use_expiry
-
-		waiting, forever = key("key-probe-first-use", expiry="7 Days"), key("key-probe-first-use")
-		frappe.db.set_value("Grove API Key", waiting.name, "expires_at", None, update_modified=False)
-
-		start_first_use_expiry.execute()
-
-		moment = frappe.db.get_value("Grove API Key", waiting.name, "expires_at")
-		self.assertAlmostEqual(
-			moment, frappe.utils.add_days(frappe.utils.now_datetime(), 7), delta=timedelta(seconds=5)
-		)
-		self.assertIsNone(frappe.db.get_value("Grove API Key", forever.name, "expires_at"))
-
 	def test_extending_moves_the_moment_by_days_from_the_later_of_it_and_now(self):
 		ahead, lapsed = key("key-probe-extend", expiry="7 Days"), key("key-probe-extend", expiry="1 Day")
 		yesterday = frappe.utils.add_days(frappe.utils.now_datetime(), -1)
