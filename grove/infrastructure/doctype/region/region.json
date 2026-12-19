@@ -36,7 +36,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Cloud Provider",
-   "options": "\nrunpod\naws"
+   "options": "\nrunpod\naws\natlas"
   },
   {
    "description": "The residency boundary this region is in. Every box here inherits it. Fixed while a Network or Machine names the region.",
@@ -108,7 +108,7 @@
    "link_fieldname": "region"
   }
  ],
- "modified": "2026-11-11 10:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Region",

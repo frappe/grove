@@ -92,12 +92,12 @@ function add_provision_button(frm) {
 				]),
 				"provision"
 			),
-		__("AWS")
+		__("Cloud")
 	);
 }
 
 function add_instance_buttons(frm) {
-	frm.add_custom_button(__("Sync"), () => frm.call("sync"), __("AWS"));
+	frm.add_custom_button(__("Sync"), () => frm.call("sync"), __("Cloud"));
 	frm.add_custom_button(
 		__("Stop"),
 		() =>
@@ -109,7 +109,7 @@ function add_instance_buttons(frm) {
 				),
 				"stop"
 			),
-		__("AWS")
+		__("Cloud")
 	);
 	frm.add_custom_button(
 		__("Start"),
@@ -121,7 +121,7 @@ function add_instance_buttons(frm) {
 				]),
 				"start"
 			),
-		__("AWS")
+		__("Cloud")
 	);
 }
 
@@ -138,7 +138,7 @@ function add_static_ip_button(frm) {
 					),
 					"release_static_ip"
 				),
-			__("AWS")
+			__("Cloud")
 		);
 	} else {
 		frm.add_custom_button(
@@ -152,7 +152,7 @@ function add_static_ip_button(frm) {
 					),
 					"attach_static_ip"
 				),
-			__("AWS")
+			__("Cloud")
 		);
 	}
 }
@@ -177,7 +177,7 @@ function add_root_volume_button(frm) {
 				__("Resize Root Volume")
 			);
 		},
-		__("AWS")
+		__("Cloud")
 	);
 }
 
@@ -195,14 +195,14 @@ function add_termination_buttons(frm) {
 					"set_termination_protection",
 					{ enabled: 0 }
 				),
-			__("AWS")
+			__("Cloud")
 		);
 		return;
 	}
 	frm.add_custom_button(
 		__("Enable Termination Protection"),
 		() => frm.call("set_termination_protection", { enabled: 1 }).then(() => frm.reload_doc()),
-		__("AWS")
+		__("Cloud")
 	);
 	frm.add_custom_button(
 		__("Terminate"),
@@ -215,7 +215,7 @@ function add_termination_buttons(frm) {
 				() => frm.call("terminate")
 			);
 		},
-		__("AWS")
+		__("Cloud")
 	);
 }
 

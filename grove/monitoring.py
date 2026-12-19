@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import frappe
 from werkzeug.wrappers import Response
 
-from grove.infrastructure.net import reachable_ip
+from grove.infrastructure.net import host_port, reachable_ip
 
 NODE_EXPORTER_PORT = 9100
 DCGM_EXPORTER_PORT = 9400
@@ -179,7 +179,7 @@ def exporter_entry(address, port, metrics_path, labels, instance_ip=None):
 	address even when scraped privately: a box gaining a private IP must not rename every series
 	it has ever reported."""
 	return {
-		"targets": [f"{address}:{BOX_HTTPS_PORT}"],
+		"targets": [host_port(address, BOX_HTTPS_PORT)],
 		"labels": {
 			"__scheme__": "https",
 			"__metrics_path__": metrics_path,
@@ -200,7 +200,7 @@ def engine_entry(engine_url, labels, address=None):
 		return None
 	port = parsed.port or (443 if parsed.scheme == "https" else 80)
 	return {
-		"targets": [f"{address or parsed.hostname}:{port}"],
+		"targets": [host_port(address or parsed.hostname, port)],
 		"labels": {
 			# Verbatim: the route target the projection pushes, or the series cannot be joined to it.
 			"engine": engine_url,

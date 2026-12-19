@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
+from botocore.exceptions import ClientError
 from frappe.tests import IntegrationTestCase
 
 from grove.infrastructure.cloud_provider.aws import (
@@ -20,6 +21,7 @@ from grove.infrastructure.cloud_provider.aws import (
 	parse_instance_store,
 	root_volume_id,
 )
+from grove.infrastructure.cloud_provider.base import CloudClientError, InstanceNotFound
 from grove.infrastructure.doctype.geography.test_geography import make_test_geography
 from grove.infrastructure.doctype.inference_server.inference_server import InferenceServer
 from grove.infrastructure.doctype.machine.machine import (
@@ -32,6 +34,7 @@ from grove.infrastructure.doctype.machine.machine import (
 	parse_nvidia_smi,
 	scan_machine_gpus,
 )
+from grove.infrastructure.doctype.network.network import INFERENCE_BASE_INGRESS_RULES, PROXY_INGRESS_RULES
 from grove.utils import vram_gb_from_mib
 
 # describe_instance_types for a g6.12xlarge, trimmed to the two keys Grove reads.
@@ -576,6 +579,56 @@ class TestTerminationProtection(unittest.TestCase):
 		with self.assertRaises(frappe.ValidationError):
 			Machine.destroy_instance(machine)
 		self.assertEqual(calls, [])
+
+
+class TestSyncOfABoxTheProviderNoLongerHas(unittest.TestCase):
+	def sync(self, error):
+		marked = []
+
+		def get_instance(instance_id):
+			raise error
+
+		machine = SimpleNamespace(
+			name="mc-1",
+			instance_id="i-gone",
+			cloud_client=SimpleNamespace(get_instance=get_instance),
+			require_instance=lambda: None,
+			mark_terminated=lambda: marked.append(True),
+		)
+		with patch("frappe.msgprint"):
+			Machine.sync(machine)
+		return marked
+
+	def test_it_is_marked_terminated_whatever_the_provider(self):
+		self.assertEqual(self.sync(InstanceNotFound("gone")), [True])
+
+	def test_any_other_failure_is_raised_and_the_box_left_alone(self):
+		with self.assertRaises(CloudClientError):
+			self.sync(CloudClientError("throttled", "RequestLimitExceeded"))
+
+	def test_aws_own_not_found_code_is_that_error(self):
+		def describe(**kwargs):
+			raise ClientError({"Error": {"Code": kwargs["code"], "Message": "nope"}}, "DescribeInstances")
+
+		with self.assertRaises(InstanceNotFound):
+			EC2Client._call(describe, code="InvalidInstanceID.NotFound")
+		with self.assertRaises(AWSError):
+			EC2Client._call(describe, code="UnauthorizedOperation")
+
+
+class TestIngressRules(unittest.TestCase):
+	def rules(self, machine_type):
+		return Machine.ingress_rules.fget(SimpleNamespace(machine_type=machine_type))
+
+	def test_a_front_box_is_open_on_ssh_and_the_web_ports(self):
+		for machine_type in ("Gateway", "Ingress"):
+			with self.subTest(machine_type):
+				self.assertEqual(self.rules(machine_type), PROXY_INGRESS_RULES)
+
+	def test_every_other_box_is_open_on_ssh_alone(self):
+		for machine_type in ("Gateway Store", "Monitoring Agent", "Inference"):
+			with self.subTest(machine_type):
+				self.assertEqual(self.rules(machine_type), INFERENCE_BASE_INGRESS_RULES)
 
 
 class TestLaunchResetsStatusOnFailure(IntegrationTestCase):

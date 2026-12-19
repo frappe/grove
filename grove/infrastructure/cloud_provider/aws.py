@@ -9,7 +9,7 @@ can see the scratch going unused."""
 
 import time
 
-from grove.infrastructure.cloud_provider.base import CloudClient, CloudClientError
+from grove.infrastructure.cloud_provider.base import CloudClient, CloudClientError, InstanceNotFound
 from grove.utils import vram_gb_from_mib
 
 INSTANCE_STATUS = {
@@ -170,8 +170,10 @@ class EC2Client(CloudClient):
 		root_volume_gb,
 		ssh_public_keys="",
 		termination_protection=False,
+		ingress_rules=(),
 	):
-		"""IPs may be absent until it runs, so poll_instance_ready.
+		"""IPs may be absent until it runs, so poll_instance_ready. `ingress_rules` are unused:
+		the security groups carry them.
 
 		ponytail: no second EBS volume — the gpu_host role's data-mount step always falls back to
 		root. Add a data_volume_gb param and a second BlockDeviceMappings entry if one is ever
@@ -564,6 +566,8 @@ class EC2Client(CloudClient):
 		try:
 			return operation(**kwargs)
 		except ClientError as e:
-			raise AWSError(str(e), (e.response.get("Error") or {}).get("Code"))
+			code = (e.response.get("Error") or {}).get("Code")
+			error = InstanceNotFound if code == "InvalidInstanceID.NotFound" else AWSError
+			raise error(str(e), code)
 		except BotoCoreError as e:
 			raise AWSError(f"AWS API error: {e}")

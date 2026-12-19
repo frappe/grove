@@ -31,3 +31,9 @@ def private_url(engine_url, private_ip):
 		return ""
 	host = f"{private_ip}:{parsed.port}" if parsed.port else private_ip
 	return parsed._replace(netloc=host).geturl()
+
+
+def host_port(address, port):
+	"""`address:port`, with the brackets an IPv6 address needs to keep its colons: a box on Atlas
+	has one as its private address."""
+	return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"

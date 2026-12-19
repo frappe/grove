@@ -56,6 +56,10 @@ class TestWhatAGatewayIsGiven(unittest.TestCase):
 			{"redis_addr": "10.0.61.9:6379", "redis_password": "pw"},
 		)
 
+	def test_a_store_on_a_mesh_address_is_dialled_inside_brackets(self):
+		store = SimpleNamespace(listen_ip="fdaa:1:0:2a::7", get_password=lambda field: "pw")
+		self.assertEqual(GatewayStore.redis_variables.fget(store)["redis_addr"], "[fdaa:1:0:2a::7]:6379")
+
 	def test_the_address_is_the_machines_read_live(self):
 		with patch.object(frappe, "db", stub_db({"store1": {"private_ip": "10.0.61.9"}})):
 			self.assertEqual(GatewayStore.listen_ip.fget(SimpleNamespace(machine="store1")), "10.0.61.9")
