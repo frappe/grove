@@ -209,7 +209,7 @@ class GeographyEndpointMoveJob(GroveJob):
 		run = Projection("Manual", proxies=geography.gateways(), ingresses=[], wait=60)
 		sync = run.run()
 		if run.skipped == "locked":
-			frappe.throw("Another Pathway Sync is running — Continue once it ends.")
+			frappe.throw(f"Another Pathway Sync is running — Continue {self.name} once it ends.")
 		if sync:
 			step.job_type, step.job = "Pathway Sync", sync
 			# Only routes hold the move: any other section a gateway refused is the tick's to report.
