@@ -360,6 +360,7 @@ class TestSyncingABox(unittest.TestCase):
 				{
 					"HealthCheckId": "hc-7",
 					"IPAddress": "203.0.113.7",
+					"FailureThreshold": HEALTH_CHECK_FAILURES,
 					"FullyQualifiedDomainName": f"gw1-ap-south-1.{ZONE}",
 				}
 			],

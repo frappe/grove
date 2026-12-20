@@ -91,8 +91,9 @@ Agent.
   the `db_set` that remembers the id would orphan a billed check answering to nobody *and* block its
   own retry forever, so `HealthCheckAlreadyExists` is recovered by scanning for the reference.
 
-`HEALTH_CHECK_INTERVAL` / `HEALTH_CHECK_FAILURES` beside `TTL` (the shared row's) are the whole failover knob: 30×3 + 60s
-TTL is ~150s of stale answers at base price; 10×2 is ~50s at +$1/mo per check. Changing them also
-needs `update_health_check` on the checks that already exist — nothing reconciles that.
+`HEALTH_CHECK_INTERVAL` / `HEALTH_CHECK_FAILURES` beside `TTL` (the shared row's) are the whole failover knob: 30×2 + 60s
+TTL is ~120s of stale answers at base price; a 10s interval is ~80s at +$1/mo per check. A changed
+failure count reaches a check that already exists at its box's next DNS sync (`update_health_check`
+sends it); the interval is fixed at the create, so changing it means new checks.
 `NAME_TTL` (300s) is a box's own name: dialled by the control plane, never failed over. Since a DELETE
 repeats it, changing it needs **Sync DNS** on every live box first, or their deletes miss.

@@ -17,7 +17,7 @@ TTL = 60
 NAME_TTL = 300
 
 HEALTH_CHECK_INTERVAL = 30
-HEALTH_CHECK_FAILURES = 3
+HEALTH_CHECK_FAILURES = 2
 
 # Grove's own code for a zone the account does not hold; AWS answers the listing with no error.
 NO_ZONE = "NoSuchHostedZone"
@@ -184,8 +184,13 @@ class Route53Client:
 
 	def update_health_check(self, health_check_id, public_ip, hostname):
 		"""A box back from a stop on a new IP, or moved under a new zone, keeps its check, which
-		would otherwise go on probing the old address under the old name."""
-		fields = {"HealthCheckId": health_check_id, "IPAddress": public_ip}
+		would otherwise go on probing the old address under the old name. The failure count goes
+		along, so a check made under an older one follows the constant."""
+		fields = {
+			"HealthCheckId": health_check_id,
+			"IPAddress": public_ip,
+			"FailureThreshold": HEALTH_CHECK_FAILURES,
+		}
 		if hostname:
 			fields["FullyQualifiedDomainName"] = hostname
 		self._call(self.route53.update_health_check, **fields)
