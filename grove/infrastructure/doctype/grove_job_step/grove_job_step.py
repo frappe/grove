@@ -4,5 +4,5 @@
 from frappe.model.document import Document
 
 
-class ServerResizeStep(Document):
+class GroveJobStep(Document):
 	pass

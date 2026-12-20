@@ -8,6 +8,7 @@ import frappe
 
 from grove.billing.pricing import PriceBook
 from grove.grove.doctype.model.model import get_modalities, get_reasoning_efforts
+from grove.infrastructure.doctype.geography.geography import get_fleet_zone
 from grove.infrastructure.net import private_url
 from grove.naming import short_name
 from grove.serving.base import engine_class
@@ -30,7 +31,7 @@ def ingress_targets(geography):
 	ingress) rather than per replica: the gateway learns that Mumbai has two ingresses, never
 	which boxes are behind them. No Fleet Zone is the pre-TLS setup where everything is dialled by
 	IP, so ownership is ignored rather than taking the fleet dark."""
-	zone = frappe.db.get_value("Geography", geography, "fleet_zone")
+	zone = get_fleet_zone(geography)
 	if not zone:
 		return {}
 	ingresses = {

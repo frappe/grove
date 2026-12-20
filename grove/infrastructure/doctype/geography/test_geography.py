@@ -10,7 +10,7 @@ from unittest.mock import patch
 import frappe
 
 from grove.grove.doctype.model_provider.model_provider import ModelProvider
-from grove.infrastructure.doctype.geography.geography import Geography
+from grove.infrastructure.doctype.geography.geography import Geography, get_endpoint
 from grove.infrastructure.doctype.machine.machine import Machine
 from grove.infrastructure.doctype.region.region import Region
 from grove.infrastructure.server import Server
@@ -21,41 +21,51 @@ ZONE = "grove.example.com"
 def make_test_geography(name="test"):
 	"""The Geography site-backed tests put their regions and vendors in."""
 	if not frappe.db.exists("Geography", name):
-		geography = {
-			"doctype": "Geography",
-			"__newname": name,
-			"fleet_zone": f"{name}.grove.localhost",
-			"endpoint": f"api.{name}.grove.localhost",
-		}
+		row = {"endpoint": f"api.{name}.grove.localhost", "hosted_zone": f"{name}.grove.localhost"}
+		geography = {"doctype": "Geography", "__newname": name, "endpoints": [row]}
 		frappe.get_doc(geography).insert(ignore_permissions=True)
 	# A Grove API Key needs a geography; on a site with no default, the test one is it.
 	default = frappe.db.get_value("Geography", {"is_default": 1})
 	if not default:
 		frappe.db.set_value("Geography", name, "is_default", 1)
 	# The catalog seeds the default blank, and a key is minted only where it has an endpoint.
-	elif not frappe.db.get_value("Geography", default, "endpoint"):
-		frappe.db.set_value("Geography", default, "endpoint", f"api.{default.lower()}.grove.localhost")
+	elif not get_endpoint(default):
+		doc = frappe.get_doc("Geography", default)
+		doc.append("endpoints", {"endpoint": f"api.{default.lower()}.grove.localhost"})
+		doc.save(ignore_permissions=True)
 	return name
 
 
-def validate(endpoint, zone=ZONE, before=None, gateways=()):
+def endpoint_row(endpoint, hosted_zone=ZONE, is_primary=0):
+	return SimpleNamespace(endpoint=endpoint, hosted_zone=hosted_zone, is_primary=is_primary)
+
+
+class GeographyStub(SimpleNamespace):
+	"""A Geography reduced to its Endpoints table, reading its names off the primary row as the
+	real one does."""
+
+	primary_row, endpoint, fleet_zone = Geography.primary_row, Geography.endpoint, Geography.fleet_zone
+
+
+def saved(endpoint="eu.grove.example.com", zone=ZONE, **fields):
+	"""A Geography whose one row is `endpoint` in `zone`; no row at all for a blank endpoint."""
+	rows = [endpoint_row(endpoint, zone, is_primary=1)] if endpoint else []
+	return GeographyStub(endpoints=rows, **fields)
+
+
+def validate(endpoint, zone=ZONE, before=None, gateways=(), is_being_moved=False):
 	"""Run both name checks on a stub; `before` is the saved doc, as get_doc_before_save returns it."""
-	doc = SimpleNamespace(
-		endpoint=endpoint,
-		fleet_zone=zone,
+	doc = saved(
+		endpoint,
+		zone,
+		is_being_moved=is_being_moved,
 		get_doc_before_save=lambda: before,
 		gateways=lambda: list(gateways),
 	)
-	doc.get = lambda field: getattr(doc, field)
-	doc.set = lambda field, value: setattr(doc, field, value)
 	with patch("frappe.throw", side_effect=frappe.ValidationError):
 		Geography.validate_names(doc)
 		Geography.validate_fixed_names(doc)
 	return doc
-
-
-def saved(endpoint="eu.grove.example.com", zone=ZONE):
-	return frappe._dict(endpoint=endpoint, fleet_zone=zone)
 
 
 class TestItsNames(unittest.TestCase):
@@ -74,8 +84,9 @@ class TestItsNames(unittest.TestCase):
 		with self.assertRaises(frappe.ValidationError):
 			validate("eu.grove.example.com", zone="https://grove.example.com")
 
-	def test_the_zone_apex_and_a_blank_endpoint_pass(self):
-		"""Only the shape is checked: the catalog seeds a geography blank, and the certificate covers the apex."""
+	def test_the_zone_apex_and_no_row_at_all_pass(self):
+		"""Only the shape is checked: the catalog seeds a geography with no row, and the certificate
+		covers the apex."""
 		validate("grove.example.com")
 		validate("")
 
@@ -94,6 +105,110 @@ class TestItsNames(unittest.TestCase):
 
 	def test_a_first_zone_is_how_a_live_geography_moves_to_tls(self):
 		validate("eu.grove.example.com", before=saved(zone=None), gateways=["gw1-eu-central-1"])
+
+	def test_a_running_move_naming_the_new_values_changes_them_with_a_gateway_live(self):
+		before = saved(endpoint="old.example.com", zone="old.example.com")
+		validate(ZONE, before=before, gateways=["gw1"], is_being_moved=True)
+
+	def being_moved(self, move):
+		"""`move` is the Grove Job the lookup finds; → the answer and what was looked up."""
+		asked = []
+		doc = SimpleNamespace(doctype="Geography", name="in", fleet_zone=ZONE, endpoint=f"api.{ZONE}")
+		doc.get_move = lambda *statuses: Geography.get_move(doc, *statuses)
+		database = SimpleNamespace(get_value=lambda *args, **kwargs: asked.append(args) or move)
+		with patch.object(frappe, "db", database):
+			return Geography.is_being_moved.fget(doc), asked
+
+	def test_a_move_is_one_that_is_running_on_this_geography_to_these_names(self):
+		arguments = frappe.as_json({"fleet_zone": ZONE, "endpoint": f"api.{ZONE}"})
+		is_moving, asked = self.being_moved(frappe._dict(name="job-1", arguments=arguments))
+		self.assertTrue(is_moving)
+		self.assertEqual(
+			asked[0][:2],
+			(
+				"Grove Job",
+				{
+					"job_type": "Geography Endpoint Move",
+					"reference_doctype": "Geography",
+					"reference_name": "in",
+					"status": ("in", ("Running",)),
+				},
+			),
+		)
+
+	def test_no_move_or_one_to_other_names_is_not_this_move(self):
+		elsewhere = frappe.as_json({"fleet_zone": ZONE, "endpoint": f"llm.{ZONE}"})
+		for move in (None, frappe._dict(name="job-1", arguments=elsewhere)):
+			self.assertFalse(self.being_moved(move)[0])
+
+
+def ticks(*rows):
+	"""Run the primary-row rule on a stub table; → each row's tick."""
+	doc = SimpleNamespace(endpoints=list(rows))
+	with patch("frappe.throw", side_effect=frappe.ValidationError):
+		Geography.set_primary_row(doc)
+	return [row.is_primary for row in doc.endpoints]
+
+
+class TestItsPrimaryRow(unittest.TestCase):
+	"""The ticked row owns the geography's endpoint and zone, so nothing else can disagree with it."""
+
+	def test_a_table_typed_by_hand_has_its_first_row_ticked(self):
+		self.assertEqual(ticks(endpoint_row("eu.grove.example.com"), endpoint_row("old.example.com")), [1, 0])
+
+	def test_a_ticked_row_stays_the_primary(self):
+		self.assertEqual(ticks(endpoint_row("old.example.com"), endpoint_row(ZONE, is_primary=1)), [0, 1])
+
+	def test_two_ticked_rows_are_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			ticks(endpoint_row("old.example.com", is_primary=1), endpoint_row(ZONE, is_primary=1))
+
+	def test_its_endpoint_and_zone_are_the_ticked_rows(self):
+		rows = [endpoint_row("old.example.com", "old.example.com"), endpoint_row(f"api.{ZONE}", ZONE, 1)]
+		doc = GeographyStub(endpoints=rows)
+		self.assertEqual((doc.endpoint, doc.fleet_zone), (f"api.{ZONE}", ZONE))
+
+	def test_no_row_is_no_endpoint_and_no_zone(self):
+		self.assertEqual(ticks(), [])
+		doc = saved("")
+		self.assertEqual((doc.endpoint, doc.fleet_zone), ("", ""))
+
+	def test_a_row_with_no_zone_is_a_geography_with_no_tls(self):
+		self.assertEqual(saved(zone=None).fleet_zone, "")
+
+
+def named_row(name, endpoint):
+	return SimpleNamespace(name=name, endpoint=endpoint)
+
+
+def keep_rows(rows, before, removing=None):
+	"""Run the dropped-row check on a stub; `before` is the rows as last saved, None on a first save."""
+	doc = SimpleNamespace(
+		endpoints=rows,
+		flags=frappe._dict(removing_endpoint=removing),
+		get_doc_before_save=lambda: before and SimpleNamespace(endpoints=before),
+	)
+	with patch("frappe.throw", side_effect=frappe.ValidationError):
+		Geography.validate_kept_rows(doc)
+
+
+class TestARowLeavesOnlyByRemove(unittest.TestCase):
+	"""A row dropped by a save would leave its DNS records and its name on the certificate behind."""
+
+	def setUp(self):
+		self.old, self.new = named_row("row-1", "old.example.com"), named_row("row-2", ZONE)
+
+	def test_a_save_that_drops_a_row_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			keep_rows([self.new], before=[self.old, self.new])
+
+	def test_the_row_remove_is_taking_away_may_go(self):
+		keep_rows([self.new], before=[self.old, self.new], removing="old.example.com")
+
+	def test_a_first_save_an_added_row_and_a_rewritten_one_pass(self):
+		keep_rows([self.new], before=None)
+		keep_rows([self.old, self.new], before=[self.old])
+		keep_rows([named_row("row-1", "typed.example.com")], before=[self.old])
 
 
 class TestTlsVariables(unittest.TestCase):

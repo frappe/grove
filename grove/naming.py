@@ -36,6 +36,13 @@ def short_name(name):
 	return (name or "").partition(".")[0]
 
 
+def rezone(name, former_zone, zone):
+	"""`gw1-ap-south-1.<former zone>` → `gw1-ap-south-1.<zone>`. A name that never carried the former
+	zone, one label or one already moved, comes back as it is."""
+	label, _, domain = (name or "").partition(".")
+	return f"{label}.{zone}" if domain and domain == former_zone else name
+
+
 # One counter behind deployment names and replica numbers, floored by the rename patch above the
 # legacy `MD-{#####}` names: two doctypes are two tables, so a clash never fails an insert.
 MD_SERIES = "MD-"

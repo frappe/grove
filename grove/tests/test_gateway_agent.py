@@ -40,7 +40,7 @@ TLS = {
 
 
 def geography_endpoint(doctype, name, field):
-	assert (doctype, name, field) == ("Geography", "eu", "endpoint")
+	assert (doctype, name, field) == ("Geography Endpoint", {"parent": "eu", "is_primary": 1}, "endpoint")
 	return "eu.grove.test"
 
 

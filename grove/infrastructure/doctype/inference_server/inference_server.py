@@ -117,8 +117,46 @@ class InferenceServer(FleetHost, Document):
 		self.default_to_network_singletons()
 
 	def before_rename(self, old, new, merge=False):
+		"""A standalone box's name is its DNS record and every replica's Engine URL, which only a
+		Geography Endpoint Move carries along with it."""
+		if not self.is_standalone:
+			return
+		if not (self.geography and frappe.get_doc("Geography", self.geography).is_being_moved):
+			frappe.throw(
+				f"{old} is Standalone: its name is its DNS record and every replica's Engine URL — "
+				"only a Geography Endpoint Move renames it."
+			)
+
+	def sync_engine_urls(self):
+		"""Every live replica here that holds an Engine URL given the one this box derives now: a
+		Geography Endpoint Move changed the fleet name it is built on."""
+		replicas = frappe.get_all(
+			"Model Replica",
+			filters={
+				"inference_server": self.name,
+				"engine_url": ("is", "set"),
+				"status": ("!=", "Terminated"),
+			},
+			pluck="name",
+		)
+		for name in replicas:
+			engine_url = frappe.get_doc("Model Replica", name).derived_engine_url
+			frappe.db.set_value("Model Replica", name, "engine_url", engine_url)
+
+	def move_records(self, former_zone, **play_reference):
+		"""Standalone, it has a record and serves the fleet certificate, and both follow its name.
+		Behind an ingress it is reached by address and has neither."""
 		if self.is_standalone:
-			frappe.throw(f"{old} is Standalone: its name is its DNS record and every replica's Engine URL.")
+			return super().move_records(former_zone, **play_reference)
+		return None
+
+	def answer_at_hostname(self, **play_reference):
+		"""The certificate for the new name onto this box's nginx. Gateways do not verify it, so
+		nothing dials the name after. → the play."""
+		play_name, rc = self.deploy_tls(**play_reference)
+		if rc != 0:
+			frappe.throw(f"deploy_tls.yml failed on {self.name} (Ansible Play {play_name}).")
+		return play_name
 
 	def default_to_network_singletons(self):
 		"""A Network with exactly one ingress, or one monitoring agent, leaves no choice to make,
@@ -303,6 +341,6 @@ class InferenceServer(FleetHost, Document):
 		}
 
 	@frappe.whitelist()
-	def deploy_tls(self):
+	def deploy_tls(self, **play_reference):
 		"""Button + renewal push: rewrite the fleet certificate and reload nginx onto it."""
-		return self.run_playbook("deploy_tls.yml", extravars=self.tls_variables)
+		return self.run_playbook("deploy_tls.yml", extravars=self.tls_variables, **play_reference)

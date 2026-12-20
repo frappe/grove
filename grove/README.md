@@ -245,8 +245,8 @@ never overwrites what an operator set. Before a vendor or a model is added, walk
   Anthropic front runs web search (probed 2026-10-09: `server_tool_use` blocks came back) and its
   price list names no rate for it, and Baseten charges for its tools, so both carry the two web
   search types.
-- A geography lands with `endpoint` and `fleet_zone` blank, for the operator to fill, and is the
-  default only when the site has none. Until then a box in it serves :80 in the clear and
+- A geography lands with no row in its Endpoints table, for the operator to type its endpoint and
+  hosted zone, and is the default only when the site has none. Until then a box in it serves :80 in the clear and
   `api.keys.provision_key` refuses it.
 - A model group the site has no doc named for lands with the models the file lists for it, by key,
   in the geography those models landed in, and is that geography's default only when it has none.

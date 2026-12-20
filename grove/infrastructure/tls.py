@@ -17,16 +17,35 @@ TIMEOUT = 600
 
 
 def issue_fleet_certificate(geography):
-	"""Obtain the geography's wildcard, or renew it early if certbot already holds one."""
-	settings = frappe.get_single("Grove Settings")
-	zone = require_zone(frappe.get_doc("Geography", geography))
-	# The zone itself too: a wildcard does not cover its own apex, and customers call the apex.
-	arguments = ["certonly", "--dns-route53", "--cert-name", zone, "-d", zone, "-d", f"*.{zone}"]
-	# --force-renewal counts against the duplicate-certificate limit (5 a week for one name).
-	arguments += ["--force-renewal"] if is_lineage_stale(zone) else ["--keep-until-expiring"]
-	run_certbot(settings, arguments, geography)
+	"""Obtain the geography's certificate, or renew it early if certbot already holds one."""
+	doc = frappe.get_doc("Geography", geography)
+	zone = require_zone(doc)
+	obtain_certificate(geography, zone, doc.certificate_names)
 	if store_certificate(geography, zone):
 		push_to_proxies(geography)
+
+
+def obtain_certificate(geography, zone, names):
+	"""certbot for `names` under the lineage `zone`. Reads nothing off the Geography, so a move can
+	hold the certificate before the doc carries the names. A lineage listing other names is reissued."""
+	arguments = ["certonly", "--dns-route53", "--cert-name", zone, "--renew-with-new-domains"]
+	for name in names:
+		arguments += ["-d", name]
+	# --force-renewal counts against the duplicate-certificate limit (5 a week for one name).
+	arguments += ["--force-renewal"] if is_lineage_stale(zone) else ["--keep-until-expiring"]
+	run_certbot(frappe.get_single("Grove Settings"), arguments, geography)
+
+
+def get_certificate_names(zone, endpoints):
+	"""The zone, its wildcard, and each endpoint neither covers. The zone itself is listed because
+	a wildcard does not cover its own apex, and customers call the apex. An endpoint the wildcard
+	covers is left out: Let's Encrypt refuses a name redundant with a wildcard in the same request."""
+	names = [zone, f"*.{zone}"]
+	for endpoint in [endpoint for endpoint in endpoints if endpoint]:
+		is_covered = endpoint == zone or endpoint.partition(".")[2] == zone
+		if not is_covered and endpoint not in names:
+			names.append(endpoint)
+	return names
 
 
 def is_lineage_stale(zone):
@@ -44,20 +63,18 @@ def renew_fleet_certificate():
 	Grove notices only when the files on disk stop matching what is stored — which is what keeps
 	this from reloading the fleet every night. One geography failing does not stop the rest."""
 	settings = frappe.get_single("Grove Settings")
-	issued = frappe.get_all(
-		"Geography",
-		filters={"fleet_zone": ("is", "set"), "fleet_tls_cert": ("is", "set")},
-		fields=["name", "fleet_zone"],
-	)
-	for geography in issued:
+	for geography in frappe.get_all("Geography", filters={"fleet_tls_cert": ("is", "set")}, pluck="name"):
 		try:
-			run_certbot(settings, ["renew", "--cert-name", geography.fleet_zone], geography.name)
-			if store_certificate(geography.name, geography.fleet_zone):
-				push_to_proxies(geography.name)
+			zone = frappe.get_doc("Geography", geography).fleet_zone
+			if not zone:
+				continue
+			run_certbot(settings, ["renew", "--cert-name", zone], geography)
+			if store_certificate(geography, zone):
+				push_to_proxies(geography)
 		except Exception as error:
 			frappe.db.rollback()
-			frappe.log_error(f"Fleet certificate renewal failed: {geography.name}")
-			failure.report("Geography", geography.name, "Fleet certificate renewal failed", str(error))
+			frappe.log_error(f"Fleet certificate renewal failed: {geography}")
+			failure.report("Geography", geography, "Fleet certificate renewal failed", str(error))
 
 
 def push_to_proxies(geography):
@@ -191,7 +208,9 @@ def read_pem(zone, filename):
 
 def require_zone(geography):
 	if not geography.fleet_zone:
-		frappe.throw(f"Set a Fleet Zone on Geography {geography.name} before requesting a certificate.")
+		frappe.throw(
+			f"Give Geography {geography.name}'s primary endpoint a Hosted Zone before requesting a certificate."
+		)
 	return geography.fleet_zone
 
 

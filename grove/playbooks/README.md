@@ -103,7 +103,7 @@ not what buttons call — it has no Frappe tracking.)
 
 ## Resizing a box
 
-`Server Resize` (see `doctype/README.md`) runs the plays around a Machine stop/start. The two
+A `Server Resize` Grove Job (see `infrastructure/README.md`) runs the plays around a Machine stop/start. The two
 `stop.yml`s stop the service through systemd — pathway's SIGTERM drains, redis's saves the RDB and
 fsyncs the AOF — so the box is stopped idle and AWS's graceful-stop timer never races a drain. Neither
 is `redis-cli SHUTDOWN`: the packaged unit has `Restart=always`. Both units are enabled and come back

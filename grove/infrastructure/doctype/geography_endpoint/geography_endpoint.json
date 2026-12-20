@@ -1,0 +1,64 @@
+{
+ "actions": [],
+ "creation": "2026-12-09 00:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "endpoint",
+  "hosted_zone",
+  "is_primary",
+  "remove_endpoint"
+ ],
+ "fields": [
+  {
+   "columns": 4,
+   "description": "A public host this geography's gateways answer on, e.g. api.eu.grove.example.com: the Hosted Zone itself or one label under it. Every gateway here answers for it behind one health-checked DNS set.",
+   "fieldname": "endpoint",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Endpoint",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "columns": 3,
+   "description": "The public Route53 hosted zone its records are written in, e.g. eu.grove.example.com, owned by the DNS Provider in Grove Settings. On the primary row it is the geography's zone: every box is named under it, e.g. gw1-eu-central-1.eu.grove.example.com, and serves one certificate for it and its wildcard. Blank = no TLS: boxes serve in the clear on port 80.",
+   "fieldname": "hosted_zone",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Hosted Zone"
+  },
+  {
+   "columns": 1,
+   "default": "0",
+   "description": "The one handed to customers. Its Hosted Zone is the geography's zone.",
+   "fieldname": "is_primary",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Primary",
+   "read_only": 1
+  },
+  {
+   "button_color": "Danger",
+   "columns": 2,
+   "description": "Deletes this endpoint's DNS records and reissues the certificate without it. Refused on the primary.",
+   "fieldname": "remove_endpoint",
+   "fieldtype": "Button",
+   "in_list_view": 1,
+   "label": "Remove"
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-11 01:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Infrastructure",
+ "name": "Geography Endpoint",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

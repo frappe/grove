@@ -1,7 +1,7 @@
 frappe.provide("grove");
 
 // Asks for the instance type out of the ones the box can move to — its architecture is fixed by
-// its image — then opens the Server Resize made for it, where Start runs it.
+// its image — then opens the Server Resize (a Grove Job) made for it, where Start runs it.
 grove.prompt_resize = async function (frm) {
 	const {
 		message: { current, options },
@@ -20,7 +20,7 @@ grove.prompt_resize = async function (frm) {
 		},
 		async ({ instance_type }) => {
 			const { message } = await frm.call("resize", { instance_type });
-			frappe.set_route("Form", "Server Resize", message);
+			frappe.set_route("Form", "Grove Job", message);
 		},
 		__("Resize {0}", [frm.doc.name]),
 		__("Create")

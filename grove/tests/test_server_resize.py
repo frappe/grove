@@ -10,9 +10,10 @@ import frappe
 import requests
 
 from grove.infrastructure import runner
-from grove.infrastructure.doctype.server_resize import server_resize as module
-from grove.infrastructure.doctype.server_resize.server_resize import ServerResize
+from grove.infrastructure.doctype.grove_job import grove_job
 from grove.infrastructure.fleet import NamedHost
+from grove.infrastructure.jobs import server_resize as module
+from grove.infrastructure.jobs.server_resize import ServerResizeJob
 from grove.infrastructure.runner import Status
 
 
@@ -25,21 +26,22 @@ def row(method_name, server=None, status=Status.Pending, **fields):
 	return FakeRow(method_name=method_name, server=server, status=status, **{"attempt": None, **fields})
 
 
-def resize(**fields):
-	doc = ServerResize.__new__(ServerResize)
+def resize(server_type="Gateway Server", server="gw1", instance_type="m7g.xlarge", **fields):
+	"""A Grove Job of this type on `server`; the instance type and the machine are its arguments."""
+	doc = ServerResizeJob.__new__(ServerResizeJob)
 	doc.__dict__.update(
-		doctype="Server Resize",
+		doctype="Grove Job",
 		name="r1",
-		server_type="Gateway Server",
-		server="gw1",
-		machine="gw1",
-		instance_type="m7g.xlarge",
-		from_instance_type=None,
+		job_type="Server Resize",
+		reference_doctype=server_type,
+		reference_name=server,
+		arguments=frappe.as_json({"instance_type": instance_type, "machine": "gw1"}),
 		status=Status.Pending,
 		steps=[],
 		error=None,
 	)
 	doc.__dict__.update(fields)
+	doc.update = doc.__dict__.update
 	doc.set = lambda field, rows: setattr(doc, field, [FakeRow(**{"server": None, **r}) for r in rows])
 	doc.save = Mock()
 	return doc
@@ -141,9 +143,9 @@ class TestStart(unittest.TestCase):
 		doc.db_set = lambda values, **kw: doc.__dict__.update(values)
 		with (
 			patch.object(frappe, "enqueue_doc") as enqueue,
-			patch.object(module, "now_datetime", return_value="2026-11-08 12:00:00"),
+			patch.object(grove_job, "now_datetime", return_value="2026-11-08 12:00:00"),
 		):
-			ServerResize.start(doc)
+			ServerResizeJob.start(doc)
 		return enqueue
 
 	def test_start_runs_the_steps_one_job_each(self):
@@ -151,7 +153,8 @@ class TestStart(unittest.TestCase):
 		enqueue = self.start(doc)
 		self.assertEqual(doc.status, Status.Running)
 		self.assertTrue(doc.started_at)
-		self.assertEqual(enqueue.call_args.args, ("Server Resize", "r1", "_execute_steps"))
+		self.assertEqual(11, len(doc.steps))
+		self.assertEqual(enqueue.call_args.args, ("Grove Job", "r1", "_execute_steps"))
 		self.assertTrue(enqueue.call_args.kwargs["enqueue_after_commit"])
 
 	def test_only_a_pending_resize_starts(self):
@@ -172,7 +175,7 @@ class TestInsert(unittest.TestCase):
 			patch.object(frappe, "db", SimpleNamespace(get_value=lambda *a, **k: running)),
 			patch.object(module, "gateways_on", return_value=["gw1", "gw2"]),
 		):
-			ServerResize.before_insert(doc)
+			ServerResizeJob.before_insert(doc)
 
 	def assert_refused(self, doc=None, server=None, box=None, **kwargs):
 		with refused(), self.assertRaises(frappe.ValidationError):
@@ -181,7 +184,8 @@ class TestInsert(unittest.TestCase):
 	def test_the_machine_and_the_type_it_leaves_are_recorded(self):
 		doc = resize()
 		self.insert(doc, gateway(), machine())
-		self.assertEqual(("gw1", "m7g.large"), (doc.machine, doc.from_instance_type))
+		self.assertEqual(("gw1", "m7g.large"), (doc.machine, doc.arguments_dict.from_instance_type))
+		self.assertEqual("m7g.xlarge", doc.instance_type)
 
 	def test_a_gateway_drains_itself_stops_pathway_and_comes_back_capped(self):
 		doc = resize()
@@ -233,8 +237,8 @@ class TestInsert(unittest.TestCase):
 		self.insert(doc, gateway(status="Broken"), machine())
 		self.assertTrue(doc.steps)
 
-	def test_one_resize_at_a_time_per_server(self):
-		self.assert_refused(running="r0")
+	def test_one_job_at_a_time_per_server(self):
+		self.assert_refused(running=frappe._dict(name="r0", job_type="Server Resize", status=Status.Running))
 
 	def test_the_box_must_be_running_with_an_instance_and_not_bare_metal(self):
 		self.assert_refused(box=machine(status="Stopped"))
@@ -261,14 +265,14 @@ class TestMaintenanceSteps(unittest.TestCase):
 	def enter(self, gw):
 		step, doc = row("enter_maintenance", "gw1"), resize()
 		with patch.object(frappe, "get_doc", return_value=gw):
-			ServerResize.enter_maintenance(doc, step)
+			ServerResizeJob.enter_maintenance(doc, step)
 		return step
 
 	def test_entering_sets_the_flag_applies_it_and_links_the_play(self):
 		gw = gateway()
 		step = self.enter(gw)
 		self.assertEqual(gw.written, {"is_in_maintenance": 1})
-		gw.apply_config.assert_called_once_with(reference_doctype="Server Resize", reference_docname="r1")
+		gw.apply_config.assert_called_once_with(reference_doctype="Grove Job", reference_docname="r1")
 		self.assertEqual((Status.Success, "Ansible Play", "PLAY-1"), (step.status, step.job_type, step.job))
 
 	def test_a_gateway_already_in_maintenance_is_left_alone(self):
@@ -282,7 +286,7 @@ class TestMaintenanceSteps(unittest.TestCase):
 		step = row("leave_maintenance", "gw1")
 		doc = resize(steps=[row("enter_maintenance", "gw1", entered_status), step])
 		with patch.object(frappe, "get_doc", return_value=gw):
-			ServerResize.leave_maintenance(doc, step)
+			ServerResizeJob.leave_maintenance(doc, step)
 		return gw, step
 
 	def test_leaving_lifts_only_what_this_resize_set(self):
@@ -301,7 +305,7 @@ class TestWaits(unittest.TestCase):
 		step = row("wait_for_drain", "gw1", attempt=attempt)
 		gw = gateway(get_in_flight=Mock(return_value={"maintenance": True, "in_flight": in_flight}))
 		with patch.object(frappe, "get_doc", return_value=gw), patch.object(runner.time, "sleep"):
-			ServerResize.wait_for_drain(resize(), step)
+			ServerResizeJob.wait_for_drain(resize(), step)
 		return step
 
 	def test_an_idle_gateway_passes_at_once(self):
@@ -319,18 +323,18 @@ class TestWaits(unittest.TestCase):
 			step = row("wait_for_drain", "gw1")
 			gw = gateway(get_in_flight=Mock(side_effect=[answer]))
 			with patch.object(frappe, "get_doc", return_value=gw), patch.object(runner.time, "sleep"):
-				ServerResize.wait_for_drain(resize(), step)
+				ServerResizeJob.wait_for_drain(resize(), step)
 			self.assertEqual(Status.Running, step.status)
 
 	def test_pathway_is_waited_for_until_it_answers(self):
 		step = row("wait_for_pathway", "gw1")
 		gw = gateway(get_in_flight=Mock(side_effect=requests.ConnectionError("refused")))
 		with patch.object(frappe, "get_doc", return_value=gw), patch.object(runner.time, "sleep"):
-			ServerResize.wait_for_pathway(resize(), step)
+			ServerResizeJob.wait_for_pathway(resize(), step)
 		self.assertEqual(Status.Running, step.status)
 		gw.get_in_flight = Mock(return_value={"maintenance": True, "in_flight": 0})
 		with patch.object(frappe, "get_doc", return_value=gw):
-			ServerResize.wait_for_pathway(resize(), step)
+			ServerResizeJob.wait_for_pathway(resize(), step)
 		self.assertEqual(Status.Success, step.status)
 
 
@@ -340,7 +344,7 @@ class TestSyncServer(unittest.TestCase):
 			patch.object(frappe, "get_doc", return_value=gw),
 			patch.object(module.reconcile, "sync_networks") as networks,
 		):
-			ServerResize.reactivate_server(resize())
+			ServerResizeJob.reactivate_server(resize())
 		return networks
 
 	def test_the_server_is_active_again_on_its_addresses_in_dns(self):
@@ -376,7 +380,7 @@ class TestRecover(unittest.TestCase):
 			),
 			patch.object(module.time, "sleep") as sleep,
 		):
-			ServerResize.recover(doc)
+			ServerResizeJob.on_failure(doc)
 		doc.slept = sleep.call_count
 		return doc
 

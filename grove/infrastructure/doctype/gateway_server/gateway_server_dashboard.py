@@ -1,7 +1,12 @@
 def get_data():
-	"""Dynamic link, so server_type is pinned alongside server."""
+	"""Dynamic links, so each is pinned alongside its doctype field. A Grove Job names this box as
+	its reference."""
 	return {
 		"fieldname": "server",
-		"dynamic_links": {"server": ["Gateway Server", "server_type"]},
-		"transactions": [{"label": "Automation", "items": ["Ansible Play", "Server Resize"]}],
+		"non_standard_fieldnames": {"Grove Job": "reference_name"},
+		"dynamic_links": {
+			"server": ["Gateway Server", "server_type"],
+			"reference_name": ["Gateway Server", "reference_doctype"],
+		},
+		"transactions": [{"label": "Automation", "items": ["Ansible Play", "Grove Job"]}],
 	}

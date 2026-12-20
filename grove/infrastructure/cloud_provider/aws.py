@@ -511,6 +511,9 @@ class EC2Client(CloudClient):
 		)
 		return True
 
+	def set_instance_name(self, instance_id, name):
+		self._call(self.ec2.create_tags, Resources=[instance_id], Tags=[{"Key": "Name", "Value": name}])
+
 	def set_termination_protection(self, instance_id, enabled):
 		self._call(
 			self.ec2.modify_instance_attribute,
