@@ -59,21 +59,28 @@ answering:
   is allowed at a zone apex, and an alias cannot cross hosted zones.
 - **A gateway leaving** drops out of the other endpoints before its health check is deleted
   (`GatewayServer.remove_dns_records`): those rows name the check too.
-- **The move, per box** (`NamedHost.rename_to_zone`, then `move_records`): Machine and server renamed
-  under the new zone, records written there (the health check's name follows), the certificate deployed and the Admin URL moved
-  to the new name (gateways), one verified GET at the new name, then the box's A record in the old
-  zone deleted as listed (`delete_records_at`). Gateways go first, so the new endpoint resolves
-  seconds after the Geography starts handing it out; a caller that got it in the minute before the
-  first gateway holds the new certificate fails verification until it lands. Vector is updated
-  afterwards, as the move's last rows, on each box whose name or Machine's name changed.
+- **The move, per box** (`Server.rename_to_zone`, then `move_records`): Machine and server renamed
+  under the new zone, the instance named after its Machine at the cloud provider
+  (`Machine.sync_instance_name`: the EC2 `Name` tag, which was written only at launch), records
+  written there (the health check's name follows), the certificate deployed and the Admin URL moved
+  to the new name (gateways and ingresses), one verified GET at the new name, then the box's A record
+  in the old zone deleted as listed (`delete_records_at`). Gateways go first, so the new endpoint
+  resolves seconds after the Geography starts handing it out; a caller that got it in the minute
+  before the first gateway holds the new certificate fails verification until it lands. Vector is
+  updated afterwards, as the move's last rows, on each box whose name or Machine's name changed.
+- **What a gateway's routes name** — an ingress (`<short name>.<zone>`, built from the live zone at
+  every push) and a Standalone Inference Server (each replica's stored Engine URL). Their A records
+  are written under the new zone before the Geography switches (`NamedHost.sync_record_in`), and the
+  records in the old zone go only after every gateway has been pushed routes with the new names.
+  An Inference Server behind an ingress and a Monitoring Agent have no record: they are renamed and
+  nothing else.
 - **Remove** on a row deletes that endpoint's A sets as listed, drops the row and reissues the
   certificate without the name. A hosted zone already deleted is tolerated there, since a name on the
   certificate that can no longer be proven fails every renewal.
 
-Not followed by the move: an Inference Server, Ingress Server or Monitoring Agent keeps its record
-in the old zone (**Sync DNS Records** on each writes the new one), the old hosted zone and its
-delegation are deleted by hand, and `agent.env` on a gateway takes the new names at the next Deploy
-Agent.
+Not followed by the move: the old hosted zone and its delegation are deleted by hand, and
+`agent.env` on a gateway or an ingress takes the new names at the next Deploy Agent — pathway
+answers on any host name meanwhile, so nothing waits on it.
 
 ## Rules Route53 enforces that the code is shaped around
 

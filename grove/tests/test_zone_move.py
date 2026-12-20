@@ -17,6 +17,8 @@ from grove.infrastructure.cloud_provider.dns import NO_ZONE, Route53Error, a_rec
 from grove.infrastructure.doctype.gateway_server.gateway_server import GatewayServer
 from grove.infrastructure.doctype.geography.geography import Geography
 from grove.infrastructure.doctype.geography.test_geography import GeographyStub
+from grove.infrastructure.doctype.inference_server.inference_server import InferenceServer
+from grove.infrastructure.doctype.monitoring_agent.monitoring_agent import MonitoringAgent
 from grove.infrastructure.fleet import FleetHost, NamedHost
 from grove.tests.test_gateway_dns import FakeRoute53, client
 
@@ -356,6 +358,15 @@ class TestABoxUnderItsNewName(unittest.TestCase):
 			with self.subTest(name):
 				self.assertEqual(self.rename(box(name)), ([], ("Gateway Store", name)))
 
+	def test_a_record_is_written_under_a_zone_before_the_box_is_named_there(self):
+		fake = fake_route53()
+		doc = box(GATEWAY, dns_client=lambda: client(fake), dns_fields=("public_ip",))
+		doc.get = {"public_ip": "203.0.113.7"}.get
+		NamedHost.sync_record_in(doc, ZONE)
+		[batch] = fake.batches
+		self.assertEqual(batch["HostedZoneId"], f"Z-{ZONE}")
+		self.assertEqual(changes(batch), [("UPSERT", a_record(f"{GATEWAY}.{ZONE}", "203.0.113.7"))])
+
 	def test_a_server_named_apart_from_its_machine_is_renamed_on_its_own(self):
 		renames, doc = self.rename(box(GATEWAY, machine=f"{GATEWAY}.{OLD_ZONE}"))
 		self.assertEqual(renames, [("Machine", f"{GATEWAY}.{OLD_ZONE}", f"{GATEWAY}.{ZONE}")])
@@ -448,3 +459,38 @@ class TestAGatewayAnsweringAtItsNewName(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class TestABoxReachedByAddress(unittest.TestCase):
+	"""Nothing names it in DNS, so past its rename a move has only what the box itself holds."""
+
+	def test_an_inference_server_behind_an_ingress_has_nothing_to_move(self):
+		doc = SimpleNamespace(is_standalone=0)
+		self.assertIsNone(InferenceServer.move_records(doc, OLD_ZONE, reference_docname="move-1"))
+
+	def agent(self, status="Active", rc=0):
+		played = []
+		doc = SimpleNamespace(name=f"mon1.{ZONE}", status=status, ansible_variables={"monitoring_agent": "x"})
+		doc.run_playbook = lambda playbook, **keywords: played.append((playbook, keywords)) or ("play-9", rc)
+		return doc, played
+
+	def test_a_monitoring_agent_is_written_the_config_that_asks_by_its_new_name(self):
+		doc, played = self.agent()
+		self.assertEqual(MonitoringAgent.move_records(doc, OLD_ZONE, reference_docname="move-1"), "play-9")
+		self.assertEqual(
+			played,
+			[("config.yml", {"extravars": {"monitoring_agent": "x"}, "reference_docname": "move-1"})],
+		)
+
+	def test_an_agent_not_installed_has_no_config_yet(self):
+		doc, played = self.agent(status="Pending")
+		self.assertIsNone(MonitoringAgent.move_records(doc, OLD_ZONE))
+		self.assertEqual(played, [])
+
+	def test_a_failed_config_play_fails_the_move(self):
+		doc, _played = self.agent(rc=2)
+		with (
+			patch("frappe.throw", side_effect=frappe.ValidationError),
+			self.assertRaises(frappe.ValidationError),
+		):
+			MonitoringAgent.move_records(doc, OLD_ZONE)

@@ -93,11 +93,62 @@ class TestStandaloneIsFixedOnceSetUp(unittest.TestCase):
 		self.flip(server(is_standalone=1), server())
 
 
-class TestAStandaloneBoxIsNotRenamed(unittest.TestCase):
+class TestOnlyAMoveRenamesAStandaloneBox(unittest.TestCase):
+	def rename(self, doc, is_being_moved=False):
+		moved = SimpleNamespace(is_being_moved=is_being_moved)
+		with patch.object(frappe, "throw", throw), patch.object(frappe, "get_doc", return_value=moved):
+			InferenceServer.before_rename(doc, "inf-1", "inf2")
+
 	def test_rename_is_refused(self):
-		with patch.object(frappe, "throw", throw), self.assertRaisesRegex(Refused, "DNS record"):
-			InferenceServer.before_rename(server(is_standalone=1), "inf-1", "inf2")
-		InferenceServer.before_rename(server(), "inf-1", "inf2")
+		with self.assertRaisesRegex(Refused, "DNS record"):
+			self.rename(server(is_standalone=1))
+		with self.assertRaisesRegex(Refused, "DNS record"):
+			self.rename(server(is_standalone=1, geography=None))
+		self.rename(server())
+
+	def test_a_geography_endpoint_move_renames_it(self):
+		self.rename(server(is_standalone=1), is_being_moved=True)
+
+
+class TestAStandaloneBoxUnderItsNewName(unittest.TestCase):
+	def test_every_replica_holding_an_engine_url_is_given_the_one_derived_now(self):
+		written, asked = [], []
+		replicas = {"r1": "https://inf-1.new.dev/e/r1", "r2": "https://inf-1.new.dev/e/r2"}
+
+		def get_all(doctype, **keywords):
+			asked.append((doctype, keywords["filters"]))
+			return list(replicas)
+
+		database = SimpleNamespace(set_value=lambda *arguments: written.append(arguments))
+		with (
+			patch.object(frappe, "get_all", get_all),
+			patch.object(
+				frappe,
+				"get_doc",
+				side_effect=lambda doctype, name: SimpleNamespace(derived_engine_url=replicas[name]),
+			),
+			patch.object(frappe, "db", database),
+		):
+			InferenceServer.sync_engine_urls(server(is_standalone=1))
+		live = {"inference_server": "inf-1", "engine_url": ("is", "set"), "status": ("!=", "Terminated")}
+		self.assertEqual(asked, [("Model Replica", live)])
+		self.assertEqual(
+			written, [("Model Replica", name, "engine_url", url) for name, url in replicas.items()]
+		)
+
+	def answer(self, rc=0):
+		doc = server(is_standalone=1, deploy_tls=MagicMock(return_value=("play-3", rc)))
+		with patch.object(frappe, "throw", throw):
+			return doc, InferenceServer.answer_at_hostname(doc, reference_docname="move-1")
+
+	def test_the_certificate_for_the_new_name_lands_on_its_nginx(self):
+		doc, play_name = self.answer()
+		doc.deploy_tls.assert_called_once_with(reference_docname="move-1")
+		self.assertEqual(play_name, "play-3")
+
+	def test_a_failed_play_fails_the_move(self):
+		with self.assertRaisesRegex(Refused, "deploy_tls.yml failed"):
+			self.answer(rc=2)
 
 
 class TestFrontUrl(unittest.TestCase):

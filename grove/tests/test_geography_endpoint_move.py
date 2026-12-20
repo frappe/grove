@@ -71,25 +71,49 @@ def move(from_fleet_zone=OLD_ZONE, from_endpoint=OLD_HOST, fleet_zone=ZONE, endp
 
 
 def geography(fleet_zone=OLD_ZONE, endpoint=OLD_HOST, unsettled=(), boxes=BOXES):
+	"""`boxes` lists a standalone Inference Server under "Standalone". `asked_active` is each kind
+	the move asked to be Active."""
 	doc = SimpleNamespace(
 		name="in",
 		fleet_zone=fleet_zone,
 		endpoint=endpoint,
 		endpoints=[SimpleNamespace(endpoint=endpoint)],
 		set_names=Mock(),
+		gateways=lambda: boxes.get("Gateway Server", []),
+		asked_active=[],
 	)
-	doc.get_live_boxes = lambda doctype, **filters: list(unsettled) if filters else boxes[doctype]
+
+	def get_live_boxes(doctype, status=None, is_standalone=None):
+		if status:
+			doc.asked_active.append((doctype, is_standalone))
+			return list(unsettled)
+		return boxes.get("Standalone" if is_standalone else doctype, [])
+
+	doc.get_live_boxes = get_live_boxes
 	return doc
 
 
 @contextmanager
-def site(geo=None, servers=None, zones=(OLD_ZONE, ZONE), other_move=None, taken=False, vector=None):
+def site(
+	geo=None,
+	servers=None,
+	zones=(OLD_ZONE, ZONE),
+	other_move=None,
+	taken=False,
+	vector=None,
+	sync_status="Success",
+):
 	"""Everything a move reads, faked. `vector` is a box's (machine, is_vector_setup) where it is not
 	(its own name, 1). → the jobs it queued."""
 	geo, queued = geo or geography(), []
 
-	def get_value(doctype, name, *arguments, **keywords):
-		return other_move if doctype == "Grove Job" else (vector or {}).get(name, (name, 1))
+	def get_value(doctype, name, field=None, **keywords):
+		if doctype == "Grove Job":
+			return other_move
+		if doctype == "Pathway Sync":
+			return sync_status
+		machine, is_vector_setup = (vector or {}).get(name, (name, 1))
+		return machine if field == "machine" else is_vector_setup
 
 	database = SimpleNamespace(
 		exists=lambda doctype, filters: taken, get_value=get_value, commit=lambda: None
@@ -166,6 +190,79 @@ class TestMakingAMove(unittest.TestCase):
 			],
 		)
 		self.assertEqual(doc.steps[-1].step_name, f"Update Vector on store1.{OLD_ZONE}")
+
+	def test_every_other_box_follows_the_stores_behind_a_push_of_the_routes(self):
+		"""What a gateway's routes name is in the new zone before the Geography switches, and the
+		gateways hold the new names before the first of those boxes loses its old record. A box
+		reached by address moves only when its name carries the zone."""
+		fleet = {
+			**BOXES,
+			"Ingress Server": ["ing1"],
+			"Standalone": ["inf1"],
+			"Inference Server": [f"inf2.{OLD_ZONE}", "inf3"],
+			"Monitoring Agent": [f"mon1.{OLD_ZONE}"],
+		}
+		doc = self.insert(geo=geography(boxes=fleet))
+		self.assertEqual(
+			planned(doc),
+			[
+				("obtain_certificate", None, None),
+				("publish_records", None, None),
+				("switch_geography", None, None),
+				("move_server", "Gateway Server", "gw1"),
+				("move_server", "Gateway Server", "gw2"),
+				("move_server", "Gateway Store", "store1"),
+				("push_routes", None, None),
+				("move_server", "Ingress Server", "ing1"),
+				("move_server", "Inference Server", "inf1"),
+				("move_server", "Inference Server", f"inf2.{OLD_ZONE}"),
+				("move_server", "Monitoring Agent", f"mon1.{OLD_ZONE}"),
+			],
+		)
+		self.assertEqual(
+			[doc.steps[1].step_name, doc.steps[6].step_name],
+			["Publish records under the new zone", "Push routes"],
+		)
+
+	def test_a_move_inside_the_zone_publishes_and_pushes_nothing(self):
+		"""No box changes its name, so the routes name what they did."""
+		fleet = {**BOXES, "Ingress Server": ["ing1"], "Monitoring Agent": [f"mon1.{OLD_ZONE}"]}
+		doc = self.insert(move(fleet_zone=OLD_ZONE, endpoint=f"api.{OLD_ZONE}"), geo=geography(boxes=fleet))
+		self.assertEqual(
+			planned(doc)[2:],
+			[
+				("move_server", "Gateway Server", "gw1"),
+				("move_server", "Gateway Server", "gw2"),
+				("move_server", "Gateway Store", "store1"),
+				("move_server", "Ingress Server", "ing1"),
+			],
+		)
+
+	def test_vector_is_updated_on_a_renamed_ingress_and_never_on_a_kind_without_it(self):
+		fleet = {
+			**BOXES,
+			"Ingress Server": [f"ing1.{OLD_ZONE}"],
+			"Standalone": [f"inf1.{OLD_ZONE}"],
+			"Monitoring Agent": [f"mon1.{OLD_ZONE}"],
+		}
+		doc = self.insert(geo=geography(boxes=fleet))
+		self.assertEqual(
+			[step for step in planned(doc) if step[0] == "update_vector"],
+			[("update_vector", "Ingress Server", f"ing1.{OLD_ZONE}")],
+		)
+
+	def test_only_a_box_the_move_dials_has_to_be_active(self):
+		geo = geography()
+		self.insert(geo=geo)
+		self.assertEqual(
+			geo.asked_active,
+			[
+				("Gateway Server", None),
+				("Gateway Store", None),
+				("Ingress Server", None),
+				("Inference Server", 1),
+			],
+		)
 
 	def test_a_move_inside_the_zone_updates_no_vector(self):
 		named = {"Gateway Server": [f"gw1.{OLD_ZONE}"], "Gateway Store": [f"store1.{OLD_ZONE}"]}
@@ -279,8 +376,73 @@ class TestTheStepsOnTheGeography(unittest.TestCase):
 		self.assertEqual(stored, [("in", ZONE)])
 
 
+ROUTED = {**BOXES, "Ingress Server": ["ing1"], "Standalone": ["inf1"]}
+
+
+class TestWhatAGatewaysRoutesName(unittest.TestCase):
+	def boxes(self):
+		return {name: Mock() for name in ("ing1", "inf1")}
+
+	def test_each_is_given_its_record_under_the_new_zone_before_the_switch(self):
+		boxes, step = self.boxes(), row("publish_records")
+		with site(geo=geography(boxes=ROUTED), servers=boxes):
+			GeographyEndpointMoveJob.publish_records(move(), step)
+		for box in boxes.values():
+			box.sync_record_in.assert_called_once_with(ZONE)
+		self.assertEqual(step.status, Status.Success)
+
+	def push(self, sync="SYNC-1", skipped=None, sync_status="Success", owed=("routes",)):
+		"""`projection` stands in for the run a move pushes its routes with; `owed` is the sections
+		gw1 lacked before it, None when its hashes could not be read."""
+		deltas = {"gw1": None if owed is None else dict.fromkeys(owed)}
+		run = SimpleNamespace(run=lambda: sync, skipped=skipped, deltas=deltas)
+		self.projection = Mock(return_value=run)
+		self.servers, self.step = self.boxes(), row("push_routes")
+		with (
+			site(geo=geography(boxes=ROUTED), servers=self.servers, sync_status=sync_status),
+			patch.object(module, "Projection", self.projection),
+		):
+			GeographyEndpointMoveJob.push_routes(move(), self.step)
+		return self.step
+
+	def test_engine_urls_are_derived_again_then_every_gateway_is_pushed_its_routes(self):
+		step = self.push()
+		self.servers["inf1"].sync_engine_urls.assert_called_once_with()
+		self.servers["ing1"].sync_engine_urls.assert_not_called()
+		self.projection.assert_called_once_with("Manual", proxies=["gw1", "gw2"], ingresses=[], wait=60)
+		self.assertEqual((step.status, step.job_type, step.job), (Status.Success, "Pathway Sync", "SYNC-1"))
+
+	def test_gateways_already_holding_the_routes_leave_no_sync(self):
+		step = self.push(sync=None)
+		self.assertEqual(step.status, Status.Success)
+		self.assertFalse(hasattr(step, "job"))
+
+	def test_a_gateway_left_without_the_routes_fails_the_step_with_its_sync_linked(self):
+		"""The boxes after it would lose their old records while that gateway still dials them. A
+		gateway whose hashes could not be read is taken to lack them."""
+		for sync_status, owed in (
+			("Partial", ("routes",)),
+			("Failed", ("routes", "teams")),
+			("Failed", None),
+		):
+			with self.subTest(sync_status, owed=owed), self.assertRaises(frappe.ValidationError):
+				self.push(sync_status=sync_status, owed=owed)
+			self.assertEqual((self.step.status, self.step.job), (Status.Pending, "SYNC-1"))
+
+	def test_another_section_a_gateway_refused_does_not_hold_the_move(self):
+		"""Its routes were already current; the failed sync stays linked on the row."""
+		step = self.push(sync_status="Failed", owed=("teams",))
+		self.assertEqual((step.status, step.job), (Status.Success, "SYNC-1"))
+
+	def test_a_sync_already_running_is_waited_out_by_continue(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.push(sync=None, skipped="locked")
+		self.assertEqual(self.step.status, Status.Pending)
+
+
 def server(name, play_name=None, status="Active", fails=None):
-	"""A box whose rename lands it under `ZONE`. `calls` is what it was asked, in order."""
+	"""A box whose rename lands it, and its Machine, under `ZONE`. `calls` is what it and its
+	Machine were asked, in order."""
 	calls = []
 
 	def move_records(former_zone, **reference):
@@ -289,8 +451,9 @@ def server(name, play_name=None, status="Active", fails=None):
 			raise fails
 		return play_name
 
-	renamed = SimpleNamespace(name=f"{name}.{ZONE}", move_records=move_records)
-	doc = SimpleNamespace(name=f"{name}.{OLD_ZONE}", status=status, calls=calls)
+	machine = SimpleNamespace(sync_instance_name=lambda: calls.append("sync_instance_name"))
+	renamed = SimpleNamespace(name=f"{name}.{ZONE}", machine=f"{name}-box.{ZONE}", move_records=move_records)
+	doc = SimpleNamespace(name=f"{name}.{OLD_ZONE}", status=status, calls=calls, machine_doc=machine)
 	doc.rename_to_zone = lambda former_zone: calls.append(("rename_to_zone", former_zone)) or renamed
 	return doc
 
@@ -298,18 +461,21 @@ def server(name, play_name=None, status="Active", fails=None):
 class TestMovingABox(unittest.TestCase):
 	def run_step(self, box, name="gw1"):
 		step = row("move_server", server_type="Gateway Server", server=f"{name}.{OLD_ZONE}")
-		with site(servers={step.server: box}):
+		with site(servers={step.server: box, f"{name}-box.{ZONE}": box.machine_doc}):
 			try:
 				GeographyEndpointMoveJob.move_server(move(), step)
 			finally:
 				self.step = step
 		return step
 
-	def test_it_is_renamed_then_moved_off_the_zone_this_move_started_from(self):
+	def test_it_is_renamed_here_and_at_its_cloud_provider_then_moved_off_the_old_zone(self):
 		box = server("gw1", play_name="play-1")
 		step = self.run_step(box)
 		reference = {"reference_doctype": "Grove Job", "reference_docname": "move-1"}
-		self.assertEqual(box.calls, [("rename_to_zone", OLD_ZONE), ("move_records", OLD_ZONE, reference)])
+		self.assertEqual(
+			box.calls,
+			[("rename_to_zone", OLD_ZONE), "sync_instance_name", ("move_records", OLD_ZONE, reference)],
+		)
 		self.assertEqual((step.status, step.server), (Status.Success, f"gw1.{ZONE}"))
 		self.assertEqual((step.job_type, step.job), ("Ansible Play", "play-1"))
 

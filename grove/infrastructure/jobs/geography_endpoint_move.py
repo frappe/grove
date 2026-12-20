@@ -8,16 +8,24 @@ from grove.infrastructure.cloud_provider.dns import Route53Client, Route53Error
 from grove.infrastructure.doctype.grove_job.grove_job import GroveJob
 from grove.infrastructure.runner import Status
 from grove.naming import rezone
+from grove.pathway.projection import Projection
 from grove.utils import is_hostname
 
-# Gateways first, so the new endpoint resolves seconds after the Geography starts handing it out.
-SERVER_TYPES = ("Gateway Server", "Gateway Store")
+# Each kind of box with what narrows it, in the order its boxes move. Gateways first, so the new
+# endpoint resolves seconds after the Geography starts handing it out.
+NAMED_TYPES = {"Gateway Server": {}, "Gateway Store": {}}
+# What a gateway's routes name: an ingress, and an inference box with none in front of it.
+ROUTED_TYPES = {"Ingress Server": {}, "Inference Server": {"is_standalone": 1}}
+# Reached by address, so only a name that carries the zone changes.
+ADDRESSED_TYPES = {"Inference Server": {"is_standalone": 0}, "Monitoring Agent": {}}
+VECTOR_TYPES = ("Gateway Server", "Gateway Store", "Ingress Server")
 
 
 class GeographyEndpointMoveJob(GroveJob):
 	"""Moves a Geography under a new zone and endpoint with its gateways live: the certificate for
 	the new names, then the Geography, then each Gateway Server and Gateway Store, pathway never
-	restarted, then Vector on each box it renamed. The endpoint it leaves stays a row on the
+	restarted, then every other box of the Geography, then Vector on each box it renamed. A box it
+	renames is renamed at its cloud provider too. The endpoint it leaves stays a row on the
 	Geography, answering, until it is removed there. Every step is safe to repeat.
 
 	Reference: the Geography. Arguments: `fleet_zone` and `endpoint` to move to, and
@@ -29,7 +37,8 @@ class GeographyEndpointMoveJob(GroveJob):
 	def intro(self):
 		return (
 			"Start gets the certificate for the new names, switches the Geography, moves each gateway "
-			"and store, then updates Vector on the ones it renamed. Pathway is not restarted, and "
+			"and store, then every other box here, then updates Vector on the ones it renamed. A "
+			"renamed box is renamed at its cloud provider too. Pathway is not restarted, and "
 			f"{self.from_endpoint} keeps answering until its row on the Geography is removed."
 		)
 
@@ -112,41 +121,68 @@ class GeographyEndpointMoveJob(GroveJob):
 				f"Geography {self.geography} no longer has {self.from_fleet_zone} and "
 				f"{self.from_endpoint} — make a new Geography Endpoint Move."
 			)
-		for doctype in SERVER_TYPES:
-			if unsettled := geography.get_live_boxes(doctype, status=("not in", ("Active", "Terminated"))):
-				frappe.throw(f"Not Active: {', '.join(unsettled)} — a move renames and dials every box.")
+		for doctype, filters in {**NAMED_TYPES, **ROUTED_TYPES}.items():
+			settled = {"status": ("not in", ("Active", "Terminated")), **filters}
+			if unsettled := geography.get_live_boxes(doctype, **settled):
+				frappe.throw(f"Not Active: {', '.join(unsettled)} — a move dials each of these boxes.")
 		try:
 			Route53Client(*tls.dns_credentials()).get_hosted_zone_id(self.fleet_zone)
 		except Route53Error as error:
 			frappe.throw(str(error))
 
 	def get_rows(self):
-		"""The two steps on the Geography, one row per box that is not Terminated, then Vector on
-		each box the move renames: last, so a datum or Central outage stops no box part-way."""
+		"""The certificate and the Geography's switch, one row per box that is not Terminated, then
+		Vector on each box the move renames: last, so a datum or Central outage stops no box
+		part-way. A zone that changes takes two more for what a gateway's routes name: its records
+		before the switch, and the routes before the first of those boxes loses its old record."""
 		geography = self.reference_doc
-		[move] = self.get_steps([self.move_server])
-		[vector] = self.get_steps([self.update_vector])
-		boxes = [
-			{"server_type": doctype, "server": server}
-			for doctype in SERVER_TYPES
-			for server in geography.get_live_boxes(doctype)
-		]
+		named = self.get_boxes(geography, NAMED_TYPES)
+		routed = self.get_boxes(geography, ROUTED_TYPES)
+		addressed = [box for box in self.get_boxes(geography, ADDRESSED_TYPES) if self.is_renamed(**box)]
+		is_staged = bool(routed) and self.fleet_zone != self.from_fleet_zone
 		return [
-			*self.get_steps([self.obtain_certificate, self.switch_geography]),
-			*[{**move, **box, "step_name": f"Move {box['server']}"} for box in boxes],
-			*[
-				{**vector, **box, "step_name": f"Update Vector on {box['server']}"}
-				for box in boxes
-				if self.is_relabelled(**box)
-			],
+			*self.get_steps([self.obtain_certificate]),
+			*(self.get_steps([self.publish_records]) if is_staged else []),
+			*self.get_steps([self.switch_geography]),
+			*self.get_move_rows(named),
+			*(self.get_steps([self.push_routes]) if is_staged else []),
+			*self.get_move_rows(routed + addressed),
+			*self.get_vector_rows(named + routed),
 		]
+
+	def get_boxes(self, geography, kinds):
+		"""`geography`'s live boxes of `kinds`, in the order given."""
+		return [
+			{"server_type": doctype, "server": server}
+			for doctype, filters in kinds.items()
+			for server in geography.get_live_boxes(doctype, **filters)
+		]
+
+	def get_move_rows(self, boxes):
+		[move] = self.get_steps([self.move_server])
+		return [{**move, **box, "step_name": f"Move {box['server']}"} for box in boxes]
+
+	def get_vector_rows(self, boxes):
+		[vector] = self.get_steps([self.update_vector])
+		return [
+			{**vector, **box, "step_name": f"Update Vector on {box['server']}"}
+			for box in boxes
+			if self.is_relabelled(**box)
+		]
+
+	def is_renamed(self, server_type, server):
+		"""Whether the move renames this box or its Machine: a name that carries the zone it leaves."""
+		machine = frappe.db.get_value(server_type, server, "machine")
+		names = (server, machine)
+		return any(rezone(name, self.from_fleet_zone, self.fleet_zone) != name for name in names)
 
 	def is_relabelled(self, server_type, server):
 		"""Whether Vector on this box ships under a name the move changes: its labels carry the
 		server's and the Machine's, and its datum token is minted for the Machine's."""
-		machine, is_vector_setup = frappe.db.get_value(server_type, server, ["machine", "is_vector_setup"])
-		renamed = [rezone(name, self.from_fleet_zone, self.fleet_zone) != name for name in (server, machine)]
-		return bool(is_vector_setup) and any(renamed)
+		if server_type not in VECTOR_TYPES:
+			return False
+		is_vector_setup = frappe.db.get_value(server_type, server, "is_vector_setup")
+		return bool(is_vector_setup) and self.is_renamed(server_type, server)
 
 	def obtain_certificate(self, step):
 		"""Obtain certificate"""
@@ -154,6 +190,35 @@ class GeographyEndpointMoveJob(GroveJob):
 		kept = [row.endpoint for row in geography.endpoints]
 		names = tls.get_certificate_names(self.fleet_zone, [self.endpoint, *kept])
 		tls.obtain_certificate(self.geography, self.fleet_zone, names)
+		step.status = Status.Success
+		step.save()
+
+	def publish_records(self, step):
+		"""Publish records under the new zone"""
+		for box in self.get_boxes(self.reference_doc, ROUTED_TYPES):
+			frappe.get_doc(box["server_type"], box["server"]).sync_record_in(self.fleet_zone)
+		step.status = Status.Success
+		step.save()
+
+	def push_routes(self, step):
+		"""Push routes"""
+		geography = self.reference_doc
+		for name in geography.get_live_boxes("Inference Server", is_standalone=1):
+			frappe.get_doc("Inference Server", name).sync_engine_urls()
+		# Hash-gated, so a gateway the tick already reached is sent nothing.
+		run = Projection("Manual", proxies=geography.gateways(), ingresses=[], wait=60)
+		sync = run.run()
+		if run.skipped == "locked":
+			frappe.throw("Another Pathway Sync is running — Continue once it ends.")
+		if sync:
+			step.job_type, step.job = "Pathway Sync", sync
+			# Only routes hold the move: any other section a gateway refused is the tick's to report.
+			# A gateway that could not be read counts as owed them.
+			owed = [d for d in run.deltas.values() if not isinstance(d, dict) or "routes" in d]
+			if owed and frappe.db.get_value("Pathway Sync", sync, "status") != "Success":
+				frappe.throw(
+					f"Pathway Sync {sync} left a gateway without the new routes: it still dials the old names."
+				)
 		step.status = Status.Success
 		step.save()
 
@@ -176,6 +241,7 @@ class GeographyEndpointMoveJob(GroveJob):
 		server = server.rename_to_zone(self.from_fleet_zone)
 		# Before anything below can fail: a retry looks the box up by this name.
 		step.server = server.name
+		frappe.get_doc("Machine", server.machine).sync_instance_name()
 		if play_name := server.move_records(self.from_fleet_zone, **self.play_reference):
 			step.job_type, step.job = "Ansible Play", play_name
 		step.status = Status.Success

@@ -155,6 +155,17 @@ class MonitoringAgent(Server, Document):
 		intervals to the role defaults."""
 		return self.run_playbook("push_targets.yml", extravars=self.ansible_variables)
 
+	def move_records(self, former_zone, **play_reference):
+		"""Its scrape config asks Grove for targets by this agent's name, so one a Geography
+		Endpoint Move renamed is written its config again. One not installed has none yet.
+		→ the play, if one ran."""
+		if self.status != "Active":
+			return None
+		play_name, rc = self.run_playbook("config.yml", extravars=self.ansible_variables, **play_reference)
+		if rc != 0:
+			frappe.throw(f"config.yml failed on {self.name} (Ansible Play {play_name}).")
+		return play_name
+
 	@frappe.whitelist()
 	def update_config(self):
 		"""No reinstall: the binary is already there, and downloading it again to change a scrape

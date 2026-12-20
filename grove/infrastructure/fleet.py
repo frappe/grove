@@ -18,7 +18,6 @@ from grove.infrastructure.cloud_provider.dns import Route53Client, Route53Error
 from grove.infrastructure.doctype.grove_job.grove_job import GroveJob
 from grove.infrastructure.server import Server
 from grove.infrastructure.tls import dns_credentials
-from grove.naming import rezone
 from grove.pathway.run import Target
 
 INSTANCE_TYPES_TTL_SEC = 6 * 3600
@@ -127,15 +126,14 @@ class NamedHost(Server):
 				raise
 			return None
 
-	def rename_to_zone(self, former_zone):
-		"""A Geography Endpoint Move's first half for this box: Machine and server off `former_zone`
-		and onto the Geography's; a one-label name stays. rename_doc carries every Link to them.
-		→ the server doc as it is now named."""
-		zone = self.fleet_zone
-		for doctype, name in (("Machine", self.machine), (self.doctype, self.name)):
-			if (renamed := rezone(name, former_zone, zone)) != name:
-				frappe.rename_doc(doctype, name, renamed)
-		return frappe.get_doc(self.doctype, rezone(self.name, former_zone, zone))
+	def sync_record_in(self, zone):
+		"""Its A record under `zone`, ahead of the Geography naming it there: a Geography Endpoint
+		Move writes it before it switches, so a gateway told the new name finds the box."""
+		client = self.dns_client()
+		if client:
+			client.upsert_ingress_records(
+				zone, f"{self.short_name}.{zone}", self.get(self.dns_fields[0]), self.name
+			)
 
 	def move_records(self, former_zone, **play_reference):
 		"""The second half, once renamed: its records written under the new name, the box answering

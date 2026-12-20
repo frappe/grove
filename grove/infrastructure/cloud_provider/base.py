@@ -84,6 +84,10 @@ class CloudClient(ABC):
 		new hardware at its next start."""
 
 	@abstractmethod
+	def set_instance_name(self, instance_id, name):
+		"""Name the instance after its Machine, as run_instance did at launch. Safe to repeat."""
+
+	@abstractmethod
 	def terminate_instance(self, instance_id):
 		"""Destroy the instance and its durable storage."""
 

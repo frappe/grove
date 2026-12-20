@@ -480,6 +480,12 @@ class Machine(GeneratedName, AnsibleHost, Document):
 		self.sync_dependent_servers()
 		self.db_set({"instance_id": "", "public_ip": "", "private_ip": ""})
 
+	def sync_instance_name(self):
+		"""The cloud provider's name for the instance made this Machine's, as it was at launch.
+		Nothing for a box Grove did not launch. Safe to repeat."""
+		if self.cloud_provider and self.instance_id:
+			self.cloud_client.set_instance_name(self.instance_id, self.name)
+
 	def require_instance(self):
 		if not self.instance_id:
 			frappe.throw(f"Machine {self.name} has no EC2 instance — provision it first.")

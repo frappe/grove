@@ -8,6 +8,7 @@ reboot on Ansible's default timeout fails the play midway through provisioning."
 
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import yaml
@@ -18,6 +19,7 @@ from grove.infrastructure.cloud_provider.aws import (
 	normalize_architecture,
 	parse_architecture,
 )
+from grove.infrastructure.doctype.machine.machine import Machine
 
 GPU_HOST_ROLE = Path(__file__).parent.parent / "playbooks/inference_server/roles/gpu_host"
 
@@ -67,6 +69,9 @@ class FakeEC2:
 		self.volume_calls += 1
 		return {"Volumes": [{"Size": 100}]}
 
+	def create_tags(self, **kwargs):
+		self.tagged = kwargs
+
 
 def client(**fake_kwargs):
 	"""An EC2Client wired to a FakeEC2, without boto3 or credentials."""
@@ -99,6 +104,37 @@ def size(instance_type, vcpus, memory_mib):
 		"VCpuInfo": {"DefaultVCpus": vcpus},
 		"MemoryInfo": {"SizeInMiB": memory_mib},
 	}
+
+
+class TestNamingAnInstance(unittest.TestCase):
+	"""A Machine renamed by a Geography Endpoint Move carries its name to the cloud provider."""
+
+	def test_the_name_tag_is_written_over(self):
+		ec2 = client()
+		ec2.set_instance_name("i-1", "gw1.inference.example.com")
+		self.assertEqual(
+			ec2.ec2.tagged,
+			{"Resources": ["i-1"], "Tags": [{"Key": "Name", "Value": "gw1.inference.example.com"}]},
+		)
+
+	def named(self, **fields):
+		calls = []
+		box = SimpleNamespace(
+			name="gw1.inference.example.com",
+			cloud_provider="AWS",
+			instance_id="i-1",
+			cloud_client=SimpleNamespace(set_instance_name=lambda *arguments: calls.append(arguments)),
+		)
+		box.__dict__.update(fields)
+		Machine.sync_instance_name(box)
+		return calls
+
+	def test_a_machine_names_its_instance_after_itself(self):
+		self.assertEqual(self.named(), [("i-1", "gw1.inference.example.com")])
+
+	def test_a_box_grove_did_not_launch_is_left_alone(self):
+		self.assertEqual(self.named(cloud_provider=""), [])
+		self.assertEqual(self.named(instance_id=""), [])
 
 
 class TestListInstanceTypes(unittest.TestCase):
