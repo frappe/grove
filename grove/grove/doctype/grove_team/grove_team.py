@@ -1,12 +1,16 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
+import ipaddress
+
 import frappe
 from frappe.model.document import Document
 from frappe.utils import flt
 
 from grove.access import LIMIT_TABLES, limit_scopes, tier_spend_limit, validate_limit_rows
 from grove.billing.pricing import forget_figures, usd
+
+MAX_ALLOWED_IPS = 50
 
 
 class GroveTeam(Document):
@@ -23,14 +27,18 @@ class GroveTeam(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		from grove.grove.doctype.allowed_ip.allowed_ip import AllowedIP
 		from grove.grove.doctype.grove_model_row.grove_model_row import GroveModelRow
 		from grove.grove.doctype.key_limit.key_limit import KeyLimit
 		from grove.grove.doctype.model_group_row.model_group_row import ModelGroupRow
 		from grove.grove.doctype.model_limit.model_limit import ModelLimit
 
 		allow: DF.TableMultiSelect[GroveModelRow]
+		allowed_ips: DF.Table[AllowedIP]
 		awaiting_first_request: DF.Check
 		cap_message: DF.SmallText | None
+		clear_revoked_keys: DF.Check
+		clear_revoked_keys_after_days: DF.Int
 		deny: DF.TableMultiSelect[GroveModelRow]
 		key_cap_window: DF.Literal["Monthly", "Total"]
 		key_limits: DF.Table[KeyLimit]
@@ -69,6 +77,7 @@ class GroveTeam(Document):
 		for table in LIMIT_TABLES.values():
 			validate_limit_rows(self.get(table))
 		self.validate_spend_limit_override()
+		self.validate_allowed_ips()
 
 	def validate_spend_limit_override(self):
 		"""It only raises the tier's limit: one set below it is refused, and a tier change past it
@@ -84,6 +93,23 @@ class GroveTeam(Document):
 			frappe.throw(f"A spend limit override cannot be below the tier's spend limit of {usd(limit)}.")
 		if self.has_value_changed("tier"):
 			self.spend_limit_override = 0
+
+	def validate_allowed_ips(self):
+		"""Each row is kept as the CIDR range the gateway reads: one it cannot read fails the whole
+		push. IPv4 only, the gateways having no IPv6 address to be reached on."""
+		if len(self.allowed_ips) > MAX_ALLOWED_IPS:
+			frappe.throw(f"Allowed IPs: at most {MAX_ALLOWED_IPS} rows, not {len(self.allowed_ips)}.")
+		for row in self.allowed_ips:
+			try:
+				row.ip_range = str(ipaddress.IPv4Network((row.ip_range or "").strip()))
+			except ValueError as e:
+				frappe.throw(
+					f"Allowed IPs row {row.idx}: {row.ip_range} is not an IPv4 address or CIDR range ({e})."
+				)
+
+	@property
+	def allowed_ip_rows(self):
+		return [{"ip_range": row.ip_range, "note": row.note or ""} for row in self.allowed_ips]
 
 	def on_update(self):
 		forget_figures(self.name)

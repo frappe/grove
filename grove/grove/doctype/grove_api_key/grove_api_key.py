@@ -5,11 +5,12 @@ import hashlib
 import secrets
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, flt, get_datetime, now_datetime
 
 from grove.access import team_limits
-from grove.billing.pricing import committed, forget_figures, lock_team, usd
+from grove.billing.pricing import committed, forget_figures, lock_team, usd, usd_rounded_up
 from grove.infrastructure.doctype.geography.geography import default_geography
 
 KEY_PREFIX = "gr_"
@@ -37,11 +38,11 @@ class GroveAPIKey(Document):
 		cap: DF.Currency
 		expires_at: DF.Datetime | None
 		expiry: DF.Literal["Never", "1 Day", "7 Days", "14 Days", "30 Days"]
-		expiry_from_first_use: DF.Check
 		geography: DF.Link
 		key_hash: DF.Data | None
 		masked: DF.Data | None
 		model_groups: DF.TableMultiSelect[ModelGroupRow]
+		revoked_at: DF.Datetime | None
 		status: DF.Literal["active", "revoked"]
 		team: DF.Link
 		title: DF.Data | None
@@ -55,7 +56,7 @@ class GroveAPIKey(Document):
 		self.api_secret = full_key
 		self.masked = f"{full_key[: len(KEY_PREFIX) + 4]}…"
 		days = EXPIRY_DAYS.get(self.expiry)
-		self.expires_at = add_days(self.creation, days) if days and not self.expiry_from_first_use else None
+		self.expires_at = add_days(self.creation, days) if days else None
 		self.set_geography()
 
 	def set_geography(self):
@@ -69,6 +70,7 @@ class GroveAPIKey(Document):
 		forget_figures(self.team)
 
 	def validate(self):
+		self.validate_team_is_not_suspended()
 		self.validate_groups()
 		if flt(self.cap) < 0:
 			frappe.throw("A cap cannot be negative.")
@@ -78,6 +80,16 @@ class GroveAPIKey(Document):
 			frappe.throw("A revoked key stays revoked. Mint a new one.")
 		if self.needs_cap_check:
 			self.validate_cap()
+
+	def validate_team_is_not_suspended(self):
+		"""A suspended team takes no mint, cap change or hand-over from its control client. A revoke
+		only takes access away, so it goes through; an operator is not held."""
+		if self.status == "revoked" or "System Manager" in frappe.get_roles():
+			return
+		if frappe.db.get_value("Grove Team", self.team, "suspended"):
+			frappe.throw(
+				_("This team is suspended: this operation cannot be performed until that is lifted.")
+			)
 
 	def validate_groups(self):
 		"""A group is one geography's, as the key is: every group named here is of the key's."""
@@ -132,7 +144,7 @@ class GroveAPIKey(Document):
 		total = committed(self.team, {self.name: self.cap}, box_spent=peek_team(self.team))
 		if total > flt(team.spend_limit, 9):
 			frappe.throw(
-				f"This month's spend and caps would add up to {usd(total)} of a spend limit of "
+				f"This month's spend and caps would add up to {usd_rounded_up(total)} of a spend limit of "
 				f"{usd(team.spend_limit)}."
 			)
 
@@ -142,6 +154,7 @@ class GroveAPIKey(Document):
 		spend limit free for another key, and the gateways' copy goes when the next sync prunes the
 		unprojected key."""
 		self.status = "revoked"
+		self.revoked_at = now_datetime()
 		self.save()
 
 	def transfer(self, to_team: str, title: str | None = None):
@@ -167,7 +180,7 @@ class GroveAPIKey(Document):
 		if window != "Total":
 			self.validate_cap()
 		self.title = title
-		self.expiry, self.expiry_from_first_use, self.expires_at = "Never", 0, None
+		self.expiry, self.expires_at = "Never", None
 		self.set("model_groups", [])
 		self.flags.transfer = True
 		self.save()
@@ -184,8 +197,8 @@ class GroveAPIKey(Document):
 
 	def extend_expiry(self, days: int):
 		"""`days` more from now, or from its moment when that is later — the arithmetic of the trial
-		it follows. A key without a moment (Never, or from first use and unused) keeps none. No
-		`modified` bump, as `start_expiry`: the boxes have nothing to learn."""
+		it follows. A key without a moment (Never) keeps none. No `modified` bump: the wire carries
+		no expiry, so the boxes have nothing to learn."""
 		if self.status != "active":
 			frappe.throw("A revoked key stays revoked. Mint a new one.")
 		if days <= 0:
@@ -204,31 +217,6 @@ def capped(team):
 		[team],
 	)
 	return flt(rows[0][0], 9)
-
-
-def start_expiry(keys):
-	"""A usage record landed for each of `keys`: the ones minted to expire from first use get their
-	`expires_at` now, from their own rule, once; a key that has its moment keeps it."""
-	due = frappe.get_all(
-		"Grove API Key",
-		filters=[
-			["name", "in", keys],
-			["status", "=", "active"],
-			["expiry_from_first_use", "=", 1],
-			["expiry", "!=", "Never"],
-			["expires_at", "is", "not set"],
-		],
-		fields=["name", "expiry"],
-	)
-	for key in due:
-		# No `modified` bump: the wire carries no expiry, so the boxes have nothing to learn.
-		frappe.db.set_value(
-			"Grove API Key",
-			key.name,
-			"expires_at",
-			add_days(now_datetime(), EXPIRY_DAYS[key.expiry]),
-			update_modified=False,
-		)
 
 
 def revoke_expired():
@@ -250,12 +238,34 @@ def revoke_expired():
 			frappe.log_error(title=f"Expired key {name} could not be revoked")
 
 
+def clear_revoked():
+	"""Daily, for the teams that ask (`Grove Team.clear_revoked_keys`). A key that a record still
+	names is refused by Frappe's link check and left for a later day."""
+	teams = frappe.get_all(
+		"Grove Team", filters={"clear_revoked_keys": 1}, fields=["name", "clear_revoked_keys_after_days"]
+	)
+	for team in teams:
+		cutoff = add_days(now_datetime(), -team.clear_revoked_keys_after_days)
+		due = frappe.get_all(
+			"Grove API Key",
+			filters={"team": team.name, "status": "revoked", "revoked_at": ("<", cutoff)},
+			pluck="name",
+		)
+		# ponytail: one delete_doc per key, each a link check; a chunked SQL delete if a team's sweep outgrows a job.
+		for name in due:
+			try:
+				frappe.delete_doc("Grove API Key", name)
+			except frappe.LinkExistsError:
+				frappe.clear_last_message()
+
+
 def on_doctype_update():
 	"""The hash is what the gateways key on and what every lookup here uses: unique, so a
 	collision, however unlikely at 192 random bits, refuses the insert rather than merging two
 	keys into one, and indexed, so a lookup by hash does not scan the table."""
 	frappe.db.add_unique("Grove API Key", ["key_hash"], constraint_name="unique_key_hash")
-	# A title is set once and used once per team, ever, revoked keys included: Press titles a trial
-	# site's key by the site, and a site must never get a second. NULL titles do not collide.
+	# A title is set once and used once per team, revoked keys included, until the key is cleared:
+	# Press titles a trial site's key by the site, and a site must never get a second. NULL titles
+	# do not collide.
 	# Title leads: Frappe names a twin by the index's first column ("Title must be unique").
 	frappe.db.add_unique("Grove API Key", ["title", "team"], constraint_name="unique_title_team")

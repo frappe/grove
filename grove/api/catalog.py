@@ -3,12 +3,10 @@
 
 import frappe
 
-from grove.api.control import for_control_clients
 from grove.infrastructure.doctype.geography.geography import default_geography, get_endpoint
 
 
 @frappe.whitelist()
-@for_control_clients
 def geographies():
 	rows = frappe.get_list("Geography", fields=["name", "label", "is_default"], order_by="name asc")
 	return [
@@ -23,7 +21,6 @@ def geographies():
 
 
 @frappe.whitelist()
-@for_control_clients
 def available_models(team: str, geography: str | None = None):
 	"""The published models a key of `team` in `geography` (the default one when none) may call:
 	the team's own reach, never another team's, nor the default group's unless the team is in it,

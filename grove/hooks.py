@@ -42,6 +42,9 @@ scheduler_events = {
 		"grove.grove.doctype.grove_api_key.grove_api_key.revoke_expired",
 		"grove.infrastructure.datum.refresh_tokens",
 	],
+	"daily": [
+		"grove.grove.doctype.grove_api_key.grove_api_key.clear_revoked",
+	],
 	"hourly_long": [
 		"grove.pathway.usage.pull_all",
 		"grove.billing.usage_report.report_usage",

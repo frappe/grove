@@ -454,10 +454,14 @@ class TestEffectiveTeams(unittest.TestCase):
 	"""team:<name> — what is the team's and read beside each of its keys: its suspension, payload
 	logging, cap message and its tier's rate limit rows, once per team however many keys it holds."""
 
-	def teams(self, teams, limits=(), tiers=(), default_tier=None, names=None, models=(), geography=""):
-		"""`models` are the docs the limit rows link; `tiers` are (name, limit scope) pairs."""
+	def teams(
+		self, teams, limits=(), tiers=(), default_tier=None, names=None, models=(), geography="", ips=()
+	):
+		"""`models` are the docs the limit rows link; `tiers` are (name, limit scope) pairs; `ips`
+		are (team, range) pairs."""
 		self.filters = {}
-		answers = {"Grove Team": teams, "Model": models, "Tier": tiers}
+		addresses = [frappe._dict(parent=team, ip_range=ip_range) for team, ip_range in ips]
+		answers = {"Grove Team": teams, "Model": models, "Tier": tiers, "Allowed IP": addresses}
 
 		def get_all(doctype, filters=None, **kwargs):
 			self.filters[doctype] = filters
@@ -486,11 +490,12 @@ class TestEffectiveTeams(unittest.TestCase):
 
 	def test_a_team_carries_its_verdicts_and_its_tiers_rows_sorted_by_name(self):
 		"""pathway, internal/transport/http/admin.go `adminTeam`: team, limited, log_payloads,
-		cap_message, limits, key_limits. It refuses a field it does not know."""
+		cap_message, allowed_ips, limits, key_limits. It refuses a field it does not know."""
 		trial = self.team("T-1", suspended=1, log_payloads=1, cap_message="trial over")
 		teams = self.teams(
 			[self.team("T-2", tier="Growth"), trial],
 			limits=[self.tier_row(), self.tier_row(model_key="openai/gpt-6-luna", value=6)],
+			ips=[("T-1", "203.0.113.0/24"), ("T-1", "198.51.100.7/32")],
 		)
 		self.assertEqual(
 			teams,
@@ -500,6 +505,7 @@ class TestEffectiveTeams(unittest.TestCase):
 					"limited": True,
 					"log_payloads": True,
 					"cap_message": "trial over",
+					"allowed_ips": "198.51.100.7/32,203.0.113.0/24",
 					"limits": "requests:1m:20,total_tokens:1m:100000",
 					"key_limits": "",
 				},
@@ -508,6 +514,7 @@ class TestEffectiveTeams(unittest.TestCase):
 					"limited": False,
 					"log_payloads": False,
 					"cap_message": "",
+					"allowed_ips": "",
 					"limits": "requests:1m:60,requests:1m:6:openai/gpt-6-luna",
 					"key_limits": "",
 				},
