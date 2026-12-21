@@ -13,7 +13,7 @@ from grove.utils import utc_today
 NANO = 10**9
 MONTH_SPENT_BY = ("team", "api_key")
 
-UNITS = {"Mtok": 1_000_000, "request": 1}
+UNITS = {"Mtok": 1_000_000, "request": 1, "minute": 60}
 FIGURES_SECONDS = 30 * 60
 
 

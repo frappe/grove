@@ -331,11 +331,11 @@ class TestTheGatewaysChargeIsAudited(CreditsCase):
 		)
 		self.assertEqual(self.state(team), (D("0.5"), 0))
 
-	def test_truncation_up_to_eight_nano_a_request_is_not_a_discrepancy(self):
+	def test_truncation_up_to_nine_nano_a_request_is_not_a_discrepancy(self):
 		team, key = self.team(cap=5)
-		self.pull({key: self.hash(50_000, cost=500_000_000 - 16, requests=2)})
+		self.pull({key: self.hash(50_000, cost=500_000_000 - 18, requests=2)})
 		self.assertEqual(self.discrepancies(team), [])
-		self.pull({key: self.hash(50_000, cost=500_000_000 - 17, requests=2)})
+		self.pull({key: self.hash(50_000, cost=500_000_000 - 19, requests=2)})
 		self.assertEqual(len(self.discrepancies(team)), 1)
 
 

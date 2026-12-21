@@ -29,6 +29,7 @@ SETTINGS = SimpleNamespace(
 		"synthetic_session_ttl": TTL,
 		"usage_retention": "168h",
 		"upstream_keepalive_timeout": "",
+		"realtime_max_duration": "",
 	},
 )
 STORE = SimpleNamespace(redis_variables={"redis_addr": "10.0.61.9:6379", "redis_password": "pw"})

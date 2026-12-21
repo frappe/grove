@@ -12,6 +12,7 @@ from frappe.utils import cint, get_url
 
 # The SD token rides in a query string: URL-unreserved characters only.
 SD_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9._~-]{16,}$")
+GO_DURATION_PATTERN = re.compile(r"^(0|([0-9]{1,5}(\.[0-9]{1,3})?(ns|us|µs|ms|s|m|h))+)$")
 
 
 def verify_scrape_password(password: str, stored: str) -> bool:
@@ -43,6 +44,7 @@ class GroveSettings(Document):
 		pathway_repo: DF.Data | None
 		pause_usage_report: DF.Check
 		pod_geography: DF.Link | None
+		realtime_max_duration: DF.Data | None
 		report_resend_days: DF.Int
 		scrape_password: DF.Password | None
 		scrape_password_hash: DF.Data | None
@@ -61,6 +63,7 @@ class GroveSettings(Document):
 	def validate(self):
 		self.validate_sd_token()
 		self.validate_report_resend_days()
+		self.validate_realtime_max_duration()
 		self.set_scrape_password_hash()
 		if self.monitoring_extra_labels:
 			try:
@@ -84,6 +87,12 @@ class GroveSettings(Document):
 		self.report_resend_days = self.resend_days
 		if self.report_resend_days < 1:
 			frappe.throw(_("Resend Days must be at least 1: every report sends today again."))
+
+	def validate_realtime_max_duration(self):
+		raw = (self.realtime_max_duration or "").strip()
+		self.realtime_max_duration = raw
+		if raw and not GO_DURATION_PATTERN.fullmatch(raw):
+			frappe.throw(_("Realtime Max Duration must be a non-negative Go duration (e.g. 0, 30m, 1h)."))
 
 	@property
 	def resend_days(self):
@@ -137,12 +146,13 @@ class GroveSettings(Document):
 		"""Ansible vars for the gateway's config.json — the half that is re-read on a signal rather
 		than requiring a restart. Tuning only. Identity and secrets go to agent.env instead, and
 		nothing appears in both, so there is never a question of which won. `synthetic_session_ttl`
-		is stored as a bare "0" here, which Go reads as a zero duration. `usage_retention` and
-		`upstream_keepalive_timeout` blank keep the gateway's own default."""
+		is stored as a bare "0" here, which Go reads as a zero duration. `usage_retention`,
+		`upstream_keepalive_timeout` and `realtime_max_duration` blank keep the gateway's own default."""
 		return {
 			"synthetic_session_ttl": self.synthetic_session_ttl or "0",
 			"usage_retention": self.usage_retention or "",
 			"upstream_keepalive_timeout": self.upstream_keepalive_timeout or "",
+			"realtime_max_duration": self.realtime_max_duration or "",
 		}
 
 	@property

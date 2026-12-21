@@ -30,12 +30,12 @@
    "label": "Label"
   },
   {
-   "description": "What a rate is quoted per: USD per million tokens, or USD per request (a search, a call). Set on a root counter; a derived one takes its base's.",
+   "description": "What a rate is quoted per: USD per million tokens, per request (a search, a call), or per minute (audio_seconds). Set on a root counter; a derived one takes its base's.",
    "fieldname": "unit",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Unit",
-   "options": "\nMtok\nrequest"
+   "options": "\nMtok\nrequest\nminute"
   },
   {
    "description": "The counter this one is carved out of. The container's rate charges what its parts left of it. Root counters only.",

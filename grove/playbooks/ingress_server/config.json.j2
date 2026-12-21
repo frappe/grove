@@ -1,5 +1,5 @@
 {#
-  `maintenance`, `isolate_caches` and `upstream_keepalive_timeout` only while set: a binary older than the key refuses the whole file.
+  `maintenance`, `isolate_caches`, `upstream_keepalive_timeout` and `realtime_max_duration` only while set: a binary older than the key refuses the whole file.
   `middleware` and `transforms` stay absent: naming them freezes the order against a newer binary.
 #}
 {
@@ -16,6 +16,9 @@
 {% endif %}
 {% if upstream_keepalive_timeout | default('') %}
   "upstream_keepalive_timeout": {{ upstream_keepalive_timeout | to_json }},
+{% endif %}
+{% if realtime_max_duration | default('') %}
+  "realtime_max_duration": {{ realtime_max_duration | to_json }},
 {% endif %}
   "upstream_tls_verify": {{ (upstream_tls_verify | default(false)) | to_json }},
   "drain_timeout": {{ gateway_drain_timeout | default('630s') | to_json }},
