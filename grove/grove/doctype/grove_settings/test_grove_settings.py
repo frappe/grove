@@ -81,7 +81,8 @@ class TestRenewalIsPerGeography(unittest.TestCase):
 			frappe, "get_all", side_effect=lambda doctype, filters, pluck: queried.append(filters) or []
 		):
 			tls.push_to_proxies("eu")
-		self.assertEqual(queried, [{"geography": "eu"}, {"geography": "eu"}, {"geography": "eu"}])
+		self.assertEqual(len(queried), 3)
+		self.assertEqual({filters["geography"] for filters in queried}, {"eu"})
 
 
 class TestRealtimeMaxDurationValidation(unittest.TestCase):

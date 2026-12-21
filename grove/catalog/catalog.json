@@ -538,6 +538,10 @@
     {
      "counter": "audio_seconds",
      "rate": 0.003
+    },
+    {
+     "counter": "prompt_tokens",
+     "rate": 4.0
     }
    ],
    "upstream_model_id": "morph-transcribe"
@@ -556,6 +560,10 @@
     {
      "counter": "audio_seconds",
      "rate": 0.0033
+    },
+    {
+     "counter": "prompt_tokens",
+     "rate": 4.4
     }
    ],
    "upstream_model_id": "morph-transcribe-live"

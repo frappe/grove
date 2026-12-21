@@ -95,6 +95,12 @@ class TestPriceBook(unittest.TestCase):
 		priced = book(pricings={"p1": ("frappe/qwen3-asr", {"audio_seconds": "0.006"})})
 		self.assertEqual(priced.pricing_cost("p1", {"audio_seconds": 90, "request_count": 1}), D("0.009"))
 
+	def test_a_transcription_counted_in_tokens_is_charged_at_the_prompt_rate(self):
+		priced = book(pricings={"p1": ("morph/transcribe", {"audio_seconds": "0.003", "prompt_tokens": "4"})})
+		streamed = {"prompt_tokens": 421, "completion_tokens": 100, "request_count": 1}
+		self.assertEqual(priced.pricing_cost("p1", streamed), D("0.001684"))
+		self.assertEqual(priced.pricing_cost("p1", {"audio_seconds": 34, "request_count": 1}), D("0.0017"))
+
 	def test_amounts_charged_above_272k_are_priced_at_those_rates(self):
 		rates = {
 			"prompt_tokens": "2.5",
