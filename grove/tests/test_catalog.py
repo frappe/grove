@@ -283,6 +283,13 @@ class TestTheShippedFile(unittest.TestCase):
 				self.assertEqual([r["counter"] for r in model["rates"] if r["counter"] not in counters], [])
 				self.assertEqual([r for r in model["rates"] if r["rate"] < 0], [])
 
+	def test_a_model_sold_by_the_minute_rates_its_tokens_too(self):
+		"""A streamed transcription is reported in tokens, with no duration to charge."""
+		for model in self.catalog["models"]:
+			counters = {rate["counter"] for rate in model["rates"]}
+			if "audio_seconds" in counters:
+				self.assertIn("prompt_tokens", counters, seed.get_model_key(model))
+
 	def test_it_carries_no_secret_and_no_operator_state(self):
 		text = seed.CATALOG.read_text()
 		for key in ("api_key", "access_key_id", "published", "endpoint", "fleet_zone", "vpc_id"):

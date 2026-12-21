@@ -56,7 +56,10 @@ Usage is recorded whatever the price. A counter with no sell row bills 0, and no
 Every counter a model emits needs a row (vLLM emits `prompt_tokens`,
 `cached_tokens` with `--enable-prompt-tokens-details`, `completion_tokens`). A duration-shaped
 transcription or a realtime session (`101`) emits `audio_seconds` beside `request_count`, priced per
-minute when the model carries an `audio_seconds` rate.
+minute when the model carries an `audio_seconds` rate. A streamed transcription (`stream=true`) is
+reported in tokens with no duration, so a model sold by the minute carries a `prompt_tokens` rate
+too, at what the vendor charges a token of audio: one request is counted in seconds or in tokens,
+never both. A `text`, `srt` or `vtt` answer carries no usage at all and bills nothing.
 
 The counters are the `Usage Counter` table, shipped in the catalog (`catalog/catalog.json`,
 inserted when missing) and pushed to the gateways inside each pricing, so the two sides count
