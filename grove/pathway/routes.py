@@ -306,6 +306,7 @@ def vendor_endpoints(geography):
 				"credentials": credentials,
 				"key_selection": (provider.key_selection or "Round Robin").lower().replace(" ", "_"),
 				"headers": provider.headers,
+				"body": provider.body,
 				"denied_tools": denied.get(provider.provider_name, []),
 			}
 	return out
@@ -368,6 +369,7 @@ def add_vendor_routes(routes, models, vendors, upstream):
 					"kind": "provider",
 					"upstream_model": upstream.get(model.name, ""),
 					"headers": vendor["headers"],
+					"body": vendor["body"],
 					"dialect": dialect,
 					"denied_tools": vendor["denied_tools"],
 				}

@@ -60,6 +60,7 @@ PROVIDERS = {
 		"anthropic_base_url": "https://api.anthropic.com",
 		"keys": [("k-anthropic-1", "vendor-key")],
 		"headers": {"anthropic-beta": "beta-1"},
+		"body": [{"field": "inference_geo", "value": "us", "add_if_absent": True}],
 	},
 	"deepseek": {
 		"base_url": "https://api.deepseek.com",
@@ -120,7 +121,10 @@ def fake_key_row(row_id, secret, disabled=0):
 
 
 def fake_cached_doc(doctype, name):
-	provider = frappe._dict(PROVIDERS[name], provider_name=name, headers=PROVIDERS[name].get("headers", {}))
+	record = PROVIDERS[name]
+	provider = frappe._dict(
+		record, provider_name=name, headers=record.get("headers", {}), body=record.get("body", [])
+	)
 	keys = [fake_key_row(*pair) for pair in PROVIDERS[name]["keys"]]
 	provider.gateway_keys = [key for key in keys if not key.disabled]
 	return provider
@@ -161,6 +165,13 @@ class TestAVendorModelIsRoutable(unittest.TestCase):
 		self.assertEqual(row["headers"], {"anthropic-beta": "beta-1"})
 		[row] = table["deepseek/deepseek-chat"]
 		self.assertEqual(row["headers"], {})
+
+	def test_it_carries_the_records_extra_body_and_a_blank_list_when_none(self):
+		table = routes()
+		[row] = table["anthropic/claude-4-5"]
+		self.assertEqual(row["body"], [{"field": "inference_geo", "value": "us", "add_if_absent": True}])
+		[row] = table["deepseek/deepseek-chat"]
+		self.assertEqual(row["body"], [])
 
 	def test_it_carries_the_vendors_denied_tools_sorted_and_a_blank_list_when_none(self):
 		table = routes()

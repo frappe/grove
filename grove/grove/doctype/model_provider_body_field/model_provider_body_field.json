@@ -1,0 +1,54 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 14:00:00",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "field",
+  "value",
+  "add_if_absent"
+ ],
+ "fields": [
+  {
+   "columns": 3,
+   "description": "A top-level field of the request body (inference_geo). model and stream are the gateway's, and refused here.",
+   "fieldname": "field",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Field",
+   "reqd": 1
+  },
+  {
+   "columns": 5,
+   "description": "The field's value, as JSON: a string in double quotes (\"us\"), a number, true, an object. It replaces whatever the caller sent.",
+   "fieldname": "value",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Value",
+   "length": 1000,
+   "reqd": 1
+  },
+  {
+   "columns": 2,
+   "default": "1",
+   "description": "Ticked: also added to a request that does not carry the field. Unticked: only a request that carries it is rewritten.",
+   "fieldname": "add_if_absent",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Add If Absent"
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-22 14:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Grove",
+ "name": "Model Provider Body Field",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
