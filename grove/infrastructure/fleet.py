@@ -125,9 +125,24 @@ class NamedHost(Server):
 				raise
 			return None
 
+	@property
+	def has_new_address(self):
+		"""Whether this save moved a set-up box onto another address. Never an insert, and never a
+		box not yet set up: its first Setup writes its records."""
+		before = self.get_doc_before_save()
+		address = self.dns_fields[0]
+		return bool(
+			before
+			and self.status in ("Active", "Broken")
+			and self.get(address)
+			and self.get(address) != before.get(address)
+		)
+
 	def on_update(self):
 		if self.has_value_changed("status") and self.status == "Terminated":
 			self.remove_dns_records()
+		elif self.has_new_address:
+			self.sync_dns_records()
 
 	def on_trash(self):
 		self.remove_dns_records()

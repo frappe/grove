@@ -28,6 +28,14 @@ NAME_PREFIX = {
 	"Gateway Store": "store",
 }
 
+SERVER_DOCTYPES = (
+	"Gateway Server",
+	"Ingress Server",
+	"Inference Server",
+	"Monitoring Agent",
+	"Gateway Store",
+)
+
 
 class Machine(GeneratedName, AnsibleHost, Document):
 	# begin: auto-generated types
@@ -94,14 +102,16 @@ class Machine(GeneratedName, AnsibleHost, Document):
 				self.region = region
 
 	def on_update(self):
-		if self.has_value_changed("is_static_ip"):
-			self.sync_static_ip()
+		self.sync_servers()
 
-	def sync_static_ip(self):
-		"""The Machine owns the address, so the flag is set here and the servers only report."""
-		for doctype in ("Gateway Server", "Inference Server"):
-			for name in frappe.get_all(doctype, filters={"machine": self.name}, pluck="name"):
-				frappe.db.set_value(doctype, name, "is_static_ip", self.is_static_ip)
+	def sync_servers(self):
+		"""The servers on this box hold `fetch_from` copies of its addresses, and a fetch runs only
+		when the SERVER is saved, so each one is re-saved. A Terminated one keeps what it went with."""
+		for doctype in SERVER_DOCTYPES:
+			for name in frappe.get_all(
+				doctype, filters={"machine": self.name, "status": ("!=", "Terminated")}, pluck="name"
+			):
+				self.save_dependent(doctype, name)
 
 	@frappe.whitelist()
 	def scan_gpus(self):
@@ -256,6 +266,7 @@ class Machine(GeneratedName, AnsibleHost, Document):
 		)
 		if self.is_static_ip:
 			self.attach_static_ip()
+		self.sync_servers()
 		self.sync_instance_type(client)
 
 	@frappe.whitelist()
@@ -274,7 +285,7 @@ class Machine(GeneratedName, AnsibleHost, Document):
 			},
 			commit=True,
 		)
-		self.sync_static_ip()
+		self.sync_servers()
 
 	@frappe.whitelist()
 	def release_static_ip(self):
@@ -285,7 +296,6 @@ class Machine(GeneratedName, AnsibleHost, Document):
 			frappe.throw(f"{self.name} has no Elastic IP to release.")
 		self.cloud_client.release_static_ip(self.static_ip_allocation_id)
 		self.db_set({"static_ip_allocation_id": "", "is_static_ip": 0}, commit=True)
-		self.sync_static_ip()
 		self.sync()
 
 	@frappe.whitelist()
@@ -320,6 +330,7 @@ class Machine(GeneratedName, AnsibleHost, Document):
 			}
 		)
 		self.sync_dependent_servers()
+		self.sync_servers()
 		self.sync_instance_type(client)
 
 	def sync_dependent_servers(self):
@@ -328,32 +339,27 @@ class Machine(GeneratedName, AnsibleHost, Document):
 		if self.status not in ("Terminated", "Stopped", "Pending"):
 			return
 		dependent_status = "Terminated" if self.status == "Terminated" else "Broken"
-		for doctype in (
-			"Gateway Server",
-			"Ingress Server",
-			"Inference Server",
-			"Monitoring Agent",
-			"Gateway Store",
-		):
+		for doctype in SERVER_DOCTYPES:
 			for name in frappe.get_all(
 				doctype, filters={"machine": self.name, "status": "Active"}, pluck="name"
 			):
-				self.mark_dependent(doctype, name, dependent_status)
+				self.save_dependent(doctype, name, dependent_status)
 
-	def mark_dependent(self, doctype, name, status):
-		"""Write the status THROUGH the document, not with db.set_value: the consequences live in
-		on_update — a Terminated gateway gives up its DNS records and comes out of the inference
-		security groups. Guarded per document: save() runs validate, so one dependent failing for
-		an unrelated reason would otherwise abort the termination halfway."""
-		frappe.db.savepoint("mark_dependent")
+	def save_dependent(self, doctype, name, status=None):
+		"""Saved THROUGH the document, not with db.set_value: the save is what fetches this row's
+		addresses, and a status's consequences live in on_update — a Terminated gateway gives up
+		its DNS records and comes out of the inference security groups. Guarded per document:
+		save() runs validate, so one dependent failing for an unrelated reason would otherwise
+		abort the termination halfway."""
+		frappe.db.savepoint("save_dependent")
 		try:
 			doc = frappe.get_doc(doctype, name)
-			doc.status = status
+			doc.status = status or doc.status
 			doc.save(ignore_permissions=True)
 		except Exception:
-			frappe.db.rollback(save_point="mark_dependent")
+			frappe.db.rollback(save_point="save_dependent")
 			frappe.log_error(
-				title=f"Could not mark {doctype} {name} {status.lower()} after {self.name} went {self.status.lower()}"
+				title=f"Could not bring {doctype} {name} in step with Machine {self.name} ({self.status})"
 			)
 
 	def sync_instance_type(self, client):
@@ -413,6 +419,7 @@ class Machine(GeneratedName, AnsibleHost, Document):
 			},
 			commit=True,
 		)
+		self.sync_servers()
 
 	def set_instance_type(self, instance_type):
 		"""Stopped only, AWS refuses it on a running box."""

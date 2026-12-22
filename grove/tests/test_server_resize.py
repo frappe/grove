@@ -349,16 +349,8 @@ class TestSyncServer(unittest.TestCase):
 		self.assertEqual("Active", gw.status)
 		gw.save.assert_called_once()
 		gw.sync_dns_records.assert_called_once()
-		networks.assert_not_called()
-
-	def test_a_moved_public_ip_reaches_the_security_groups_now(self):
-		gw = gateway()
-
-		def save():
-			gw.public_ip = "203.0.113.99"
-
-		gw.save = save
-		self.refresh(gw).assert_called_once()
+		# Not only on a moved address: the Machine's start has put it on the server by now.
+		networks.assert_called_once()
 
 
 class TestRecover(unittest.TestCase):

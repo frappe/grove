@@ -34,6 +34,7 @@ def server(**fields):
 		status="Active",
 		hostname="inf-1.fleet.dev",
 		has_fleet_name=True,
+		has_new_address=False,
 		geography="in",
 	)
 	doc.__dict__.update(fields)
@@ -155,3 +156,11 @@ class TestDnsRecordFollowsTheFlag(unittest.TestCase):
 
 	def test_a_new_box_that_is_not_standalone_touches_no_dns(self):
 		self.assertEqual(self.on_update(server(), None, ["status"]), (False, False))
+
+	def test_a_moved_address_rewrites_a_standalone_box_s_record_only(self):
+		standalone = server(is_standalone=1)
+		self.assertEqual(self.on_update(server(is_standalone=1), standalone), (False, False))
+		self.assertEqual(
+			self.on_update(server(is_standalone=1, has_new_address=True), standalone), (True, False)
+		)
+		self.assertEqual(self.on_update(server(has_new_address=True), server()), (False, False))

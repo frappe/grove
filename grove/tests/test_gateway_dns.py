@@ -23,6 +23,7 @@ from grove.infrastructure.cloud_provider.dns import (
 	Route53Error,
 )
 from grove.infrastructure.doctype.gateway_server.gateway_server import GatewayServer
+from grove.infrastructure.fleet import NamedHost
 
 ZONE = "grove.example.com"
 GATEWAY_HOST = f"api.{ZONE}"
@@ -323,6 +324,39 @@ class TestTeardownOrder(unittest.TestCase):
 		fake.errors["change_resource_record_sets"] = Route53Error("not found", "InvalidChangeBatch")
 		self.remove(fake=fake)
 		self.assertEqual(["hc-1"], fake.deleted_health_checks)
+
+
+class TestDnsFollowsAMovedAddress(unittest.TestCase):
+	"""Its Machine re-saves a server when its address moves; the records follow on that save."""
+
+	def box(self, before="203.0.113.7", now="203.0.113.99", status="Active"):
+		doc = SimpleNamespace(status=status, public_ip=now, dns_fields=("public_ip",), calls=[])
+		doc.get = lambda field: getattr(doc, field)
+		previous = SimpleNamespace(get=lambda field: before)
+		doc.get_doc_before_save = lambda: None if before is None else previous
+		doc.has_value_changed = lambda field: False
+		doc.has_new_address = NamedHost.has_new_address.fget(doc)
+		doc.sync_dns_records = lambda: doc.calls.append("sync")
+		doc.remove_dns_records = lambda: doc.calls.append("remove")
+		NamedHost.on_update(doc)
+		return doc.calls
+
+	def test_a_moved_address_rewrites_the_records(self):
+		self.assertEqual(["sync"], self.box())
+		self.assertEqual(["sync"], self.box(before="", status="Broken"))
+
+	def test_the_same_address_writes_nothing(self):
+		self.assertEqual([], self.box(now="203.0.113.7"))
+
+	def test_a_blank_address_writes_nothing(self):
+		self.assertEqual([], self.box(now=""))
+
+	def test_an_insert_writes_nothing(self):
+		self.assertEqual([], self.box(before=None))
+
+	def test_a_box_not_set_up_waits_for_its_setup(self):
+		for status in ("Pending", "Installing", "Terminated"):
+			self.assertEqual([], self.box(status=status))
 
 
 class TestSyncingABox(unittest.TestCase):

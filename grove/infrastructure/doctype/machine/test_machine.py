@@ -692,7 +692,7 @@ class TestLaunchLockedFields(IntegrationTestCase):
 
 class TestWhatTheServersMirrorFromTheirMachine(unittest.TestCase):
 	"""Address and network are the Machine's. The server docs carry read-only copies, refreshed on
-	their own save, for the form and the list; code that acts on them reads the Machine live."""
+	their own save, which the Machine asks for whenever it is saved or its addresses move."""
 
 	SERVERS = ("gateway_server", "ingress_server", "monitoring_agent", "inference_server", "gateway_store")
 
@@ -778,6 +778,88 @@ class TestSyncDependentServers(IntegrationTestCase):
 		self.assertEqual(
 			frappe.db.get_value("Inference Server", self.inference_server.name, "status"), "Pending"
 		)
+
+
+class TestServersFollowTheirMachine(IntegrationTestCase):
+	"""A fetch runs only when the server is saved, so the Machine re-saves its servers."""
+
+	def setUp(self):
+		self.machine = frappe.get_doc(
+			{
+				"doctype": "Machine",
+				"name": "test-servers-follow",
+				"machine_type": "Inference",
+				"public_ip": "203.0.113.7",
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(self.machine.delete, ignore_permissions=True)
+		self.server = frappe.get_doc(
+			{
+				"doctype": "Inference Server",
+				"machine": self.machine.name,
+				"status": "Active",
+				"data_path": "/opt/vllm",
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(self.server.delete, ignore_permissions=True)
+
+	def mirrored(self, *fields):
+		return frappe.db.get_value("Inference Server", self.server.name, fields)
+
+	def test_a_saved_machine_reaches_its_server(self):
+		self.machine.update({"public_ip": "203.0.113.8", "private_ip": "10.0.0.8", "is_static_ip": 1})
+		self.machine.save(ignore_permissions=True)
+		self.assertEqual(
+			("203.0.113.8", "10.0.0.8", 1), self.mirrored("machine_ip", "private_ip", "is_static_ip")
+		)
+
+	def test_an_address_written_past_the_hooks_reaches_it_on_the_call(self):
+		"""Start, Sync and a launch write with db_set, which fires no on_update."""
+		self.machine.db_set("public_ip", "203.0.113.9")
+		self.machine.sync_servers()
+		self.assertEqual("203.0.113.9", self.mirrored("machine_ip"))
+
+	def test_an_attached_static_ip_reaches_a_gateway(self):
+		gateway = frappe.get_doc(
+			{
+				"doctype": "Gateway Server",
+				"name": "test-servers-follow-gateway",
+				"machine": self.machine.name,
+				"status": "Active",
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(gateway.delete, ignore_permissions=True)
+		self.machine.db_set("instance_id", "i-1")
+		address = {"public_ip": "198.51.100.4", "allocation_id": "eipalloc-1"}
+		client = SimpleNamespace(allocate_static_ip=lambda instance_id: address)
+		with patch.object(Machine, "cloud_client", client), patch.object(frappe.db, "commit"):
+			self.machine.attach_static_ip()
+		self.assertEqual(
+			("198.51.100.4", 1),
+			frappe.db.get_value("Gateway Server", gateway.name, ["public_ip", "is_static_ip"]),
+		)
+
+	def test_a_terminated_server_keeps_the_address_it_went_with(self):
+		frappe.db.set_value("Inference Server", self.server.name, "status", "Terminated")
+		self.machine.public_ip = ""
+		self.machine.save(ignore_permissions=True)
+		self.assertEqual("203.0.113.7", self.mirrored("machine_ip"))
+
+	def test_a_start_ends_on_the_servers(self):
+		calls = []
+		ready = {"public_ip": "203.0.113.9", "private_ip": "10.0.0.9", "status": "Active"}
+		machine = SimpleNamespace(
+			instance_id="i-1",
+			boot_timeout_sec=1,
+			cloud_client=SimpleNamespace(
+				start_instance=lambda instance_id: None,
+				poll_instance_ready=lambda instance_id, timeout_sec: ready,
+			),
+			db_set=lambda values, commit=False: calls.append(values),
+			sync_servers=lambda: calls.append("sync_servers"),
+		)
+		Machine.resume(machine)
+		self.assertEqual([ready, "sync_servers"], calls)
 
 
 class TestNetworkResolution(IntegrationTestCase):
@@ -1055,7 +1137,7 @@ class TestTerminatingABoxTakesItsServersWithIt(unittest.TestCase):
 				saved.append((self.doctype, self.name, self.status, ignore_permissions))
 
 		machine = SimpleNamespace(name="mc-1", status=status)
-		machine.mark_dependent = lambda dt, n, s: Machine.mark_dependent(machine, dt, n, s)
+		machine.save_dependent = lambda dt, n, s: Machine.save_dependent(machine, dt, n, s)
 
 		with (
 			patch("frappe.get_all", side_effect=lambda dt, **kw: dependents.get(dt, [])),
@@ -1112,4 +1194,4 @@ class TestTerminatingABoxTakesItsServersWithIt(unittest.TestCase):
 		self.assertEqual([("Gateway Server", "gw-good", "Terminated", True)], saved)
 		self.assertEqual(1, len(logged))
 		self.assertIn("Gateway Server gw-bad", logged[0])
-		self.assertEqual([{"save_point": "mark_dependent"}], rollbacks)
+		self.assertEqual([{"save_point": "save_dependent"}], rollbacks)
