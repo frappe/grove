@@ -913,11 +913,24 @@ def resolved(server_type, name):
 	return Target(server_type, name, "http://x", "t")
 
 
+class TestAUnitKnowsItsGeography(unittest.TestCase):
+	def asked(self, unit):
+		with unittest.mock.patch.object(frappe, "db", frappe._dict(get_value=lambda *args: args)):
+			return unit.geography
+
+	def test_a_store_s_unit_reads_the_store_and_a_lone_box_reads_itself(self):
+		gateway = resolved("Gateway Server", "gw1")
+		self.assertEqual(self.asked(Unit("store1", (gateway,))), ("Gateway Store", "store1", "geography"))
+		self.assertEqual(self.asked(Unit("store1", ())), ("Gateway Store", "store1", "geography"))
+		self.assertEqual(self.asked(Unit(None, (gateway,))), ("Gateway Server", "gw1", "geography"))
+
+
 class TestSyncProjection(unittest.TestCase):
 	"""The run: one snapshot built for all gateways, one per ingress, and a log doc only when
 	something was actually pushed — a fleet in sync leaves nothing behind."""
 
 	paused = ""
+	geographies: ClassVar[dict] = {}
 	SNAPSHOT: ClassVar[dict] = {"groups": {"records": [], "hash": "g1"}}
 	NOW = datetime(2026, 8, 16, 0, 1)
 
@@ -941,7 +954,9 @@ class TestSyncProjection(unittest.TestCase):
 		def set_value(doctype, name, field, value, update_modified=True):
 			self.stamps.append((doctype, name, field, value))
 
-		def get_value(_doctype, _name, field, *args, **kwargs):
+		def get_value(_doctype, name, field, *args, **kwargs):
+			if field == "geography":
+				return self.geographies.get(name, "in")
 			return None if field == "last_synced_at" else "store1"
 
 		with (
@@ -961,6 +976,9 @@ class TestSyncProjection(unittest.TestCase):
 			unittest.mock.patch.object(snapshot, "keys_section", return_value={"buckets": {}}),
 			unittest.mock.patch.object(snapshot, "gateway_snapshot", return_value=self.SNAPSHOT),
 			unittest.mock.patch.object(Target, "resolve", side_effect=resolved),
+			unittest.mock.patch.object(
+				run, "paused_geographies", side_effect=lambda field: {"in"} if field == self.paused else set()
+			),
 			unittest.mock.patch.object(projection, "push_target", side_effect=push_target),
 			unittest.mock.patch.object(projection, "pending_adjustments", return_value=owed or {}),
 			unittest.mock.patch.object(projection, "mark_corrected") as self.mark_corrected,
@@ -971,7 +989,6 @@ class TestSyncProjection(unittest.TestCase):
 					commit=lambda: None,
 					set_value=set_value,
 					get_value=get_value,
-					get_single_value=lambda _doctype, field: field == self.paused,
 				),
 			),
 			unittest.mock.patch.object(frappe.utils, "now_datetime", lambda: self.NOW),
@@ -1023,6 +1040,12 @@ class TestSyncProjection(unittest.TestCase):
 		name, doc, targets = self.run_projection({"gw1": self.row()})
 		self.assertIsNone(name)
 		self.assertEqual((targets, doc.results), ([], []))
+
+	def test_a_paused_geography_is_left_out_and_the_rest_are_pushed(self):
+		self.paused = "pause_projection"
+		self.geographies = {"gw2": "eu"}
+		_name, _doc, targets = self.run_projection({"gw2": self.row()})
+		self.assertEqual(targets, [("Gateway Server", "gw2")])
 
 	def test_pausing_the_usage_pull_leaves_the_push_running(self):
 		self.paused = "pause_usage_pull"
@@ -1142,12 +1165,9 @@ class TestSyncProjection(unittest.TestCase):
 				side_effect=lambda target, *_: seen.append((target.server_type, target.name)) or None,
 			),
 			unittest.mock.patch.object(projection, "pending_adjustments", return_value={}),
+			unittest.mock.patch.object(run, "paused_geographies", return_value=set()),
 			unittest.mock.patch.object(
-				frappe,
-				"db",
-				frappe._dict(
-					commit=lambda: None, set_value=lambda *a, **k: None, get_single_value=lambda *a: 0
-				),
+				frappe, "db", frappe._dict(commit=lambda: None, set_value=lambda *a, **k: None)
 			),
 			unittest.mock.patch.object(frappe.utils, "now_datetime", lambda: datetime(2026, 8, 16, 0, 1)),
 		):

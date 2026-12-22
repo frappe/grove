@@ -35,6 +35,8 @@ class Geography(Document):
 		fleet_zone: DF.Data
 		is_default: DF.Check
 		label: DF.Data | None
+		pause_projection: DF.Check
+		pause_usage_pull: DF.Check
 	# end: auto-generated types
 
 	@property

@@ -346,7 +346,6 @@ def keys(filters: dict | str | None = None) -> list[dict]:
 @frappe.whitelist()
 def gateways() -> dict:
 	operator()
-	settings = frappe.get_cached_doc("Grove Settings")
 	pushes, pulls = rows_by_server("Projection"), rows_by_server("Usage")
 	boxes = frappe.get_list(
 		"Gateway Server",
@@ -367,8 +366,8 @@ def gateways() -> dict:
 	return {
 		"gateways": boxes,
 		"paused": {
-			"projection": bool(settings.pause_projection),
-			"usage_pull": bool(settings.pause_usage_pull),
+			"projection": frappe.get_list("Geography", filters={"pause_projection": 1}, pluck="name"),
+			"usage_pull": frappe.get_list("Geography", filters={"pause_usage_pull": 1}, pluck="name"),
 		},
 	}
 

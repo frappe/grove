@@ -595,16 +595,21 @@ class TestMaintenanceIsHeldInConfigJson(unittest.TestCase):
 		with (
 			patch("frappe.enqueue_doc"),
 			patch("frappe.msgprint"),
-			patch.object(frappe.db, "set_single_value") as set_single_value,
+			patch.object(frappe.db, "set_value") as set_value,
 		):
 			GatewayServer.set_maintenance(doc, 1)
-			set_single_value.assert_not_called()
+			set_value.assert_not_called()
 			GatewayServer.set_maintenance(doc, 1, pause_projection=1)
 			GatewayServer.set_maintenance(doc, 0, pause_projection=0)
 		self.assertEqual(
-			[call.args for call in set_single_value.call_args_list],
-			[("Grove Settings", "pause_projection", 1), ("Grove Settings", "pause_projection", 0)],
+			[call.args for call in set_value.call_args_list],
+			[("Geography", "eu", "pause_projection", 1), ("Geography", "eu", "pause_projection", 0)],
 		)
+
+	def test_a_box_in_no_geography_has_no_projection_to_pause(self):
+		doc = fake_gateway(geography=None, get_in_flight=Mock(return_value={}), db_set=Mock())
+		with self.assertRaises(frappe.ValidationError):
+			GatewayServer.set_maintenance(doc, 1, pause_projection=1)
 
 
 class TestSetupCapsMemoryAtTheDocsLimit(unittest.TestCase):

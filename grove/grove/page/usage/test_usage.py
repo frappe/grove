@@ -209,6 +209,12 @@ class TestUsagePage(IntegrationTestCase):
 		self.assertIsNone(box["push"])
 		self.assertIn("projection", answer["paused"])
 
+	def test_gateways_name_the_geographies_that_pause(self):
+		frappe.db.set_value("Geography", self.geography, "pause_usage_pull", 1)
+		paused = usage.gateways()["paused"]
+		self.assertIn(self.geography, paused["usage_pull"])
+		self.assertNotIn(self.geography, paused["projection"])
+
 	def test_key_stats_sum_the_window(self):
 		answer = usage.key_stats({"period": "Today", "provider": VENDOR})
 		[row] = answer["rows"]

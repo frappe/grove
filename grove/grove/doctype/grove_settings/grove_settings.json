@@ -15,8 +15,6 @@
   "dns_provider",
   "acme_email",
   "default_tier",
-  "pause_projection",
-  "pause_usage_pull",
   "weights_bucket_tab",
   "section_weights_bucket",
   "weights_bucket",
@@ -187,20 +185,6 @@
    "label": "Pod"
   },
   {
-   "default": "0",
-   "description": "Stops the every-minute push of keys, routes and spend adjustments to every box. The Sync buttons still push.",
-   "fieldname": "pause_projection",
-   "fieldtype": "Check",
-   "label": "Pause Projection"
-  },
-  {
-   "default": "0",
-   "description": "Stops the hourly usage pull and the 6-hourly key stats read. The Pull buttons still run. Usage waits on the gateways until it is pulled, so none is lost; billing lags.",
-   "fieldname": "pause_usage_pull",
-   "fieldtype": "Check",
-   "label": "Pause Usage Pull"
-  },
-  {
    "description": "What a team with no tier runs under, and what a tier Central names before Grove has one is cloned from. Blank: 20 requests and 100 000 tokens a minute, no key limit, spend limit 0.",
    "fieldname": "default_tier",
    "fieldtype": "Link",
@@ -282,7 +266,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 16:45:38.933646",
+ "modified": "2026-12-23 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Grove Settings",

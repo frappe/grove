@@ -573,13 +573,15 @@ class TestAStoreIsPulledThroughOneWriter(unittest.TestCase):
 			),
 			unittest.mock.patch.object(run, "finalize") as finalize,
 			unittest.mock.patch.object(
+				run, "paused_geographies", side_effect=lambda field: {"in"} if field == self.paused else set()
+			),
+			unittest.mock.patch.object(
 				frappe,
 				"db",
 				frappe._dict(
 					commit=lambda: None,
 					rollback=lambda: None,
-					get_value=lambda *a, **k: "store9",
-					get_single_value=lambda _doctype, field: field == self.paused,
+					get_value=lambda _doctype, _name, field: "in" if field == "geography" else "store9",
 				),
 			),
 		):
@@ -615,7 +617,7 @@ class TestAStoreIsPulledThroughOneWriter(unittest.TestCase):
 			unittest.mock.patch.object(
 				frappe,
 				"db",
-				frappe._dict(commit=lambda: None, rollback=lambda: None, get_single_value=lambda *_: False),
+				frappe._dict(commit=lambda: None, rollback=lambda: None),
 			),
 		):
 			usage.pull_all(trigger="Manual", team="T-1")
@@ -718,21 +720,25 @@ class TestFetchUsage(unittest.TestCase):
 
 class TestACapCheckReadsEachKeysOwnCounter(unittest.TestCase):
 	"""`peek_team` reads what the boxes count as this month's spend of a team's keys, off each key's
-	own counter, and refuses rather than answer stale: pushes paused, a store it could not read.
-	No lock and no run doc: it reads beside a pull. Pure."""
+	own counter, and refuses rather than answer stale: pushes paused where a key lives, a store it
+	could not read. No lock and no run doc: it reads beside a pull. Pure."""
 
-	def peek(self, answers=(), paused=False):
-		"""`answers`: what each store's writers said in turn, as (outcome, rows)."""
-		keys = [frappe._dict(name="k1", key_hash="h1"), frappe._dict(name="k2", key_hash="h2")]
+	def peek(self, answers=(), paused=(), geography="in"):
+		"""`answers`: what each store's writers said in turn, as (outcome, rows). `paused`: the
+		Geographies that pause their pushes."""
+		keys = [
+			frappe._dict(name="k1", key_hash="h1", geography=geography),
+			frappe._dict(name="k2", key_hash="h2", geography=geography),
+		]
 		units = [f"store{i}" for i in range(len(answers))]
-		db = frappe._dict(get_single_value=lambda _doctype, field: paused and field == "pause_projection")
 		with (
 			unittest.mock.patch.object(usage, "get_team_keys_and_units", return_value=(keys, units)) as held,
 			unittest.mock.patch.object(usage, "in_turn", side_effect=list(answers)),
-			unittest.mock.patch.object(frappe, "db", db),
+			unittest.mock.patch.object(usage, "paused_geographies", return_value=set(paused)) as asked,
 		):
 			result = usage.peek_team("T-1")
 		held.assert_called_once_with("T-1")
+		asked.assert_called_once_with("pause_projection")
 		return result
 
 	def test_what_the_boxes_count_comes_back_in_dollars_per_key(self):
@@ -742,9 +748,15 @@ class TestACapCheckReadsEachKeysOwnCounter(unittest.TestCase):
 
 	def test_it_refuses_rather_than_answer_stale(self):
 		down = {"success": 0, "error": "down", "spent": {}}
-		for case in ({"paused": True}, {"answers": [(False, [down])]}):
+		for case in ({"paused": {"in"}}, {"answers": [(False, [down])]}):
 			with self.subTest(**case), self.assertRaises(frappe.ValidationError):
 				self.peek(**case)
+
+	def test_only_a_pause_where_a_key_lives_refuses(self):
+		"""A key pinned nowhere is held by every store, so any pause refuses it."""
+		self.assertEqual(self.peek(paused={"eu"}), {})
+		with self.assertRaises(frappe.ValidationError):
+			self.peek(paused={"eu"}, geography=None)
 
 	def test_a_store_answers_through_whichever_writer_got_through(self):
 		"""Answers come back by key name, summed over the stores that hold the key; a key no store
@@ -757,11 +769,10 @@ class TestACapCheckReadsEachKeysOwnCounter(unittest.TestCase):
 		)
 
 	def test_it_takes_no_lock_and_logs_no_run(self):
-		db = frappe._dict(get_single_value=lambda *_args: False)
 		with (
 			unittest.mock.patch.object(usage, "get_team_keys_and_units", return_value=([], [])),
 			unittest.mock.patch.object(run, "new_run", side_effect=AssertionError("a run doc was built")),
-			unittest.mock.patch.object(frappe, "db", db),
+			unittest.mock.patch.object(usage, "paused_geographies", return_value=set()),
 		):
 			self.assertEqual(usage.peek_team("T-1"), {})
 
