@@ -23,7 +23,7 @@ MODELS = [
 		model_id="claude-4-5",
 		upstream_model_id="claude-sonnet-4-5-20250929",
 	),
-	model_row("anthropic/claude-haiku", "anthropic", model_id="claude-haiku"),
+	model_row("anthropic/claude-haiku", "anthropic", model_id="claude-haiku", on_client_disconnect="Cancel"),
 	model_row(
 		"frappe/nemo-asr",
 		model_id="nemo-asr",
@@ -61,6 +61,7 @@ PROVIDERS = {
 		"keys": [("k-anthropic-1", "vendor-key")],
 		"headers": {"anthropic-beta": "beta-1"},
 		"body": [{"field": "inference_geo", "value": "us", "add_if_absent": True}],
+		"on_client_disconnect": "Complete",
 	},
 	"deepseek": {
 		"base_url": "https://api.deepseek.com",
@@ -172,6 +173,15 @@ class TestAVendorModelIsRoutable(unittest.TestCase):
 		self.assertEqual(row["body"], [{"field": "inference_geo", "value": "us", "add_if_absent": True}])
 		[row] = table["deepseek/deepseek-chat"]
 		self.assertEqual(row["body"], [])
+
+	def test_what_it_does_when_the_client_leaves_is_the_models_say_then_the_records(self):
+		table = routes()
+		[row] = table["anthropic/claude-4-5"]
+		self.assertEqual(row["on_client_disconnect"], "complete")
+		[row] = table["anthropic/claude-haiku"]
+		self.assertEqual(row["on_client_disconnect"], "cancel")
+		[row] = table["deepseek/deepseek-chat"]
+		self.assertEqual(row["on_client_disconnect"], "cancel")
 
 	def test_it_carries_the_vendors_denied_tools_sorted_and_a_blank_list_when_none(self):
 		table = routes()

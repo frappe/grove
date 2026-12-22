@@ -225,6 +225,7 @@ def models_in(geography):
 				"model_id",
 				"model_id.display_name as display_name",
 				"upstream_model_id",
+				"on_client_disconnect",
 				"fallback_reasoning_effort",
 				"published",
 				"provider",
@@ -307,6 +308,7 @@ def vendor_endpoints(geography):
 				"key_selection": (provider.key_selection or "Round Robin").lower().replace(" ", "_"),
 				"headers": provider.headers,
 				"body": provider.body,
+				"on_client_disconnect": provider.on_client_disconnect,
 				"denied_tools": denied.get(provider.provider_name, []),
 			}
 	return out
@@ -370,6 +372,10 @@ def add_vendor_routes(routes, models, vendors, upstream):
 					"upstream_model": upstream.get(model.name, ""),
 					"headers": vendor["headers"],
 					"body": vendor["body"],
+					# The model's own say first, then its record's.
+					"on_client_disconnect": (
+						model.on_client_disconnect or vendor["on_client_disconnect"] or "Cancel"
+					).lower(),
 					"dialect": dialect,
 					"denied_tools": vendor["denied_tools"],
 				}

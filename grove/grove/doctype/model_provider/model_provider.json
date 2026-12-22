@@ -15,6 +15,7 @@
   "anthropic_base_url",
   "extra_headers",
   "extra_body",
+  "on_client_disconnect",
   "section_keys",
   "key_selection"
  ],
@@ -98,6 +99,15 @@
    "options": "Model Provider Body Field"
   },
   {
+   "default": "Cancel",
+   "depends_on": "eval:doc.base_url || doc.anthropic_base_url",
+   "description": "What the gateway does with a request whose client has left. Cancel lets the vendor's call go at once and bills what it had reported by then: on a stream, the prompt and almost none of the output. Complete lets the call run to its end with nobody reading it and bills the vendor's own final figure, so the customer pays for the answer they left. A Model may say otherwise for itself. A realtime session is billed by the second and always ends with its client.",
+   "fieldname": "on_client_disconnect",
+   "fieldtype": "Select",
+   "label": "On Client Disconnect",
+   "options": "Cancel\nComplete"
+  },
+  {
    "fieldname": "column_break_cred",
    "fieldtype": "Column Break"
   },
@@ -123,7 +133,7 @@
    "link_fieldname": "model_provider"
   }
  ],
- "modified": "2026-12-22 14:00:00.000000",
+ "modified": "2026-12-22 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Model Provider",

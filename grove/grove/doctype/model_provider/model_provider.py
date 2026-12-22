@@ -48,6 +48,7 @@ class ModelProvider(Document):
 		extra_headers: DF.Table[ModelProviderHeader]
 		geography: DF.Link | None
 		is_self_hosted: DF.Check
+		on_client_disconnect: DF.Literal["Cancel", "Complete"]
 		key_selection: DF.Literal["Round Robin"]
 		provider_name: DF.Literal["anthropic", "baseten", "deepseek", "frappe", "morph", "openai"]
 		zero_data_retention: DF.Check

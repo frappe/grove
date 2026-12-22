@@ -44,6 +44,7 @@ class Model(Document):
 		input_modalities: DF.TableMultiSelect[ModelModalityRow]
 		model_id: DF.Link
 		model_key: DF.Data | None
+		on_client_disconnect: DF.Literal["", "Cancel", "Complete"]
 		output_modalities: DF.TableMultiSelect[ModelModalityRow]
 		provider: DF.Link | None
 		provider_is_self_hosted: DF.Check
