@@ -12,8 +12,9 @@
         update_cache: true
         cache_valid_time: 3600
 
+    # By device number: findmnt answers /dev/root on a guest booted without an initramfs (Atlas).
     - name: Find the root partition
-      ansible.builtin.command: findmnt -no SOURCE /
+      ansible.builtin.shell: echo /dev/$(basename "$(readlink -f /sys/dev/block/$(mountpoint -d /))")
       register: root_partition
       changed_when: false
 
@@ -22,12 +23,14 @@
       register: root_disk
       changed_when: false
 
-    # growpart exits 1 with NOCHANGE when the partition already fills the disk.
+    # growpart exits 1 with NOCHANGE when the partition already fills the disk. Skipped when the
+    # root is a whole disk with no partition table (Atlas): the filesystem is all there is to grow.
     - name: Grow the root partition
       ansible.builtin.command: >-
         growpart /dev/{{ root_disk.stdout | trim }}
         {{ root_partition.stdout | trim | regex_replace('^.*?([0-9]+)$', '\1') }}
       register: growpart
+      when: root_disk.stdout | trim | length > 0
       changed_when: "'NOCHANGE' not in growpart.stdout"
       failed_when: growpart.rc != 0 and 'NOCHANGE' not in growpart.stdout
 

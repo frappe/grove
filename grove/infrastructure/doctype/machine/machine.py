@@ -11,7 +11,8 @@ from frappe.model.document import Document
 
 from grove import failure
 from grove.infrastructure.ansible import AnsibleHost, task_result
-from grove.infrastructure.cloud_provider.base import CloudClientError
+from grove.infrastructure.cloud_provider.base import InstanceNotFound
+from grove.infrastructure.doctype.network.network import INFERENCE_BASE_INGRESS_RULES, PROXY_INGRESS_RULES
 from grove.infrastructure.doctype.ssh_key.ssh_key import injected_public_keys
 from grove.naming import GeneratedName, next_machine_name
 from grove.utils import vram_gb_from_mib
@@ -187,6 +188,14 @@ class Machine(GeneratedName, AnsibleHost, Document):
 		return network.inference_security_group_id_list
 
 	@property
+	def ingress_rules(self):
+		"""What the internet may reach on this box, for a provider that firewalls each instance:
+		the rules the Network's security groups open on AWS."""
+		if self.machine_type in ("Gateway", "Ingress"):
+			return PROXY_INGRESS_RULES
+		return INFERENCE_BASE_INGRESS_RULES
+
+	@property
 	def boot_timeout_sec(self):
 		"""A bare metal instance POSTs real firmware before anything listens, on a launch and on
 		every start after one."""
@@ -239,6 +248,7 @@ class Machine(GeneratedName, AnsibleHost, Document):
 				root_volume_gb=self.root_volume_gb,
 				ssh_public_keys=injected_public_keys(),
 				termination_protection=self.termination_protection,
+				ingress_rules=self.ingress_rules,
 			)
 		except Exception:
 			self.db_set("status", "Draft", commit=True)
@@ -302,11 +312,9 @@ class Machine(GeneratedName, AnsibleHost, Document):
 		client = self.cloud_client
 		try:
 			instance = client.get_instance(self.instance_id)
-		except CloudClientError as e:
-			if e.code != "InvalidInstanceID.NotFound":
-				raise
+		except InstanceNotFound:
 			self.mark_terminated()
-			frappe.msgprint(f"{self.name} no longer exists on AWS — marked Terminated.")
+			frappe.msgprint(f"{self.name} no longer exists at its provider — marked Terminated.")
 			return
 		self.db_set(
 			{

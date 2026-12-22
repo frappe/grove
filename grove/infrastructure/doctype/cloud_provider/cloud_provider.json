@@ -11,6 +11,9 @@
   "resource_type",
   "section_aws",
   "access_key_id",
+  "section_atlas",
+  "atlas_url",
+  "atlas_tenant_id",
   "section_gpu_types",
   "gpu_types",
   "gpu_types_updated",
@@ -22,7 +25,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Provider",
-   "options": "runpod\naws",
+   "options": "runpod\naws\natlas",
    "reqd": 1
   },
   {
@@ -35,6 +38,7 @@
    "read_only": 1
   },
   {
+   "description": "RunPod's API key, AWS's secret access key, or Atlas's bearer token.",
    "fieldname": "api_key",
    "fieldtype": "Password",
    "label": "API Key",
@@ -50,6 +54,24 @@
    "fieldname": "access_key_id",
    "fieldtype": "Data",
    "label": "Access Key ID"
+  },
+  {
+   "depends_on": "eval:doc.provider_type=='atlas'",
+   "fieldname": "section_atlas",
+   "fieldtype": "Section Break",
+   "label": "Atlas"
+  },
+  {
+   "description": "The Atlas site of one region, e.g. https://atlas.example.com. A site is one region, so each region is its own Cloud Provider.",
+   "fieldname": "atlas_url",
+   "fieldtype": "Data",
+   "label": "URL"
+  },
+  {
+   "description": "The tenant the token was issued for, sent as X-Tenant-ID.",
+   "fieldname": "atlas_tenant_id",
+   "fieldtype": "Int",
+   "label": "Tenant ID"
   },
   {
    "collapsible": 1,
@@ -83,7 +105,7 @@
   }
  ],
  "links": [],
- "modified": "2026-09-16 18:25:01.668785",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Cloud Provider",

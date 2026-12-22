@@ -11,6 +11,7 @@ from frappe.model.document import Document
 from grove import failure
 from grove.infrastructure.ansible import task_result
 from grove.infrastructure.fleet import NamedHost
+from grove.infrastructure.net import host_port
 
 REDIS_PORT = 6379
 RDB_MAGIC = b"REDIS"
@@ -80,7 +81,7 @@ class GatewayStore(NamedHost, Document):
 	def redis_variables(self):
 		"""What a gateway on this store is given. Carries the password, so resolve it inside a job."""
 		return {
-			"redis_addr": f"{self.listen_ip}:{REDIS_PORT}",
+			"redis_addr": host_port(self.listen_ip, REDIS_PORT),
 			"redis_password": self.get_password("redis_password"),
 		}
 

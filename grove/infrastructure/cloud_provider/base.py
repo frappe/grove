@@ -15,6 +15,10 @@ class CloudClientError(Exception):
 		self.code = code
 
 
+class InstanceNotFound(CloudClientError):
+	"""The provider no longer has the instance."""
+
+
 class CloudClient(ABC):
 	"""One cloud account in one region."""
 
@@ -29,9 +33,12 @@ class CloudClient(ABC):
 		root_volume_gb,
 		ssh_public_keys="",
 		termination_protection=False,
+		ingress_rules=(),
 	):
 		"""Launch one instance, tagged with the Machine's name and authorised for the given SSH
-		public keys however this provider injects them. See get_instance for the shape."""
+		public keys however this provider injects them. `ingress_rules` are for a provider that
+		firewalls each instance; one with security groups ignores them. See get_instance for the
+		shape."""
 
 	@abstractmethod
 	def get_instance(self, instance_id):
