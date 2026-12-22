@@ -334,7 +334,7 @@
     },
     {
      "counter": "cached_tokens",
-     "rate": 0.2
+     "rate": 0.1
     },
     {
      "counter": "cache_write_tokens",
