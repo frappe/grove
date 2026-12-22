@@ -9,10 +9,10 @@
   "provider",
   "geography",
   "model_id",
+  "upstream_model_id",
   "column_break_bhjw",
   "published",
   "provider_is_self_hosted",
-  "upstream_model_id",
   "on_client_disconnect",
   "input_modalities",
   "output_modalities",
@@ -268,7 +268,7 @@
    "link_fieldname": "model"
   }
  ],
- "modified": "2026-12-22 16:00:00.000000",
+ "modified": "2026-12-22 16:42:15.979654",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Model",
