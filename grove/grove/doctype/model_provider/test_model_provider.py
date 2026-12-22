@@ -150,6 +150,40 @@ class TestExtraHeaders(IntegrationTestCase):
 			self.assertIn("gateway's to set", str(caught.exception))
 
 
+class TestExtraBody(IntegrationTestCase):
+	"""One name per test, as for the headers."""
+
+	def bodied(self, name, *rows):
+		extra_body = [{"field": field, "value": value, "add_if_absent": add} for field, value, add in rows]
+		return provider(name, base_url="https://api.probe.test", extra_body=extra_body)
+
+	def test_the_rows_are_read_as_the_list_the_gateway_gets(self):
+		doc = self.bodied("_T-probe-bodied", ("inference_geo", '"us"', 1), ("store", "false", 0)).insert()
+		self.assertEqual(
+			[
+				{"field": "inference_geo", "value": "us", "add_if_absent": True},
+				{"field": "store", "value": False, "add_if_absent": False},
+			],
+			doc.body,
+		)
+		self.assertEqual([], provider("_T-probe-bodiless", base_url="https://api.probe.test").body)
+
+	def test_a_value_that_is_not_json_or_a_field_listed_twice_is_refused(self):
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.bodied("_T-probe-misbodied", ("inference_geo", "us", 1)).insert()
+		self.assertIn("JSON value", str(caught.exception))
+		twice = (("inference_geo", '"us"', 1), ("inference_geo", '"global"', 1))
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.bodied("_T-probe-twice-bodied", *twice).insert()
+		self.assertIn("listed twice", str(caught.exception))
+
+	def test_the_model_and_the_stream_are_the_gateways(self):
+		for field in ("model", "stream"):
+			with self.subTest(field), self.assertRaises(frappe.ValidationError) as caught:
+				self.bodied("_T-probe-modelled", (field, "true", 1)).insert()
+			self.assertIn("gateway's to set", str(caught.exception))
+
+
 class TestOneNameAcrossGeographies(IntegrationTestCase):
 	"""A vendor is one record per geography under one name, so the model id is the same everywhere."""
 

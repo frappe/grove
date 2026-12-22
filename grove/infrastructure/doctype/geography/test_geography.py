@@ -173,6 +173,7 @@ class TestWhoCarriesAGeography(unittest.TestCase):
 					"validate_self_hosted": lambda: None,
 					"validate_siblings": lambda: None,
 					"validate_extra_headers": lambda: None,
+					"validate_extra_body": lambda: None,
 					**fields,
 				}
 			)

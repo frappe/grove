@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
+import json
 import re
 
 import frappe
@@ -14,6 +15,7 @@ ANTHROPIC_VERSION = "2023-06-01"
 # An RFC 7230 token: what may name a header.
 HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 CREDENTIAL_HEADERS = ("authorization", "x-api-key")
+GATEWAY_BODY_FIELDS = ("model", "stream")
 BILLING_USES = ("Billing", "API Calls and Billing")
 
 
@@ -34,14 +36,19 @@ class ModelProvider(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		from grove.grove.doctype.model_provider_body_field.model_provider_body_field import (
+			ModelProviderBodyField,
+		)
 		from grove.grove.doctype.model_provider_header.model_provider_header import ModelProviderHeader
 
 		anthropic_base_url: DF.Data | None
 		base_url: DF.Data | None
 		display_name: DF.Data | None
+		extra_body: DF.Table[ModelProviderBodyField]
 		extra_headers: DF.Table[ModelProviderHeader]
 		geography: DF.Link | None
 		is_self_hosted: DF.Check
+		on_client_disconnect: DF.Literal["Cancel", "Complete"]
 		key_selection: DF.Literal["Round Robin"]
 		provider_name: DF.Literal["anthropic", "baseten", "deepseek", "frappe", "morph", "openai"]
 		zero_data_retention: DF.Check
@@ -58,6 +65,7 @@ class ModelProvider(Document):
 			self.validate_self_hosted()
 		self.validate_siblings()
 		self.validate_extra_headers()
+		self.validate_extra_body()
 
 	def validate_self_hosted(self):
 		"""One provider is ours, and it dials nothing — a URL is what makes a vendor. It keeps
@@ -105,6 +113,30 @@ class ModelProvider(Document):
 	def headers(self):
 		"""Extra Headers as the gateway reads them: {name: value}, {} when there are none."""
 		return {row.header: row.value for row in self.extra_headers}
+
+	def validate_extra_body(self):
+		"""`model` and `stream` are the gateway's: it maps the one and reads the other before the
+		vendor does."""
+		names = [row.field for row in self.extra_body]
+		for row in self.extra_body:
+			if row.field in GATEWAY_BODY_FIELDS:
+				frappe.throw(f"Extra Body: {row.field} is the gateway's to set.")
+			if names.count(row.field) > 1:
+				frappe.throw(f"Extra Body: {row.field} is listed twice.")
+			try:
+				json.loads(row.value)
+			except ValueError:
+				frappe.throw(
+					f'Extra Body: {row.field} needs a JSON value; a string goes in double quotes ("us").'
+				)
+
+	@property
+	def body(self):
+		"""Extra Body as the gateway reads it, in the rows' order; [] when there are none."""
+		return [
+			{"field": row.field, "value": json.loads(row.value), "add_if_absent": bool(row.add_if_absent)}
+			for row in self.extra_body
+		]
 
 	@property
 	def enabled_keys(self):

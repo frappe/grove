@@ -13,6 +13,7 @@
   "published",
   "provider_is_self_hosted",
   "upstream_model_id",
+  "on_client_disconnect",
   "input_modalities",
   "output_modalities",
   "supported_reasoning_efforts",
@@ -81,6 +82,14 @@
    "fieldname": "upstream_model_id",
    "fieldtype": "Data",
    "label": "Upstream Model ID"
+  },
+  {
+   "depends_on": "eval:!doc.provider_is_self_hosted",
+   "description": "What the gateway does with a request to this model whose client has left: Cancel or Complete, as on its Model Provider. Blank follows the provider's.",
+   "fieldname": "on_client_disconnect",
+   "fieldtype": "Select",
+   "label": "On Client Disconnect",
+   "options": "\nCancel\nComplete"
   },
   {
    "description": "What a request to this model may carry. Blank is text. Shown to callers in the model list; the gateway carries it and does not judge a request by it.",
@@ -259,7 +268,7 @@
    "link_fieldname": "model"
   }
  ],
- "modified": "2026-12-08 18:00:00.000000",
+ "modified": "2026-12-22 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Model",

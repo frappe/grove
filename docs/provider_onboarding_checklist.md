@@ -102,7 +102,8 @@ match), on each shape, plain and streamed. Keep every raw `usage`.
 - [ ] A stream the client left, per model and per shape: what the vendor bills, and what we
       meter. Leave after N frames, then read the vendor's bill for that one request: its total
       before and after, on a model nothing else is using. pathway meters the last usage line
-      that arrived whole. It does not read on after the client, and it does not estimate. Seen:
+      that arrived whole. It reads on after the client only where On Client Disconnect says
+      Complete, on the Model or else its Model Provider, and it never estimates. Seen:
       OpenAI bills nothing (2026-09-30). Morph bills an estimate off the prompt's length when
       it had sent no usage, 13,107 for about 2,850; with usage on every chunk it bills the real
       prompt and the output up to a few tokens past the cut (2026-12-02). Run it with and
