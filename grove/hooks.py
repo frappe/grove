@@ -35,6 +35,7 @@ scheduler_events = {
 		],
 		"*/5 * * * *": [
 			"grove.infrastructure.doctype.gateway_store.gateway_store.backup_all",
+			"grove.infrastructure.doctype.gateway_store.gateway_store.check_replicas",
 			"grove.infrastructure.cloud_provider.reconcile.sync_all",
 		],
 	},

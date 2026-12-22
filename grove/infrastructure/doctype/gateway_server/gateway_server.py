@@ -84,7 +84,7 @@ class GatewayServer(PathwayHost, Document):
 		network = frappe.db.get_value("Machine", self.machine, "network")
 		if not network:
 			frappe.throw(f"Machine {self.machine} is in no Network — a gateway runs on its Network's store.")
-		stores = stores_in(network, status="Active")
+		stores = stores_in(network, status="Active", replica_of=("is", "not set"))
 		if not stores:
 			frappe.throw(f"Network {network} has no Active Gateway Store — set one up before {self.name}.")
 		return stores[0]

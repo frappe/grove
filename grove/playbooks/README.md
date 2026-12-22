@@ -143,6 +143,13 @@ is not for such a store. It copies no data, and with the packaged Redis still ho
 paths (`CONFS`, `LOGS` in `gateway_store.py` name both), while `stop.yml`, which Server Resize runs,
 names `store-redis` and finds nothing to stop there.
 
+A replica (a Gateway Store with **Replica Of**) runs the same play with one more extra-var,
+`redis_replica_of`, its master's private address. The config then carries `replicaof` and `masterauth`
+(the master's password, which is the replica's own too); a store that follows no one renders the same
+file as before, so nothing restarts it. `store.yml` then waits up to a minute for
+`master_link_status:up` and fails the Setup without it. The master is not touched: no config, no
+restart. It forks once to send the first copy.
+
 ## Monitoring
 
 One vmagent per fleet (`monitoring_agent/agent.yml`), on its own box. It holds no target list: it asks

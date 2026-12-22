@@ -18,10 +18,10 @@ RDB_MAGIC = b"REDIS"
 # up before store-redis still runs the packaged redis, and has only its conf and log directory.
 CONFS = "/etc/store-redis/redis.conf /etc/redis/redis.conf"
 LOGS = ["/var/log/store-redis/*.log", "/var/log/redis/*.log"]
-DUMP = (
-	f"REDISCLI_AUTH=\"$(cat {CONFS} 2>/dev/null | awk '/^requirepass/{{print $2; exit}}')\" "
-	"redis-cli --rdb - 2>/dev/null | base64 -w0"
-)
+AUTH = f"REDISCLI_AUTH=\"$(cat {CONFS} 2>/dev/null | awk '/^requirepass/{{print $2; exit}}')\""
+DUMP = f"{AUTH} redis-cli --rdb - 2>/dev/null | base64 -w0"
+REPLICATION = f"{AUTH} redis-cli info replication 2>/dev/null"
+LINK_UP = "master_link_status:up"
 # The redis role's last task, as an Ansible Task records it.
 VERSION_TASK = "redis : read the running redis version"
 
@@ -52,19 +52,49 @@ class GatewayStore(NamedHost, Document):
 		redis_password: DF.Password | None
 		redis_version: DF.Data | None
 		region: DF.Link | None
+		replica_of: DF.Link | None
 		ship_host_metrics: DF.Check
 		status: DF.Literal["Pending", "Installing", "Active", "Broken", "Terminated"]
 	# end: auto-generated types
 
 	def validate(self):
-		self.set_secret("redis_password")
+		if self.replica_of:
+			self.validate_replica_of()
+		else:
+			self.set_secret("redis_password")
+
+	def validate_replica_of(self):
+		"""A replica follows a store that follows no one, across its own VPC: 6379 opens to nothing else."""
+		master = frappe.db.get_value(self.doctype, self.replica_of, ["replica_of", "machine"], as_dict=True)
+		if master.replica_of:
+			frappe.throw(f"{self.replica_of} is itself a replica of {master.replica_of} — follow that store.")
+		network, master_network = (
+			frappe.db.get_value("Machine", machine, "network") for machine in (self.machine, master.machine)
+		)
+		if network != master_network:
+			frappe.throw(
+				f"{self.replica_of} is in Network {master_network}, Machine {self.machine} in {network} — "
+				"a replica runs in its store's Network."
+			)
 
 	@property
 	def archive_blockers(self):
-		gateways = gateways_on(self.name, status=("!=", "Terminated"))
-		if not gateways:
-			return []
-		return [f"Gateways still run on this store: {', '.join(gateways)}."]
+		blockers = []
+		if gateways := gateways_on(self.name, status=("!=", "Terminated")):
+			blockers.append(f"Gateways still run on this store: {', '.join(gateways)}.")
+		if replicas := replicas_of(self.name):
+			blockers.append(f"Replicas still follow this store: {', '.join(replicas)}.")
+		return blockers
+
+	@property
+	def master(self):
+		"""The store a replica copies; None on a store that follows no one."""
+		return frappe.get_doc(self.doctype, self.replica_of) if self.replica_of else None
+
+	@property
+	def password(self):
+		"""One secret per data set: a replica's is its master's. Resolve it inside a job."""
+		return (self.master or self).get_password("redis_password")
 
 	@property
 	def listen_ip(self):
@@ -79,15 +109,17 @@ class GatewayStore(NamedHost, Document):
 	@property
 	def redis_variables(self):
 		"""What a gateway on this store is given. Carries the password, so resolve it inside a job."""
-		return {
-			"redis_addr": f"{self.listen_ip}:{REDIS_PORT}",
-			"redis_password": self.get_password("redis_password"),
-		}
+		if self.replica_of:
+			frappe.throw(f"{self.name} is a replica and takes no writes — gateways dial {self.replica_of}.")
+		return {"redis_addr": f"{self.listen_ip}:{REDIS_PORT}", "redis_password": self.password}
 
 	@property
 	def play_variables(self):
 		"""What store.yml is passed. Carries the password, so resolve it inside a job."""
-		return {"redis_bind_ip": self.listen_ip, "redis_password": self.get_password("redis_password")}
+		variables = {"redis_bind_ip": self.listen_ip, "redis_password": self.password}
+		if self.replica_of:
+			variables["redis_replica_of"] = self.master.listen_ip
+		return variables
 
 	@property
 	def vector_variables(self):
@@ -96,7 +128,7 @@ class GatewayStore(NamedHost, Document):
 		return {
 			"vector_log_files": LOGS,
 			"vector_unshipped_lines": [],
-			"vector_redis_password": self.get_password("redis_password"),
+			"vector_redis_password": self.password,
 		}
 
 	@failure.reports_failure(mark_broken=True)
@@ -139,6 +171,17 @@ class GatewayStore(NamedHost, Document):
 		)
 		return key
 
+	def check_replication(self):
+		"""No client reads a replica, so a dropped link to its master shows nowhere but here."""
+		output = frappe.get_doc("Machine", self.machine).run_command(["sh", "-c", REPLICATION], timeout=30)
+		if LINK_UP not in output:
+			failure.report(
+				self.doctype,
+				self.name,
+				"Replication down",
+				f"Not following {self.replica_of}: {output[-200:]!r}",
+			)
+
 
 def stores_in(network, **filters):
 	"""The stores whose Machine is in `network`, membership read off the Machine live."""
@@ -158,6 +201,13 @@ def gateways_on(store, **filters):
 	)
 
 
+def replicas_of(store):
+	"""The replicas still following `store`, whatever their state short of Terminated."""
+	return frappe.get_all(
+		"Gateway Store", filters={"replica_of": store, "status": ("!=", "Terminated")}, pluck="name"
+	)
+
+
 def backup_key(store, at=None):
 	"""Per store, UTC-stamped in the drain-id format, so a listing sorts by time and a drain id
 	compares against it as a string."""
@@ -166,12 +216,15 @@ def backup_key(store, at=None):
 
 
 def backup_all():
-	"""Every 5 minutes: each Active store's RDB to its geography's bucket, one after another."""
+	"""Every 5 minutes: each Active store's RDB to its geography's bucket, one after another. A replica
+	holds the same data, so only the store it follows is backed up."""
 	geographies = frappe.get_all("Geography", filters={"backup_bucket": ("is", "set")}, pluck="name")
 	if not geographies:
 		return
 	stores = frappe.get_all(
-		"Gateway Store", filters={"status": "Active", "geography": ("in", geographies)}, pluck="name"
+		"Gateway Store",
+		filters={"status": "Active", "geography": ("in", geographies), "replica_of": ("is", "not set")},
+		pluck="name",
 	)
 	for name in stores:
 		try:
@@ -181,3 +234,12 @@ def backup_all():
 			frappe.db.rollback()
 			frappe.log_error(f"Gateway Store backup failed: {name}")
 			failure.report("Gateway Store", name, "Backup failed", str(error))
+
+
+def check_replicas():
+	"""Every 5 minutes: each Active replica is asked whether it still follows its master."""
+	replicas = frappe.get_all(
+		"Gateway Store", filters={"status": "Active", "replica_of": ("is", "set")}, pluck="name"
+	)
+	for name in replicas:
+		frappe.get_doc("Gateway Store", name).check_replication()
