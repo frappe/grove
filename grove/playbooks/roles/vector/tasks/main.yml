@@ -34,6 +34,23 @@
   no_log: true
   notify: restart vector
 
+# The deb's unit stops for good after 5 failed starts in 10 s, which a full disk outlasts.
+- name: Vector drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/vector.service.d
+    state: directory
+    mode: "0755"
+
+- name: Keep restarting Vector
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/vector.service.d/restart.conf
+    content: |
+      [Unit]
+      StartLimitIntervalSec=0
+      [Service]
+      RestartSec=30
+    mode: "0644"
+
 - name: Enable and start Vector
   ansible.builtin.systemd:
     name: vector
