@@ -9,8 +9,8 @@
   "display_name",
   "is_self_hosted",
   "zero_data_retention",
-  "column_break_cred",
   "geography",
+  "column_break_cred",
   "base_url",
   "anthropic_base_url",
   "extra_headers",
@@ -133,7 +133,7 @@
    "link_fieldname": "model_provider"
   }
  ],
- "modified": "2026-12-22 16:00:00.000000",
+ "modified": "2026-12-22 16:41:47.392776",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Model Provider",
