@@ -12,6 +12,8 @@ ExecStart=/usr/bin/redis-server /etc/store-redis/redis.conf
 # A stop waits out the final save, however long it takes.
 TimeoutStopSec=0
 Restart=always
+# With no delay systemd stops for good after 5 failed starts in 10 s.
+RestartSec=2
 LimitNOFILE=65535
 UMask=0027
 NoNewPrivileges=yes
