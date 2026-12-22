@@ -11,5 +11,8 @@ redis_version: "~=8.12.0"
 # .asc: apt reads an armored key as it is served.
 redis_keyring: /usr/share/keyrings/redis-archive-keyring.asc
 
+# The file packages.redis.io/keys/deb serves: key 7D18B3118601AE8E7164060C1DAFBC586C45B649.
+redis_key_sha256: "55a8b326eaac745c3fdf3e3be75d3dde0190464efa02a66e192abefbd545accf"
+
 # A literal, as fleet_tls keeps one: the role does not lean on grove_user's scope.
 redis_user: frappe
