@@ -85,6 +85,10 @@
  "denied_tools": [
   {
    "provider_name": "anthropic",
+   "tool": "advisor_20260301"
+  },
+  {
+   "provider_name": "anthropic",
    "tool": "code_execution_20250522"
   },
   {
@@ -106,6 +110,10 @@
   {
    "provider_name": "anthropic",
    "tool": "web_search_20260209"
+  },
+  {
+   "provider_name": "anthropic",
+   "tool": "web_search_20260318"
   },
   {
    "provider_name": "baseten",
