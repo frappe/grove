@@ -210,6 +210,19 @@ class TestThePlayAndRole(unittest.TestCase):
 		self.assertIn("vector_redis_password", roles[1]["when"])
 		self.assertEqual({"redis_exporter_password": "{{ vector_redis_password }}"}, roles[1]["vars"])
 
+	def test_vector_is_restarted_without_a_limit_before_it_is_started(self):
+		"""The deb's unit gives up after 5 starts in 10 s; the start that follows reloads systemd."""
+		names = [task.get("name") for task in yaml.safe_load((ROLE / "tasks" / "main.yml").read_text())]
+		self.assertLess(names.index("Keep restarting Vector"), names.index("Enable and start Vector"))
+		drop_in = role_task("Keep restarting Vector", ROLE)["ansible.builtin.copy"]
+		self.assertEqual("/etc/systemd/system/vector.service.d/restart.conf", drop_in["dest"])
+		self.assertEqual(
+			["[Unit]", "StartLimitIntervalSec=0", "[Service]", "RestartSec=30"], drop_in["content"].split()
+		)
+		self.assertTrue(
+			role_task("Enable and start Vector", ROLE)["ansible.builtin.systemd"]["daemon_reload"]
+		)
+
 	def test_the_exporters_password_is_a_root_only_secret_and_its_health_is_reaching_redis(self):
 		password = role_task("Write the exporter's password", EXPORTER)
 		self.assertTrue(password["no_log"])

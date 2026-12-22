@@ -177,7 +177,9 @@ auth middleware covers `/v1`, not `/metrics`.
 ### Vector → datum
 
 Every Gateway Server, Gateway Store and Ingress Server runs Vector (`monitoring_agent/vector.yml`, shared role
-`roles/vector`, pinned deb, the package's own unit). It pushes to **datum**, the write door in front of
+`roles/vector`, pinned deb, the package's own unit plus one drop-in, `vector.service.d/restart.conf`: the
+packaged unit gives up for good after 5 failed starts in 10 s, so a box whose disk filled stayed without
+Vector after the space came back; with the drop-in systemd retries every 30 s without a limit). It pushes to **datum**, the write door in front of
 ClickHouse, at the two routes its Region's Monitoring tab names: `host_metrics` plus Vector's own
 `internal_metrics` by Prometheus remote write (`Metrics Endpoint`), and every
 `/var/log/pathway/*.log` (`payload.log` included — the box's 7-day rotation is not the retention
