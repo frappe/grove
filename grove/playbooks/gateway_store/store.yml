@@ -1,5 +1,6 @@
 ---
-# Provision a Gateway Store: the Redis a Network's gateways share. extra-vars: redis_bind_ip, redis_password.
+# Provision a Gateway Store: the Redis a Network's gateways share. extra-vars: redis_bind_ip, redis_password,
+# and on a replica redis_replica_of, its master's address.
 - hosts: all
   become: true
   gather_facts: true
@@ -21,3 +22,16 @@
     - role: redis
       vars:
         redis_bind: "127.0.0.1 {{ redis_bind_ip }}"
+
+  tasks:
+    # ponytail: 60 s covers a small data set; raise the retries once the first copy takes longer.
+    - name: wait for the replica to follow its master
+      ansible.builtin.shell: redis-cli info replication | grep -q '^master_link_status:up'
+      environment:
+        REDISCLI_AUTH: "{{ redis_password }}"
+      register: redis_link
+      until: redis_link.rc == 0
+      retries: 30
+      delay: 2
+      changed_when: false
+      when: redis_replica_of | default('') | length > 0

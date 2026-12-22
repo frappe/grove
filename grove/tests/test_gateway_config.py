@@ -395,11 +395,14 @@ class TestAStoreIsNeverOpenWithoutAPassword(unittest.TestCase):
 			trim_blocks=True,
 			undefined=StrictUndefined,
 		)
-		render = templates.get_template("redis.conf.j2").render
-		behind_a_password = render(redis_bind="127.0.0.1 10.0.61.9", redis_password="pw").splitlines()
+		template = templates.get_template("redis.conf.j2")
+		render = lambda password: template.render(  # noqa: E731
+			redis_bind="127.0.0.1 10.0.61.9", redis_password=password, redis_replica_of=""
+		).splitlines()
+		behind_a_password = render("pw")
 		self.assertIn("bind 127.0.0.1 10.0.61.9", behind_a_password)
 		self.assertIn("requirepass pw", behind_a_password)
-		without_one = render(redis_bind="127.0.0.1 10.0.61.9", redis_password="").splitlines()
+		without_one = render("")
 		self.assertIn("bind 127.0.0.1", without_one)
 		self.assertFalse([line for line in without_one if "requirepass" in line or "10.0.61.9" in line])
 		redis = yaml.safe_load((PLAYBOOKS / "roles/redis/tasks/main.yml").read_text())

@@ -277,9 +277,7 @@ class ServerResize(StepHandler, Document):
 	def check_redis(self, step):
 		"""Check redis"""
 		store = self.server_doc
-		self.handle_ansible_play(
-			step, store, "ping.yml", extravars={"redis_password": store.get_password("redis_password")}
-		)
+		self.handle_ansible_play(step, store, "ping.yml", extravars={"redis_password": store.password})
 
 	def leave_maintenance(self, step):
 		"""Leave maintenance"""

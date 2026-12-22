@@ -4,6 +4,10 @@ port 6379
 {% if redis_password %}
 requirepass {{ redis_password }}
 {% endif %}
+{% if redis_replica_of %}
+replicaof {{ redis_replica_of }} 6379
+masterauth {{ redis_password }}
+{% endif %}
 daemonize no
 supervised systemd
 dir /var/lib/store-redis

@@ -23,7 +23,8 @@ read back out of a box to decide what is true.
 | **Ingress Server** | one thing: the replica table for the boxes in its own Network | no |
 
 A gateway's Redis is its Network's **Gateway Store**: Setup puts a new gateway on the Network's
-Active store and every deploy keeps it there (`Gateway Server.gateway_store` records which).
+Active store (never a replica of one) and every deploy keeps it there (`Gateway Server.gateway_store`
+records which).
 Gateways on one store share `inflight:<engine>`, so a standalone box they all dial directly is capped
 once across them rather than once per gateway. They share everything else too: a dead store fails
 its gateways closed. Gateways on different stores still count apart. **Maintenance** (a

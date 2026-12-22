@@ -74,6 +74,13 @@ class TestWhatBlocksAnArchive(unittest.TestCase):
 		self.assertIn("gw1-ap-south-1", blockers[0])
 		self.assertEqual(get_all.asked["Gateway Server"], {"gateway_store": "store1", "status": LIVE})
 
+	def test_a_store_a_replica_still_follows(self):
+		get_all = rows({"Gateway Store": ["store2"]})
+		with patch.object(frappe, "get_all", side_effect=get_all):
+			blockers = GatewayStore.archive_blockers.fget(SimpleNamespace(name="store1"))
+		self.assertIn("store2", blockers[0])
+		self.assertEqual(get_all.asked["Gateway Store"], {"replica_of": "store1", "status": LIVE})
+
 	def test_an_empty_store(self):
 		with patch.object(frappe, "get_all", side_effect=rows({})):
 			self.assertEqual(GatewayStore.archive_blockers.fget(SimpleNamespace(name="store1")), [])

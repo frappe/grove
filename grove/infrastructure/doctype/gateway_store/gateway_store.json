@@ -7,6 +7,7 @@
  "field_order": [
   "status",
   "machine",
+  "replica_of",
   "public_ip",
   "private_ip",
   "network",
@@ -32,6 +33,14 @@
    "label": "Machine",
    "options": "Machine",
    "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "description": "On a replica: the store in the same Network whose Redis this box copies, behind that store's password. Blank on a store gateways run on. No gateway dials a replica and nothing promotes one yet.",
+   "fieldname": "replica_of",
+   "fieldtype": "Link",
+   "label": "Replica Of",
+   "options": "Gateway Store",
    "set_only_once": 1
   },
   {
@@ -107,7 +116,8 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Redis requirepass. Minted, never typed: clear it and save to rotate, then Setup this store and Deploy Agent on each of its gateways.",
+   "depends_on": "eval:!doc.replica_of",
+   "description": "Redis requirepass. Minted, never typed: clear it and save to rotate, then Setup this store and each of its replicas, and Deploy Agent on each of its gateways.",
    "fieldname": "redis_password",
    "fieldtype": "Password",
    "label": "Redis Password",
@@ -162,7 +172,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-26 14:30:00.000000",
+ "modified": "2026-12-23 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Gateway Store",

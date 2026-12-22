@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
+import jinja2
 import yaml
 
 from grove.infrastructure.doctype.gateway_store import gateway_store
@@ -93,6 +94,24 @@ class TestAStoreRunsItsOwnRedis(unittest.TestCase):
 		self.assertEqual(directories["ansible.builtin.file"]["owner"], "{{ redis_user }}")
 		self.assertIn("dir /var/lib/store-redis\n", self.conf)
 		self.assertIn("logfile /var/log/store-redis/", self.conf)
+
+	def render(self, **variables):
+		"""redis.conf as Ansible renders it: a block tag takes its own line with it."""
+		template = jinja2.Environment(trim_blocks=True).from_string(self.conf)
+		return template.render(redis_bind="127.0.0.1 10.0.61.10", redis_password="pw", **variables)
+
+	def test_only_a_replicas_config_names_a_master(self):
+		"""Nothing else differs, so the role restarts no store that follows no one."""
+		following = "replicaof 10.0.61.9 6379\nmasterauth pw\n"
+		replica = self.render(redis_replica_of="10.0.61.9")
+		self.assertIn(following, replica)
+		self.assertEqual(self.render(redis_replica_of=""), replica.replace(following, ""))
+
+	def test_setup_waits_for_a_replicas_link_and_only_a_replicas(self):
+		[play] = yaml.safe_load((PLAYBOOKS / "gateway_store/store.yml").read_text())
+		wait = named(play["tasks"], "wait for the replica to follow its master")
+		self.assertIn(gateway_store.LINK_UP, wait["ansible.builtin.shell"])
+		self.assertEqual(wait["when"], "redis_replica_of | default('') | length > 0")
 
 	def test_the_packaged_unit_is_masked_before_the_install_would_start_it(self):
 		"""Unmasked it would come up on 6379 at every boot and install, on the packages' files."""

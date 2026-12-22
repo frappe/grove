@@ -336,7 +336,7 @@ class TestTheButton(unittest.TestCase):
 		doc.db_set.assert_called_once_with({"is_vector_setup": 1, "datum_token_expires_at": EXPIRY})
 
 	def test_a_store_passes_redis_log_and_password_so_the_play_lays_the_exporter(self):
-		doc = FakeStore(**vars(fake_host()), get_password=lambda field: "pw")
+		doc = FakeStore(**vars(fake_host()), password="pw")
 		doc.provision_vector()
 		extravars = doc.run_playbook.call_args.kwargs["extravars"]
 		self.assertEqual("pw", extravars["vector_redis_password"])
