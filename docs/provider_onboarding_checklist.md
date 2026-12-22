@@ -70,8 +70,9 @@ Each item says what to find out and where the answer lands: in Grove, or in path
       `tool_use`: the client's to run, nothing to deny.
 - [ ] Deny only what is billed outside tokens → a `Denied Tool` row and `catalog.json`.
 - [ ] Per-request fees, and any model id or endpoint with one that a caller could reach.
-- [ ] Fields that pick a price class or schedule: `service_tier`, `speed`, batch, priority. Dropped
-      today: `service_tier` on every hop, `speed` on every vendor hop. A new one needs its own drop.
+- [ ] Fields that pick a price class or schedule: `service_tier`, `speed`, `inference_geo`, batch,
+      priority. Dropped today: `service_tier` on every hop, `speed` and `inference_geo` on every
+      vendor hop. A new one needs its own drop.
 
 ### A5. Usage accounting
 
