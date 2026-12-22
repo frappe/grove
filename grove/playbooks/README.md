@@ -127,7 +127,7 @@ The packages are there for the binary. Redis itself runs as `store-redis`: Grove
 
 | | Path |
 |---|---|
-| unit | `/etc/systemd/system/store-redis.service` |
+| unit | `/etc/systemd/system/store-redis.service`, restarted 2 s after any exit, without a limit |
 | config | `/etc/store-redis/redis.conf`, written whole by the role (`templates/redis.conf.j2`); what it does not set is Redis's own default |
 | data | `/var/lib/store-redis` |
 | log | `/var/log/store-redis/redis.log`, which Vector reads through the `frappe` group |
