@@ -47,7 +47,7 @@ Append-only. Never read to decide anything; read to find out why.
 
 | Doctype | Owns |
 |---|---|
-| `Pathway Sync` | One push run. Its list view holds **Force Sync All** — the fleet-wide force-push. |
+| `Pathway Sync` | One push run. Its list view holds **Force Sync All** — the fleet-wide force-push. The run that makes it `FAILURE_STREAK` (5) Failed in a row, of any sync type, sends every System Manager one desk notification (`report_failure_streak`); a Partial or Success run starts the count again. |
 | `Pathway Sync Row` | One TARGET in that run (child) — names the **doctype as well as the box**, because the two planes take different pushes. |
 | `Gateway Deletion` | One Redis record a box still holds and should not. Every other push is an UPSERT, so without this a revoked key would keep working. |
 | `Key Transfer` | One hand-over of a `Grove API Key` between teams: the key, the team it left, the team it went to and the title it had before, with `creation` as when and `owner` as who. Written by `GroveAPIKey.transfer` in the save that moves the key (a refused move leaves none), kept for good, never read to decide anything. The Usage page tags a moved key's row with where it came from, lists it marked Transferred under the team it left (with or without usage in the period) and offers that team the keys it handed over, since their usage before the move stays under that team. Moves from before the doctype were filled in from the Versions they left (`patches/v1_0/log_past_key_transfers.py`); a key's saves leave no Version since, change tracking being off on `Grove API Key`. |
