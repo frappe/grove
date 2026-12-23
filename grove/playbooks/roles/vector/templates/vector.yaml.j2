@@ -83,10 +83,16 @@ transforms:
         attributes.line = line
         message = truncate(line, 8192)
       }
+      # datum stores a box's lines sorted by service, then time. A payload line is a whole prompt: under a
+      # service of its own it is stored apart from the access lines, whose charts then never read past it.
+      service = string!(parts[-2])
+      if source == "payload.log" {
+        service = service + "-payload"
+      }
       . = {
         "ts": format_timestamp!(.timestamp, "%+"),
         "product": "grove",
-        "service": parts[-2],
+        "service": service,
         "level": level,
         "source": source,
         "message": message,
