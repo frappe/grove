@@ -62,6 +62,11 @@ still stored together, so a span reaching back past it stays slow until datum dr
 Errors with their Request looks for a request's lines only in the minute before an error and the five
 after, for the same reason.
 
+The Redis page's Replication section needs nothing from Grove to know which store is the replica: Redis
+reports its own role, and a master's exporter names each replica it feeds by address. Bytes Behind is the
+master's offset less the one that replica last acknowledged, read at each scrape, so a lag shorter than
+the scrape interval does not show; Full Resyncs counts the times the whole data set was sent.
+
 The Gateway page's durations are kept apart by what moves them. Time to First Byte is streamed answers
 only, Whole Answer Time the rest, each by model: one percentile over both, or over every model, follows the
 mix of traffic and not anything's speed. A streamed request is one whose line says `stream: true`, or, on

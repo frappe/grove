@@ -2,6 +2,7 @@
 Boxes push as `grove:<machine>`, the roster as `grove:region-<region>`; every series carries `machine`."""
 
 from workbook import (
+	BYTES,
 	COUNT,
 	MEBIBYTES,
 	MEBIBYTES_PER_SECOND,
@@ -12,6 +13,7 @@ from workbook import (
 	PER_SECOND,
 	PERCENT,
 	RATIO,
+	SECONDS,
 	Layout,
 	Workbook,
 	dimension,
@@ -132,6 +134,30 @@ SELECT ts, host, command AS series,
 FROM deltas
 GROUP BY ts, host, command
 HAVING sumIf(increase, metric = 'redis_commands_total') > 0"""
+
+# Redis says its own role, so the exporter needs no telling which store is the replica: a master
+# reports each replica it feeds by address. Its offset less the one that replica last acknowledged.
+REPLICA = f"concat({HOST}, ' to ', labels['slave_ip'])"
+REPLICA_BEHIND = f"""SELECT ts, host, series, toNullable(greatest(master_offset - replica_offset, 0)) AS value
+FROM (
+  SELECT ts, {HOST} AS host, {REPLICA} AS series, max(value) AS replica_offset
+  FROM samples
+  WHERE metric = 'redis_connected_slave_offset_bytes' AND {BOXES} AND ts > now() - {LOOKBACK}
+  GROUP BY ts, host, series
+) AS replicas
+INNER JOIN (
+  SELECT ts, {HOST} AS host, max(value) AS master_offset
+  FROM samples
+  WHERE metric = 'redis_master_repl_offset' AND {BOXES} AND ts > now() - {LOOKBACK}
+  GROUP BY ts, host
+) AS masters USING (ts, host)"""
+
+# A count, not a rate: summed over any span it is how many times the whole data set was sent.
+FULL_RESYNCS = f"""SELECT ts, {HOST} AS host, {HOST} AS series,
+  toNullable(greatest(value - lagInFrame(value, 1, value) OVER w, 0)) AS value
+FROM samples
+WHERE metric = 'redis_replica_resyncs_full' AND {BOXES} AND ts > now() - {LOOKBACK}
+WINDOW w AS (PARTITION BY resource_id ORDER BY ts ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)"""
 
 # Redis writes `pid:role day month year time level text`; the level is one character. A store on the
 # packaged redis-server ships its log as service `redis`, one on Grove's own unit as `store-redis`.
@@ -826,6 +852,33 @@ def add_redis(workbook: Workbook) -> tuple[list[str], str]:
 			"Entries in Redis's slow log: commands that ran over slowlog-log-slower-than. A step up is a "
 			+ "slow command; the log keeps its newest entries, so the line flattens at its cap.",
 		),
+		workbook.add(
+			"redis-replica-behind",
+			"Redis Replica Bytes Behind",
+			REPLICA_BEHIND,
+			"Line",
+			time_series(measure("Behind", "value", "max"), BYTES, min=0),
+			"How far each replica trails its master, as the master counts it at each scrape. Near zero is "
+			+ "healthy; the whole data set while a full resync runs. No line while no replica is attached.",
+		),
+		workbook.add(
+			"redis-replica-ack",
+			"Redis Replica Last Acknowledgement",
+			gauge_sql("redis_connected_slave_lag_seconds", REPLICA),
+			"Line",
+			time_series(measure("Since", "value", "max"), SECONDS, min=0),
+			"Seconds since the master last heard from each replica. A replica acknowledges every second, "
+			+ "so more than a few is a stalled or cut link.",
+		),
+		workbook.add(
+			"redis-resyncs",
+			"Redis Full Resyncs",
+			FULL_RESYNCS,
+			"Line",
+			time_series(measure("Resyncs", "value", "sum"), COUNT, min=0),
+			"Times a master sent a replica its whole data set: the replica restarted, or fell further "
+			+ "behind than the master's backlog holds.",
+		),
 	]
 	persistence = workbook.add(
 		"redis-persistence",
@@ -1031,6 +1084,7 @@ REDIS = {
 	"Memory and keys": [("redis-memory", "redis-key-count"), ("redis-keys",)],
 	"Lookups": [("redis-hits", "redis-lookups")],
 	"Clients": [("redis-clients", "redis-slowlog")],
+	"Replication": [("redis-replica-behind", "redis-replica-ack"), ("redis-resyncs",)],
 }
 # Each dashboard's title on the site, the fleet and its hosts first. `apply.py` finds a dashboard by its
 # title, so one renamed on the site is renamed here too, or the next run makes a second one.

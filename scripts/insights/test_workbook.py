@@ -176,6 +176,15 @@ class TestTheGroveWorkbook(unittest.TestCase):
 		self.assertTrue(sql.endswith("GROUP BY ts, host, series HAVING value > 0\n)"), sql)
 		self.assertNotIn("value >", sql.split("GROUP BY")[0])
 
+	def test_a_replica_is_measured_from_its_master(self):
+		behind = self.export["queries"]["q-redis-replica-behind"]["operations"][0]["raw_sql"]
+		self.assertIn("greatest(master_offset - replica_offset, 0)", behind)
+		self.assertIn("labels['slave_ip']", behind)
+		# A count between two scrapes, so a span's sum is how many resyncs it held.
+		resyncs = self.export["queries"]["q-redis-resyncs"]["operations"][0]["raw_sql"]
+		self.assertIn("greatest(value - lagInFrame(value, 1, value) OVER w, 0)", resyncs)
+		self.assertIn("c-redis-replica-ack", self.export["dashboards"]["redis"]["items"][0]["links"])
+
 	def test_redis_log_reads_the_redis_folder_and_names_the_level(self):
 		sql = self.export["queries"]["q-redis-log"]["operations"][0]["raw_sql"]
 		self.assertIn("service IN ('redis', 'store-redis')", sql)

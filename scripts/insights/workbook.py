@@ -4,6 +4,7 @@ keyed so `apply.py` can upsert them by title. After Atlas's scripts/insights."""
 PERCENT = {"decimals": 1, "suffix": "%"}
 COUNT = {"decimals": 0}
 SECONDS = {"decimals": 0, "suffix": " s"}
+BYTES = {"decimals": 0, "suffix": " B"}
 PER_SECOND = {"decimals": 1, "suffix": "/s"}
 PER_MINUTE = {"decimals": 0, "suffix": "/min"}
 MEGABITS_PER_SECOND = {"decimals": 2, "suffix": " Mb/s"}
