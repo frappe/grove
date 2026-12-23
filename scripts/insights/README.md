@@ -32,7 +32,9 @@ Boxes push under `grove:<machine>`, the roster under `grove:region-<region>`, an
 `machine`, `server` and `region` labels; log lines carry `product: grove`, `service` (log directory) and
 `source` (file). Each chart's query answers `ts, host, series, value` so the dashboard's Period filter
 routes to `ts` and its Machine filter to `host`. Datum caps one write a minute per token and route, so
-Vector batches for 60 s and a chart lags by up to a minute.
+Vector batches for 60 s and a chart lags by up to a minute. A box's samples land 60 to 75 s apart, so some
+minutes hold none: gauge and rate readings are Nullable (`gauge_sql`, `rate_sql`), which makes such a minute a
+gap in the line. A chart's split sums each series a minute, and a sum of no rows of a plain number is 0.
 
 Period is a Datetime filter: a range to the minute, or a span such as the last 15 minutes that ends when
 the chart is read. Insights runs it on the site's clock and converts nothing, and datum stores UTC, so every

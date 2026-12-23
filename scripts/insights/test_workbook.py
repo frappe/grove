@@ -166,6 +166,11 @@ class TestTheGroveWorkbook(unittest.TestCase):
 		self.assertIn("nullIf(sumIf(increase, metric = 'redis_commands_total'), 0)", sql)
 		self.assertIn("labels['cmd'] AS command", sql)
 
+	def test_a_minute_with_no_sample_is_a_gap(self):
+		for key in ("q-root", "q-network", "q-redis-memory", "q-redis-commands"):
+			sql = self.export["queries"][key]["operations"][0]["raw_sql"]
+			self.assertRegex(sql, r"toNullable\(.+\) AS value\n", key)
+
 	def test_redis_keys_drop_empty_databases_after_grouping(self):
 		sql = self.export["queries"]["q-redis-key-count"]["operations"][0]["raw_sql"]
 		self.assertTrue(sql.endswith("GROUP BY ts, host, series HAVING value > 0\n)"), sql)
