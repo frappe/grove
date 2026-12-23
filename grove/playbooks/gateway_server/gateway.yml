@@ -85,6 +85,23 @@
         dest: /etc/logrotate.d/pathway
         mode: "0644"
 
+    # logrotate's own timer is daily, and payload.log's `maxsize` is only looked at when it runs.
+    - name: logrotate timer drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/logrotate.timer.d
+        state: directory
+        mode: "0755"
+
+    - name: run logrotate hourly
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/logrotate.timer.d/hourly.conf
+        content: |
+          [Timer]
+          OnCalendar=
+          OnCalendar=hourly
+        mode: "0644"
+      notify: restart the logrotate timer
+
     - name: gateway binary
       ansible.builtin.copy:
         src: /tmp/pathway
@@ -162,6 +179,12 @@
     - name: restart pathway
       ansible.builtin.systemd:
         name: pathway
+        state: restarted
+        daemon_reload: true
+
+    - name: restart the logrotate timer
+      ansible.builtin.systemd:
+        name: logrotate.timer
         state: restarted
         daemon_reload: true
 
