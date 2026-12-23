@@ -167,7 +167,15 @@ class TestTheGroveWorkbook(unittest.TestCase):
 		self.assertIn("labels['cmd'] AS command", sql)
 
 	def test_a_minute_with_no_sample_is_a_gap(self):
-		for key in ("q-root", "q-network", "q-redis-memory", "q-redis-commands"):
+		keys = (
+			"q-root",
+			"q-network",
+			"q-redis-memory",
+			"q-redis-commands",
+			"q-requests-first-byte",
+			"q-requests-whole",
+		)
+		for key in keys:
 			sql = self.export["queries"][key]["operations"][0]["raw_sql"]
 			self.assertRegex(sql, r"toNullable\(.+\) AS value\n", key)
 

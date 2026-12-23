@@ -282,8 +282,9 @@ GROUP BY ts, host, series"""
 
 def quantiles_sql(value: str, name: str, where: str) -> str:
 	"""Median and 95th percentile of `value` a minute per gateway and `name`, over the client requests
-	`where` keeps."""
-	return f"""SELECT ts, host, concat(name, ' ', tupleElement(quantile, 1)) AS series, tupleElement(quantile, 2) AS value
+	`where` keeps. Nullable as in `gauge_sql`: a minute a model had no request is a gap, not 0 ms."""
+	return f"""SELECT ts, host, concat(name, ' ', tupleElement(quantile, 1)) AS series,
+  toNullable(tupleElement(quantile, 2)) AS value
 FROM (
   SELECT toStartOfMinute(ts) AS ts, attributes['machine'] AS host, {name} AS name,
     arrayZip(['p50', 'p95'], quantiles(0.5, 0.95)({value})) AS quantiles
