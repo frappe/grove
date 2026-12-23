@@ -80,7 +80,7 @@ class TestTheGroveWorkbook(unittest.TestCase):
 		status, model = layouts["c-requests-status"], layouts["c-requests-model"]
 		self.assertEqual((status["x"], status["w"], model["x"], model["w"]), (0, 10, 10, 10))
 		self.assertEqual(status["y"], model["y"])
-		self.assertEqual((layouts["c-requests-latency"]["x"], layouts["c-requests-latency"]["w"]), (0, 20))
+		self.assertEqual((layouts["c-requests-team"]["x"], layouts["c-requests-team"]["w"]), (0, 20))
 
 	def test_no_item_overlaps_another(self):
 		for key, dashboard in self.export["dashboards"].items():
@@ -184,11 +184,68 @@ class TestTheGroveWorkbook(unittest.TestCase):
 		self.assertEqual(links["c-redis-log"], "`q-redis-log`.`ts`")
 
 	def test_request_charts_count_client_requests_a_minute(self):
-		for key in ("status", "model", "team", "latency"):
+		for key in ("status", "model", "team", "left", "first-byte", "whole"):
 			sql = self.export["queries"][f"q-requests-{key}"]["operations"][0]["raw_sql"]
 			self.assertIn("toStartOfMinute(ts) AS ts", sql, key)
 			self.assertIn("message = 'access'", sql, key)
 			self.assertIn("NOT startsWith(attributes['path'], '/grove-admin/')", sql, key)
+
+	def sql(self, key):
+		return self.export["queries"][key]["operations"][0]["raw_sql"]
+
+	def test_a_read_of_access_lines_names_the_service_payload_lines_are_not_under(self):
+		# datum sorts a box's lines by service; payload.log ships as `pathway-payload`.
+		reads = 0
+		for key, query in self.export["queries"].items():
+			sql = query["operations"][0]["raw_sql"]
+			reads += sql.count("source = 'access.log'")
+			self.assertEqual(
+				sql.count("source = 'access.log'"),
+				sql.count("service IN ('pathway') AND source = 'access.log'"),
+				key,
+			)
+		self.assertGreater(reads, 10)
+		# A payload line shipped before the move is still under the old service.
+		self.assertIn(
+			"service IN ('pathway', 'pathway-payload') AND source = 'payload.log'",
+			self.sql("q-payload-lines"),
+		)
+
+	def test_a_client_that_left_is_not_an_upstream_failure(self):
+		self.assertIn("NOT IN ('', '-', 'cancelled')", self.sql("q-requests-failures"))
+		self.assertIn("attributes['failure_class'] = 'cancelled'", self.sql("q-requests-left"))
+
+	def test_durations_keep_streamed_answers_apart_and_read_per_model(self):
+		streamed = "if(attributes['stream'] != '', attributes['stream'] = 'true', toUInt32OrZero(attributes['hop_chunks']) > 1)"
+		first_byte, whole = self.sql("q-requests-first-byte"), self.sql("q-requests-whole")
+		self.assertIn(f"AND {streamed}", first_byte)
+		self.assertIn(f"AND NOT {streamed}", whole)
+		for sql in (first_byte, whole):
+			self.assertIn("attributes['model'] AS name", sql)
+			self.assertIn("concat(name, ' ', tupleElement(quantile, 1)) AS series", sql)
+
+	def test_the_gateways_own_time_leaves_out_the_upload_and_the_hop(self):
+		sql = self.sql("q-gateway-first-byte")
+		for taken_out in (
+			"latency_upload_ms",
+			"gateway_body",
+			"hop_connect",
+			"hop_tls",
+			"hop_send",
+			"hop_wait",
+		):
+			self.assertIn(taken_out, sql)
+		self.assertIn("attributes['attempts'] = '1'", sql)
+
+	def test_the_tiles_count_requests_for_a_model_only(self):
+		sql = self.sql("q-gateways-now")
+		self.assertIn("attributes['method'] = 'POST' AND position(attributes['path'], '/v1/') > 0", sql)
+		self.assertIn("endsWith(attributes['path'], '/v1/realtime')", sql)
+
+	def test_an_errors_request_is_looked_for_in_the_minutes_around_it(self):
+		sql = self.sql("q-error-requests")
+		self.assertEqual(sql.count("toStartOfMinute(ts) IN ("), 2)
+		self.assertEqual(sql.count("range(-1, 6)"), 2)
 
 	def test_the_period_filter_keeps_a_time_and_its_charts_answer_on_the_sites_clock(self):
 		timed = set()
