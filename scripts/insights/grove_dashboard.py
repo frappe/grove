@@ -44,15 +44,18 @@ def gauge_sql(
 	having: str = "",
 ) -> str:
 	"""One row per sample time, box and series of a gauge, folding any extra labels with `aggregate`.
-	`value` in `where` would read the aggregate's alias, so a test of the reading goes in `having`."""
-	return f"""SELECT ts, {HOST} AS host, {series} AS series, {aggregate}({value}) AS value
+	`value` in `where` would read the aggregate's alias, so a test of the reading goes in `having`.
+	The reading is Nullable: a chart's split sums each series a minute, and a sum of no rows is 0
+	unless the column can hold NULL, so a box with no sample would read 0 in place of a gap."""
+	return f"""SELECT ts, {HOST} AS host, {series} AS series, toNullable({aggregate}({value})) AS value
 FROM samples
 WHERE metric = '{metric}' AND {BOXES} AND ts > now() - {LOOKBACK} {where}
 GROUP BY ts, host, series{f" HAVING {having}" if having else ""}"""
 
 
 def rate_sql(metrics: list[str], series: str = HOST, where: str = "", scale: str = "1") -> str:
-	"""Per-second increase of counters, summed over their extra labels per box and series; a reset reads 0."""
+	"""Per-second increase of counters, summed over their extra labels per box and series; a reset reads 0.
+	Nullable for the same reason as `gauge_sql`: a minute with no sample is a gap, not 0."""
 	names = ", ".join(f"'{metric}'" for metric in metrics)
 	return f"""WITH deltas AS (
   SELECT ts, metric, labels,
@@ -63,7 +66,7 @@ def rate_sql(metrics: list[str], series: str = HOST, where: str = "", scale: str
   WINDOW w AS (PARTITION BY resource_id, metric, labels ORDER BY ts ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
 )
 SELECT ts, {HOST} AS host, {series} AS series,
-  sum(if(seconds > 0 AND increase >= 0, increase / seconds * {scale}, 0)) AS value
+  toNullable(sum(if(seconds > 0 AND increase >= 0, increase / seconds * {scale}, 0))) AS value
 FROM deltas
 GROUP BY ts, host, series"""
 
