@@ -12,7 +12,7 @@ playbooks/
   machine/            grow_root.yml  scan_gpus.yml     — box-level, no role layered on yet
   monitoring_agent/   agent.yml  config.yml  exporters.yml  push_targets.yml  vector.yml
   gateway_store/      store.yml  stop.yml  ping.yml     — Redis only, shared by a Network's gateways
-  roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector
+  roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  grove_tcp  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector
 ```
 
 A project's own `roles/` is searched first, then `playbooks/roles/`. So a shared role is written once
