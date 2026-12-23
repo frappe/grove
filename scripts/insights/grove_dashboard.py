@@ -299,8 +299,6 @@ ACCESS_KEYS = [
 	"upstream_status",
 	"upstream_attempts",
 	"retry_after",
-	"remaining_requests",
-	"remaining_tokens",
 	"reason",
 	"cut",
 	"failure_class",
