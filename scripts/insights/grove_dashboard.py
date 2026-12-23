@@ -200,11 +200,50 @@ WHERE {BOXES} AND ts > now() - INTERVAL 1 DAY AND metric IN ('redis_up', 'redis_
   'redis_aof_last_write_status', 'redis_uptime_in_seconds')
 GROUP BY host"""
 
+# The service each pathway log file ships under. datum sorts a box's lines by service, so payload.log
+# has its own: a read of access lines that names theirs never opens the prompts. Payload lines
+# shipped before that are under the old one until datum drops them.
+SERVICES = {
+	"access.log": "'pathway'",
+	"error.log": "'pathway'",
+	"payload.log": "'pathway', 'pathway-payload'",
+}
+
+
+def log_file(source: str) -> str:
+	"""The lines of one pathway log file."""
+	return (
+		f"product = 'grove' AND service IN ({SERVICES[source]}) AND source = '{source}' "
+		f"AND ts > now() - {LOOKBACK}"
+	)
+
+
 # access.log holds a line per request (`access`) and one per attempt the client never saw (`attempt`).
-GATEWAY_LINES = f"product = 'grove' AND source = 'access.log' AND ts > now() - {LOOKBACK}"
+GATEWAY_LINES = log_file("access.log")
 # What clients sent a gateway: its request lines without the control plane's own calls.
 CLIENT_REQUESTS = f"""{GATEWAY_LINES} AND message = 'access'
   AND NOT startsWith(attributes['path'], '/grove-admin/')"""
+# A request for a model: a POST to an API path, or a realtime upgrade. Not a model list, a balance
+# read or a scanner's probe, which together run to a third of a quiet day's lines.
+INFERENCE = (
+	"(attributes['method'] = 'POST' AND position(attributes['path'], '/v1/') > 0"
+	" OR endsWith(attributes['path'], '/v1/realtime'))"
+)
+# A request an upstream was dialled for and answered.
+ANSWERED = "attributes['upstream'] NOT IN ('', '-') AND attributes['status'] = '200'"
+# Whether the caller asked for a stream: `stream` on the line, more than one body read on a line
+# from a gateway older than that key.
+STREAMED = "if(attributes['stream'] != '', attributes['stream'] = 'true', toUInt32OrZero(attributes['hop_chunks']) > 1)"
+# The wait for the client's body: `latency.upload_ms`, the `body` stage on an older gateway's line.
+UPLOAD_MS = (
+	"toFloat64OrZero(if(attributes['latency_upload_ms'] != '', "
+	"attributes['latency_upload_ms'], attributes['gateway_body']))"
+)
+# What the gateway added before the client's first byte: that wait less the client's own upload and
+# the hop's dial, send and wait.
+BEFORE_FIRST_BYTE_MS = f"""greatest(toFloat64OrZero(attributes['latency_ttfb_ms']) - {UPLOAD_MS}
+      - toFloat64OrZero(attributes['hop_connect']) - toFloat64OrZero(attributes['hop_tls'])
+      - toFloat64OrZero(attributes['hop_send']) - toFloat64OrZero(attributes['hop_wait']), 0)"""
 
 
 def requests_sql(series: str, where: str = "", lines: str = CLIENT_REQUESTS) -> str:
@@ -215,30 +254,39 @@ WHERE {lines} {where}
 GROUP BY ts, host, series"""
 
 
-LATENCY = f"""SELECT ts, host, concat(host, ' ', tupleElement(quantile, 1)) AS series, tupleElement(quantile, 2) AS value
+def quantiles_sql(value: str, name: str, where: str) -> str:
+	"""Median and 95th percentile of `value` a minute per gateway and `name`, over the client requests
+	`where` keeps."""
+	return f"""SELECT ts, host, concat(name, ' ', tupleElement(quantile, 1)) AS series, tupleElement(quantile, 2) AS value
 FROM (
-  SELECT toStartOfMinute(ts) AS ts, attributes['machine'] AS host,
-    arrayZip(['p50', 'p95'], quantiles(0.5, 0.95)(toFloat64OrZero(attributes['latency_total_ms']))) AS quantiles
+  SELECT toStartOfMinute(ts) AS ts, attributes['machine'] AS host, {name} AS name,
+    arrayZip(['p50', 'p95'], quantiles(0.5, 0.95)({value})) AS quantiles
   FROM logs
-  WHERE {CLIENT_REQUESTS} AND attributes['latency_total_ms'] != ''
-  GROUP BY ts, host
+  WHERE {CLIENT_REQUESTS} AND {where}
+  GROUP BY ts, host, name
 )
 ARRAY JOIN quantiles AS quantile"""
+
 
 # Every key pathway writes on a line of each file, as Vector flattens them (`latency.total_ms` → `latency_total_ms`).
 ACCESS_KEYS = [
 	"method",
 	"path",
 	"status",
-	"rt",
-	"ttft",
 	"key",
 	"team",
 	"model",
 	"fallback",
 	"rid",
 	"remote",
+	"user_agent",
+	"version",
+	"request_bytes",
 	"bytes",
+	"stream",
+	"tokens_prompt",
+	"tokens_completion",
+	"tokens_cached",
 	"attempts",
 	"attempt",
 	"moved",
@@ -257,6 +305,7 @@ ACCESS_KEYS = [
 	"cut",
 	"failure_class",
 	"latency_total_ms",
+	"latency_upload_ms",
 	"latency_gateway_ms",
 	"latency_upstream_ms",
 	"latency_ttfb_ms",
@@ -366,12 +415,20 @@ ERROR_ACCESS_KEYS = ["method", "path", "status", "model", "team", "key", "upstre
 ERROR_PAYLOAD_KEYS = ["prompt", "output"]
 
 
+# A request's lines are written when it ends, its error line when the hop failed: the minute of the
+# error and the few after it hold them. Looking nowhere else is what keeps this from reading a
+# fortnight of prompts for 500 requests.
+NEAR_ERRORS = """toStartOfMinute(ts) IN (
+      SELECT arrayJoin(arrayMap(minutes -> toStartOfMinute(ts) + toIntervalMinute(minutes), range(-1, 6))) FROM errors)"""
+
+
 def lines_of_errors_sql(source: str, keys: list[str]) -> str:
 	"""The newest line of one log file for each request an error line names, a column per key."""
 	columns = ", ".join(f"argMax({attribute_sql(key)}, ts) AS {key}" for key in keys)
 	return f"""SELECT attributes['rid'] AS rid, {columns}
   FROM logs
-  WHERE product = 'grove' AND source = '{source}' AND ts > now() - {LOOKBACK}
+  WHERE {log_file(source)}
+    AND {NEAR_ERRORS}
     AND attributes['rid'] IN (SELECT rid FROM errors)
   GROUP BY rid"""
 
@@ -381,7 +438,7 @@ ERROR_REQUESTS = f"""WITH errors AS (
   SELECT ts, attributes['machine'] AS host, level, message, attributes['rid'] AS rid,
     if(attributes['err'] != '', attributes['err'], attributes['error']) AS err, attributes['body'] AS body
   FROM logs
-  WHERE product = 'grove' AND source = 'error.log' AND ts > now() - {LOOKBACK} AND attributes['rid'] != ''
+  WHERE {log_file("error.log")} AND attributes['rid'] != ''
   ORDER BY ts DESC
   LIMIT 500
 ),
@@ -409,18 +466,18 @@ def lines_sql(source: str, keys: list[str]) -> str:
   toJSONString(mapFilter((attribute, text) -> attribute NOT IN ({long_keys}), attributes)) AS all_attributes,
   1 AS lines
 FROM logs
-WHERE product = 'grove' AND source = '{source}' AND ts > now() - {LOOKBACK}
+WHERE {log_file(source)}
 ORDER BY ts DESC
 LIMIT 500"""
 
 
-# What clients got over the last quarter of an hour, in one row: the tiles the gateway page opens with.
+# What callers of a model got over the last quarter of an hour, in one row: the tiles the gateway page opens with.
 GATEWAYS_NOW = f"""SELECT count() / 15 AS requests_per_minute,
   100 * countIf(toUInt16OrZero(attributes['status']) >= 500) / greatest(count(), 1) AS error_percent,
   100 * countIf(attributes['status'] = '429') / greatest(count(), 1) AS limited_percent,
   ifNotFinite(quantileIf(0.95)(toFloat64OrZero(attributes['latency_total_ms']), attributes['latency_total_ms'] != ''), 0) AS p95_ms
 FROM logs
-WHERE {CLIENT_REQUESTS} AND ts > now() - INTERVAL 15 MINUTE"""
+WHERE {CLIENT_REQUESTS} AND {INFERENCE} AND ts > now() - INTERVAL 15 MINUTE"""
 GATEWAY_READINGS = ["Requests / min", "5xx", "429", "p95"]
 FLEET_READINGS = [
 	"Expected",
@@ -488,9 +545,9 @@ def add_gateways_now(workbook: Workbook) -> str:
 			],
 			{"Requests / min": {"decimals": 1}, "5xx": PERCENT, "429": PERCENT, "p95": MILLISECONDS},
 		),
-		"Client requests over the last 15 minutes, every gateway together: how many a minute, the share "
-		"answered 5xx, the share answered 429 (a rate limit or no capacity), and the 95th percentile of "
-		"their whole time at the gateway.",
+		"Requests for a model over the last 15 minutes, every gateway together: how many a minute, the "
+		"share answered 5xx, the share answered 429 (a rate limit or no capacity), and the 95th percentile "
+		"of their whole time at the gateway. Model lists, balance reads and scanners are not counted.",
 	)
 
 
@@ -523,24 +580,80 @@ def add_requests(workbook: Workbook) -> list[str]:
 			counts,
 		),
 		workbook.add(
-			"requests-latency",
-			"Request Latency",
-			LATENCY,
-			"Line",
-			time_series(measure("Latency", "value", "max"), MILLISECONDS, min=0),
-			"Median and 95th percentile of a request's whole time at the gateway, upstream included, a minute.",
-		),
-		workbook.add(
 			"requests-failures",
 			"Upstream Failures",
 			requests_sql(
 				"attributes['failure_class']",
-				"AND attributes['failure_class'] NOT IN ('', '-')",
+				"AND attributes['failure_class'] NOT IN ('', '-', 'cancelled')",
 				GATEWAY_LINES,
 			),
 			"Line",
 			counts,
-			"Hops an upstream failed, by how, attempts the client never saw included. Empty while none fail.",
+			"Hops an upstream failed, by how, attempts the client never saw included. A client that left is "
+			+ "under Client Left. Empty while none fail.",
+		),
+		workbook.add(
+			"requests-left",
+			"Client Left",
+			requests_sql("attributes['model']", "AND attributes['failure_class'] = 'cancelled'"),
+			"Line",
+			counts,
+			"Requests whose client went away before the answer ended, by model: before its first byte (499) "
+			+ "or part way through a stream (200). No upstream failed; a stream left before its last frame "
+			+ "has no usage to bill.",
+		),
+	]
+
+
+def add_durations(workbook: Workbook) -> list[str]:
+	"""How long callers waited, and what of it was the gateway's: a model's own speed kept apart from
+	the mix of models and from the client's upload."""
+	milliseconds = time_series(measure("Time", "value", "max"), MILLISECONDS, min=0, split_values=20)
+	on_first_dial = f"{ANSWERED} AND attributes['attempts'] = '1' AND attributes['latency_ttfb_ms'] != ''"
+	return [
+		workbook.add(
+			"requests-first-byte",
+			"Time to First Byte, Streamed",
+			quantiles_sql(
+				"toFloat64OrZero(attributes['latency_ttfb_ms'])",
+				"attributes['model']",
+				f"{ANSWERED} AND {STREAMED} AND attributes['latency_ttfb_ms'] != ''",
+			),
+			"Line",
+			milliseconds,
+			"Median and 95th percentile of the wait for the first byte of a streamed answer, by the model "
+			+ "asked for, a minute: the upload, the gateway and the model's own thinking.",
+		),
+		workbook.add(
+			"requests-whole",
+			"Whole Answer Time, Not Streamed",
+			quantiles_sql(
+				"toFloat64OrZero(attributes['latency_total_ms'])",
+				"attributes['model']",
+				f"{ANSWERED} AND NOT {STREAMED} AND attributes['latency_total_ms'] != ''",
+			),
+			"Line",
+			milliseconds,
+			"Median and 95th percentile of a request answered in one piece, by the model asked for, a minute. "
+			+ "It grows with the answer's length, so read it per model.",
+		),
+		workbook.add(
+			"gateway-first-byte",
+			"Gateway Time before First Byte",
+			quantiles_sql(BEFORE_FIRST_BYTE_MS, "attributes['machine']", on_first_dial),
+			"Line",
+			time_series(measure("Time", "value", "max"), {"decimals": 2, "suffix": " ms"}, min=0),
+			"What the gateway itself added before the client's first byte, a minute: that wait less the "
+			+ "client's upload and the hop's dial, send and wait. Requests answered on their first dial.",
+		),
+		workbook.add(
+			"gateway-upload",
+			"Client Upload",
+			quantiles_sql(UPLOAD_MS, "attributes['machine']", ANSWERED),
+			"Line",
+			milliseconds,
+			"The wait for a request's body to arrive from the client, a minute: the client's network and the "
+			+ "prompt's size, not the gateway.",
 		),
 	]
 
@@ -811,7 +924,8 @@ def add_error_requests(workbook: Workbook) -> str:
 			wrap=["err", "body", "reason", "output"],
 		),
 		"Each error.log line that names a request, joined by rid to that request's access line (path, status, "
-		"model, key) and payload line (prompt, output). body is what the upstream answered. Prompt and output are "
+		"model, key) and payload line (prompt, output), looked for up to 5 minutes after the error: a request "
+		"that ran on longer shows neither. body is what the upstream answered. Prompt and output are "
 		f"blank unless the team logs prompts, and hold their first {PREVIEW_CHARACTERS:,} characters; err, body, "
 		"reason and output show all they hold. A line with no rid is only under Error Lines.",
 	)
@@ -899,8 +1013,8 @@ def add_rate_limited_keys(workbook: Workbook) -> str:
 # row, a chart alone in its row taking all of it.
 GATEWAY = {
 	"Rate": [("requests-status", "requests-model"), ("requests-team",)],
-	"Errors": [("requests-failures",)],
-	"Duration": [("requests-latency",)],
+	"Errors": [("requests-failures", "requests-left")],
+	"Duration": [("requests-first-byte", "requests-whole"), ("gateway-first-byte", "gateway-upload")],
 }
 RATE_LIMITS = {
 	"Refusals": [("limit-refusals", "limit-models")],
@@ -965,6 +1079,7 @@ def add_grove_dashboard(workbook: Workbook) -> None:
 	now = add_gateways_now(workbook)
 	fleet, machines = add_fleet(workbook)
 	add_requests(workbook)
+	add_durations(workbook)
 	add_hosts(workbook)
 	_, persistence = add_redis(workbook)
 	redis_log = add_redis_log(workbook)

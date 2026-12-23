@@ -7,7 +7,7 @@ the Region's datum (`grove/playbooks/README.md` → Vector → datum) and applie
 | File | Owns |
 | --- | --- |
 | `workbook.py` | `Workbook`, `Layout`, chart config helpers, number formats |
-| `grove_dashboard.py` | The SQL and layout of the Grove dashboards, one a component: fleet roster and headline numbers, client requests a minute, rate limits off pathway's access lines (refusals, a team's limit by model, a key's own, and what a fallback took), hosts, redis on the stores (memory, commands and their latency, errors, keys, slow log, persistence, its own log), error lines joined by `rid` to their request's access and payload lines, raw log lines |
+| `grove_dashboard.py` | The SQL and layout of the Grove dashboards, one a component: fleet roster and headline numbers, client requests a minute, how long callers waited and what of it was the gateway's, rate limits off pathway's access lines (refusals, a team's limit by model, a key's own, and what a fallback took), hosts, redis on the stores (memory, commands and their latency, errors, keys, slow log, persistence, its own log), error lines joined by `rid` to their request's access and payload lines, raw log lines |
 | `generate_workbook.py` | Entry point. Prints the workbook as JSON. |
 | `apply.py` | Upserts queries, charts and the dashboards by title into one Insights Workbook, then loads every chart once with `--check` |
 | `test_workbook.py` | Every reference in the generated workbook resolves |
@@ -54,6 +54,22 @@ a dashboard, chart or query of the workbook this file no longer generates and le
 
 A payload line holds a whole prompt, about half a megabyte, so the tables answer only the first 2,000
 characters of `prompt` and `output` and leave both out of `all_attributes`. Datum keeps the whole line.
+
+Datum sorts a box's lines by `service`, then time. Vector ships `payload.log` as `pathway-payload` and the
+other two files as `pathway`, and every read of a file names its service (`log_file`): a chart of access
+lines then opens no prompt. Without it a 7-day chart took 13 s; the lines shipped before the split are
+still stored together, so a span reaching back past it stays slow until datum drops them (30 days).
+Errors with their Request looks for a request's lines only in the minute before an error and the five
+after, for the same reason.
+
+The Gateway page's durations are kept apart by what moves them. Time to First Byte is streamed answers
+only, Whole Answer Time the rest, each by model: one percentile over both, or over every model, follows the
+mix of traffic and not anything's speed. A streamed request is one whose line says `stream: true`, or, on
+a line from a gateway older than that key, one whose answer came in more than one read. Gateway Time before
+First Byte is what the gateway added (the wait for the first byte less the client's upload and the hop's
+dial, send and wait), and Client Upload the wait for the body: pathway's `latency.gateway_ms` on an older
+line holds both. The headline numbers and their percentages count requests for a model, not model lists,
+balance reads or scanners. A client that left is its own chart, not an upstream failure.
 
 Insights cuts a cell to one line and has no row to open, so a table names the columns that wrap instead
 (`wrap` of `table`): what the upstream answered (`body`), `err`, `error` and `reason` on the error tables, and
