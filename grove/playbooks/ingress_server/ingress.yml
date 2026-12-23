@@ -30,6 +30,7 @@
     - fleet_tls
     - install_gateway_agent
     - pathway_memory
+    - pathway_tcp
 
   tasks:
     - name: stop and disable openresty
