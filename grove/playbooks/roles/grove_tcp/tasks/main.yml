@@ -1,0 +1,14 @@
+---
+# A reused connection keeps its congestion window across an idle gap.
+- name: tcp settings
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-grove.conf
+    content: |
+      net.ipv4.tcp_slow_start_after_idle = 0
+    mode: "0644"
+  register: grove_tcp_settings
+
+- name: apply tcp settings
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/60-grove.conf
+  when: grove_tcp_settings is changed
+  changed_when: true
