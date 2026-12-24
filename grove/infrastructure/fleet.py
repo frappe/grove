@@ -20,9 +20,6 @@ from grove.infrastructure.tls import dns_credentials
 from grove.pathway.run import Target
 
 INSTANCE_TYPES_TTL_SEC = 6 * 3600
-# Five minutes for running requests to end.
-DRAIN_ATTEMPTS = 60
-DRAIN_POLL_SECONDS = 5
 
 
 def instance_size(info):
@@ -425,27 +422,6 @@ class PathwayHost(FleetHost):
 		frappe.throw(
 			f"{self.name} kept maintenance={not want}: pathway rejected config.json, see its journal."
 		)
-
-	def drain(self, **reference) -> bool:
-		"""Maintenance on, then wait until the box says no request is running. → whether this call
-		turned it on: whoever did ends it, and a maintenance someone else set stays."""
-		entered = not self.is_in_maintenance
-		if entered:
-			self.db_set("is_in_maintenance", 1)
-			self.apply_config(**reference)
-		for _ in range(DRAIN_ATTEMPTS):
-			try:
-				answer = self.get_in_flight()
-			except requests.RequestException:
-				answer = {}  # a dropped connect: asked again
-			if answer.get("maintenance") and answer.get("in_flight") == 0:
-				return entered
-			time.sleep(DRAIN_POLL_SECONDS)
-		frappe.throw(f"{self.name} still has requests running after {DRAIN_ATTEMPTS} polls in maintenance.")
-
-	def end_maintenance(self, **reference):
-		self.db_set("is_in_maintenance", 0)
-		self.apply_config(**reference)
 
 	@property
 	def memory_variables(self):

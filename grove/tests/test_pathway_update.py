@@ -12,7 +12,6 @@ import requests
 
 from grove.infrastructure.doctype.pathway_update import pathway_update as module
 from grove.infrastructure.doctype.pathway_update.pathway_update import PathwayUpdate
-from grove.infrastructure.fleet import PathwayHost
 from grove.infrastructure.runner import Status, StepHandler
 
 
@@ -29,11 +28,6 @@ def setUpModule():
 class FakeRow(SimpleNamespace):
 	def save(self):
 		pass
-
-
-class FakeGateway(SimpleNamespace):
-	drain = PathwayHost.drain
-	end_maintenance = PathwayHost.end_maintenance
 
 
 def row(server_type, server, status=Status.Pending, **fields):
@@ -318,7 +312,7 @@ class TestRunningMigrations(unittest.TestCase):
 	def gateway(self, in_maintenance=0, in_flight=(0,)):
 		"""A gateway that records what was done to it, answering `in_flight` poll by poll, the last for good."""
 		calls, left = [], list(in_flight)
-		gateway = FakeGateway(
+		gateway = SimpleNamespace(
 			name="gw1", gateway_store="store1", is_in_maintenance=in_maintenance, calls=calls, logged=[]
 		)
 

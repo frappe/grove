@@ -22,7 +22,6 @@ def job(calls):
 		patch.object(frappe, "db", SimpleNamespace(commit=lambda: calls.append("commit"))),
 		patch.object(frappe, "throw", side_effect=frappe.ValidationError),
 		patch("grove.failure.report"),
-		patch("time.sleep"),
 	):
 		yield
 
@@ -40,53 +39,54 @@ def refused_at_the_button(test, method, box):
 class FakeGateway(SimpleNamespace):
 	rotate_admin_token = PathwayHost.rotate_admin_token
 	apply_new_admin_token = PathwayHost.apply_new_admin_token
-	drain = PathwayHost.drain
-	end_maintenance = PathwayHost.end_maintenance
 
 
-def gateway(calls, name="gw1", in_maintenance=0, in_flight=0, rc=0):
+def gateway(calls, name="gw1", rc=0):
 	"""A gateway that records what was done to it in `calls`, shared with the other boxes."""
-	box = FakeGateway(name=name, doctype="Gateway Server", status="Active", is_in_maintenance=in_maintenance)
-
-	def db_set(field, value):
-		setattr(box, field, value)
-		calls.append(f"{name} maintenance {value}")
+	box = FakeGateway(name=name, doctype="Gateway Server", status="Active")
 
 	def deploy_agent(**reference):
 		calls.append(f"{name} deploy")
 		return "play-1", rc
 
-	box.db_set = db_set
-	box.apply_config = lambda **reference: None
-	box.get_in_flight = lambda: {"maintenance": True, "in_flight": in_flight}
 	box.save = lambda: calls.append(f"{name} save {box.admin_token}")
 	box._deploy_agent = deploy_agent
 	return box
 
 
 class FakeStore(SimpleNamespace):
-	install_redis = GatewayStore.install_redis
 	rotate_redis_password = GatewayStore.rotate_redis_password
+	remove_old_redis_password = GatewayStore.remove_old_redis_password
+	queue_password_job = GatewayStore.queue_password_job
 	apply_new_redis_password = GatewayStore.apply_new_redis_password
-	drain_gateways = GatewayStore.drain_gateways
+	forget_old_redis_password = GatewayStore.forget_old_redis_password
+	set_accepted_passwords = GatewayStore.set_accepted_passwords
 	check_took_password = GatewayStore.check_took_password
+	former_password = GatewayStore.former_password
+
+	def get_password(self, field, raise_exception=True):
+		return getattr(self, field)
 
 
 def store(calls, name="store1", rc=0, **fields):
-	box = FakeStore(name=name, doctype="Gateway Store", status="Active", replica_of=None, **fields)
-	box.redis_version, box.play_variables = "8.12.2", {}
+	"""A store holding "old" that records each play with the passwords it was told Redis accepts."""
+	box = FakeStore(name=name, doctype="Gateway Store", status="Active", replica_of=None)
+	box.redis_version, box.redis_password, box.former_redis_password = "8.12.2", "old", ""
+	box.__dict__.update(fields)
 
 	def run_playbook(playbook, extravars):
-		calls.append(f"{name} {playbook}")
+		calls.append(f"{name} {playbook} {extravars}")
 		return "play-2", rc
 
 	box.reload = lambda: None
-	box.save = lambda: calls.append(f"{name} save {box.redis_password}")
+	box.save = lambda: calls.append(f"{name} save {box.redis_password} {box.former_redis_password}")
 	box.run_playbook = run_playbook
-	box.record_redis_version = lambda play_name: None
 	box.queue_vector = lambda: calls.append(f"{name} vector")
-	box.sync_dns_records = lambda: calls.append(f"{name} dns")
 	return box
+
+
+def accepting(name, former):
+	return f"{name} password.yml {{'redis_password': 'new', 'redis_former_password': '{former}'}}"
 
 
 class TestRotatingAnAdminToken(unittest.TestCase):
@@ -108,8 +108,10 @@ class TestRotatingAnAdminToken(unittest.TestCase):
 
 
 class TestRotatingARedisPassword(unittest.TestCase):
-	def rotate(self, box, gateways, calls, replicas=(), raises=None):
+	def run_job(self, job_method, box, gateways, calls, replicas=(), raises=None):
 		docs = {doc.name: doc for doc in (*gateways, *replicas)}
+		for doc in (box, *replicas):
+			doc.play_variables = {"redis_password": "new"}
 		with (
 			job(calls),
 			patch.object(frappe, "get_doc", side_effect=lambda doctype, name: docs[name]),
@@ -118,61 +120,67 @@ class TestRotatingARedisPassword(unittest.TestCase):
 		):
 			if raises:
 				with self.assertRaises(raises):
-					FakeStore.apply_new_redis_password(box)
+					job_method(box)
 			else:
-				FakeStore.apply_new_redis_password(box)
+				job_method(box)
 
-	def test_every_gateway_is_idle_before_the_password_changes_and_serves_after(self):
+	def rotate(self, *args, **kwargs):
+		self.run_job(FakeStore.apply_new_redis_password, *args, **kwargs)
+
+	def remove_old(self, *args, **kwargs):
+		self.run_job(FakeStore.forget_old_redis_password, *args, **kwargs)
+
+	def test_redis_accepts_both_passwords_before_any_gateway_takes_the_new_one(self):
 		calls = []
 		gateways = [gateway(calls, "gw1"), gateway(calls, "gw2")]
 		self.rotate(store(calls), gateways, calls, replicas=[store(calls, "store2")])
 		self.assertEqual(
 			calls,
 			[
-				"gw1 maintenance 1",
-				"gw2 maintenance 1",
-				"store1 save new",
+				"store1 save new old",
 				"commit",
-				"store1 store.yml",
+				accepting("store1", "old"),
+				accepting("store2", "old"),
 				"store1 vector",
-				"store2 store.yml",
 				"store2 vector",
 				"gw1 deploy",
 				"gw2 deploy",
-				"gw1 maintenance 0",
-				"gw2 maintenance 0",
 			],
 		)
 
-	def test_a_gateway_already_in_maintenance_takes_the_password_and_stays_in_it(self):
+	def test_rotating_again_before_the_old_one_is_removed_mints_nothing(self):
 		calls = []
-		self.rotate(store(calls), [gateway(calls, in_maintenance=1)], calls)
-		self.assertEqual(
-			calls, ["store1 save new", "commit", "store1 store.yml", "store1 vector", "gw1 deploy"]
-		)
+		box = store(calls, redis_password="new", former_redis_password="old")
+		self.rotate(box, [gateway(calls)], calls)
+		self.assertEqual(calls, [accepting("store1", "old"), "store1 vector", "gw1 deploy"])
 
-	def test_a_gateway_that_never_goes_idle_changes_nothing_and_all_serve_again(self):
-		calls = []
-		gateways = [gateway(calls, "gw1"), gateway(calls, "gw2", in_flight=3), gateway(calls, "gw3")]
-		self.rotate(store(calls), gateways, calls, raises=frappe.ValidationError)
-		self.assertEqual(
-			calls, ["gw1 maintenance 1", "gw2 maintenance 1", "gw1 maintenance 0", "gw2 maintenance 0"]
-		)
-
-	def test_a_store_whose_play_fails_leaves_its_gateways_refusing(self):
+	def test_a_store_that_does_not_take_the_new_password_reaches_no_gateway(self):
 		calls = []
 		self.rotate(store(calls, rc=2), [gateway(calls)], calls, raises=frappe.ValidationError)
-		self.assertEqual(calls, ["gw1 maintenance 1", "store1 save new", "commit", "store1 store.yml"])
+		self.assertEqual(calls, ["store1 save new old", "commit", accepting("store1", "old")])
 
-	def test_the_rotation_never_waits_on_dns(self):
+	def test_a_gateway_that_fails_its_deploy_stops_the_rotation_with_the_old_password_kept(self):
 		calls = []
-		self.rotate(store(calls), [gateway(calls)], calls, replicas=[store(calls, "store2")])
-		self.assertFalse([call for call in calls if call.endswith("dns")])
+		box = store(calls)
+		gateways = [gateway(calls, "gw1", rc=2), gateway(calls, "gw2")]
+		self.rotate(box, gateways, calls, raises=frappe.ValidationError)
+		self.assertNotIn("gw2 deploy", calls)
+		self.assertEqual(box.former_redis_password, "old")
 
-	def test_a_gateway_that_fails_its_deploy_stays_in_maintenance(self):
+	def test_the_old_password_is_forgotten_once_redis_has_stopped_accepting_it(self):
 		calls = []
-		self.rotate(store(calls), [gateway(calls, rc=2)], calls, raises=frappe.ValidationError)
-		self.assertNotIn("gw1 maintenance 0", calls)
+		box = store(calls, redis_password="new", former_redis_password="old")
+		self.remove_old(box, [gateway(calls)], calls, replicas=[store(calls, "store2")])
+		self.assertEqual(calls, [accepting("store1", ""), accepting("store2", ""), "store1 save new "])
+
+	def test_a_redis_that_keeps_the_old_password_leaves_it_to_remove_again(self):
+		calls = []
+		box = store(calls, rc=2, redis_password="new", former_redis_password="old")
+		self.remove_old(box, [], calls, raises=frappe.ValidationError)
+		self.assertEqual(box.former_redis_password, "old")
+
+	def test_there_is_nothing_to_remove_before_a_rotation(self):
+		refused_at_the_button(self, FakeStore.remove_old_redis_password, store([]))
 
 	def test_a_store_the_play_cannot_run_on_is_refused(self):
 		"""A replica, a store that is not Active, and one on the packaged Redis: no redis_version."""
@@ -182,6 +190,6 @@ class TestRotatingARedisPassword(unittest.TestCase):
 			{"status": "Broken"},
 			{"redis_version": None},
 		):
-			box = store([], "store2")
-			box.__dict__.update(fields)
-			refused_at_the_button(self, FakeStore.rotate_redis_password, box)
+			box = store([], "store2", former_redis_password="old", **fields)
+			for button in (FakeStore.rotate_redis_password, FakeStore.remove_old_redis_password):
+				refused_at_the_button(self, button, box)

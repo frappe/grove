@@ -17,7 +17,8 @@ from grove.pathway.run import Target
 # Order rows are added at insert. Ingresses first: they sit downstream of the gateways that call them.
 SERVER_TYPES = (("ingresses", "Ingress Server"), ("gateways", "Gateway Server"))
 STOPPED = "Stopped"
-# Polls 5 seconds apart: a minute for the new binary to answer.
+# Polls 5 seconds apart: five minutes for running requests to end, one for the new binary to answer.
+DRAIN_ATTEMPTS = 60
 MIGRATE_ATTEMPTS = 12
 POLL_SECONDS = 5
 
@@ -204,7 +205,7 @@ class PathwayUpdate(StepHandler, Document):
 			self.check_repo_unchanged()
 			server = frappe.get_doc(step.server_type, step.server)
 			migrates = bool(self.run_migrations) and step.server_type == "Gateway Server"
-			lifts = migrates and server.drain(reference_doctype=self.doctype, reference_docname=self.name)
+			lifts = migrates and self.drain(server)
 			play_name, rc = server._deploy_agent(
 				release=self.release, reference_doctype=self.doctype, reference_docname=self.name
 			)
@@ -217,6 +218,25 @@ class PathwayUpdate(StepHandler, Document):
 		step.save()
 		if rc != 0:
 			frappe.throw(f"deploy_agent.yml failed on {step.server} (Ansible Play {play_name}).")
+
+	def drain(self, gateway):
+		"""Maintenance on, then wait until the box says no request is running, so nothing of the old
+		binary is still writing its store. → whether this update turned it on, and so lifts it."""
+		lifts = not gateway.is_in_maintenance
+		if lifts:
+			gateway.db_set("is_in_maintenance", 1)
+			gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
+		for _ in range(DRAIN_ATTEMPTS):
+			try:
+				answer = gateway.get_in_flight()
+			except requests.RequestException:
+				answer = {}  # a dropped connect: asked again
+			if answer.get("maintenance") and answer.get("in_flight") == 0:
+				return lifts
+			time.sleep(POLL_SECONDS)
+		frappe.throw(
+			f"{gateway.name} still has requests running after {DRAIN_ATTEMPTS} polls in maintenance."
+		)
 
 	def migrate(self, gateway, step, lifts):
 		"""Have the box run its release's one-off migrations, log what it says it did, then serve
@@ -236,7 +256,8 @@ class PathwayUpdate(StepHandler, Document):
 		if not lifts:
 			step.output = "Still in maintenance: it was before this update."
 			return
-		gateway.end_maintenance(reference_doctype=self.doctype, reference_docname=self.name)
+		gateway.db_set("is_in_maintenance", 0)
+		gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
 
 	def record_migrations(self, gateway, done):
 		"""They change the store, not the gateway that ran them: a Store Migration Log for each."""
