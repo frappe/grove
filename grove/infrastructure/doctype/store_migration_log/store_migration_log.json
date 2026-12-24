@@ -1,0 +1,92 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-25 00:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "gateway_store",
+  "migration",
+  "column_break_run",
+  "release",
+  "gateway_server",
+  "pathway_update"
+ ],
+ "fields": [
+  {
+   "fieldname": "gateway_store",
+   "fieldtype": "Link",
+   "label": "Gateway Store",
+   "options": "Gateway Store",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1,
+   "search_index": 1,
+   "description": "The store whose records the migration changed."
+  },
+  {
+   "description": "What the box said it did, in its own words.",
+   "fieldname": "migration",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Migration",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_run",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "The pathway release whose binary ran it.",
+   "fieldname": "release",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Release",
+   "read_only": 1
+  },
+  {
+   "fieldname": "gateway_server",
+   "fieldtype": "Link",
+   "label": "Gateway Server",
+   "options": "Gateway Server",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "The gateway that ran it, in maintenance with no request running."
+  },
+  {
+   "fieldname": "pathway_update",
+   "fieldtype": "Link",
+   "label": "Pathway Update",
+   "options": "Pathway Update",
+   "read_only": 1,
+   "description": "The update that asked for it."
+  }
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-12-25 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Infrastructure",
+ "name": "Store Migration Log",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

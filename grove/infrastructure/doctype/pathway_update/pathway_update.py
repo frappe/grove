@@ -213,9 +213,9 @@ class PathwayUpdate(StepHandler, Document):
 		)
 
 	def migrate(self, gateway, step, lifts):
-		"""Have the box run its release's one-off migrations, keep what it says it did on the row,
-		then serve again. Asked until the new binary answers: just after the reload the old one,
-		which may not know them, can still hold the port."""
+		"""Have the box run its release's one-off migrations, log what it says it did, then serve
+		again. Asked until the new binary answers: just after the reload the old one, which may not
+		know them, can still hold the port."""
 		target, refusal = Target.of(gateway), None
 		for _ in range(MIGRATE_ATTEMPTS):
 			try:
@@ -226,12 +226,24 @@ class PathwayUpdate(StepHandler, Document):
 				time.sleep(POLL_SECONDS)
 		else:
 			frappe.throw(f"{gateway.name} did not run its migrations: {refusal}")
-		step.migrations = "\n".join(done)
+		self.record_migrations(gateway, done)
 		if not lifts:
 			step.output = "Still in maintenance: it was before this update."
 			return
 		gateway.db_set("is_in_maintenance", 0)
 		gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
+
+	def record_migrations(self, gateway, done):
+		"""They change the store, not the gateway that ran them: a Store Migration Log for each."""
+		for migration in done:
+			frappe.new_doc(
+				"Store Migration Log",
+				gateway_store=gateway.gateway_store,
+				migration=migration,
+				release=self.release,
+				gateway_server=gateway.name,
+				pathway_update=self.name,
+			).insert()
 
 	def finish(self, success_status=Status.Success):
 		"""A row that failed earlier and was passed over still fails the update."""

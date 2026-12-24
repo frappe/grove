@@ -59,7 +59,7 @@
   {
    "default": "0",
    "depends_on": "eval:doc.gateways",
-   "description": "For a release that changes what the gateway store already holds. Each Gateway Server goes into maintenance, waits until no request is running, takes the release, runs the one-off migrations that release ships and serves again. What the box ran is kept on its row, under Migrations.",
+   "description": "For a release that changes what the gateway store already holds. Each Gateway Server goes into maintenance, waits until no request is running, takes the release, runs the one-off migrations that release ships and serves again. Each migration the box ran is kept as a Store Migration Log.",
    "fieldname": "run_migrations",
    "fieldtype": "Check",
    "label": "Run Migrations"
@@ -114,7 +114,12 @@
    "read_only": 1
   }
  ],
- "links": [],
+ "links": [
+  {
+   "link_doctype": "Store Migration Log",
+   "link_fieldname": "pathway_update"
+  }
+ ],
  "modified": "2026-12-25 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",

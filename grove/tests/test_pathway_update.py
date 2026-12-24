@@ -296,7 +296,9 @@ class TestRunningMigrations(unittest.TestCase):
 	def gateway(self, in_maintenance=0, in_flight=(0,)):
 		"""A gateway that records what was done to it, answering `in_flight` poll by poll, the last for good."""
 		calls, left = [], list(in_flight)
-		gateway = SimpleNamespace(name="gw1", is_in_maintenance=in_maintenance, calls=calls)
+		gateway = SimpleNamespace(
+			name="gw1", gateway_store="store1", is_in_maintenance=in_maintenance, calls=calls, logged=[]
+		)
 
 		def db_set(field, value):
 			setattr(gateway, field, value)
@@ -318,7 +320,11 @@ class TestRunningMigrations(unittest.TestCase):
 	def deploy(
 		self, gateway, answers=({"migrations": ["spend carried"]},), server_type="Gateway Server", raises=None
 	):
-		step = row(server_type, "gw1", output=None, migrations=None)
+		step = row(server_type, "gw1", output=None)
+
+		def log(doctype, **fields):
+			gateway.logged.append((doctype, fields))
+			return Mock()
 
 		def post(path, body):
 			gateway.calls.append(path)
@@ -330,6 +336,7 @@ class TestRunningMigrations(unittest.TestCase):
 		with (
 			patch.object(frappe, "get_doc", return_value=gateway),
 			patch.object(frappe, "db", SimpleNamespace(commit=Mock())),
+			patch.object(frappe, "new_doc", log),
 			patch.object(module, "Target", Mock(of=Mock(return_value=Mock(post=post)))),
 			patch.object(module.time, "sleep"),
 			refused(),
@@ -347,21 +354,35 @@ class TestRunningMigrations(unittest.TestCase):
 		self.assertEqual(
 			gateway.calls, ["maintenance 1", "config", "deploy", "migrate", "maintenance 0", "config"]
 		)
-		self.assertEqual((step.status, step.migrations, step.output), (Status.Success, "spend carried", None))
+		self.assertEqual((step.status, step.output), (Status.Success, None))
 
 	def test_the_box_is_asked_again_until_the_new_binary_answers(self):
 		gateway = self.gateway()
-		step = self.deploy(
-			gateway, answers=(requests.ConnectionError("refused"), {"migrations": ["one", "two"]})
-		)
+		self.deploy(gateway, answers=(requests.ConnectionError("refused"), {"migrations": ["one"]}))
 		self.assertEqual(gateway.calls.count("migrate"), 2)
-		self.assertEqual(step.migrations, "one\ntwo")
+
+	def test_each_migration_the_box_ran_is_logged_against_its_store(self):
+		gateway = self.gateway()
+		self.deploy(gateway, answers=({"migrations": ["one", "two"]},))
+		run = {
+			"gateway_store": "store1",
+			"release": "v0.0.4",
+			"gateway_server": "gw1",
+			"pathway_update": "u1",
+		}
+		self.assertEqual(
+			gateway.logged,
+			[
+				("Store Migration Log", {**run, "migration": "one"}),
+				("Store Migration Log", {**run, "migration": "two"}),
+			],
+		)
 
 	def test_a_gateway_already_in_maintenance_is_left_in_it(self):
 		gateway = self.gateway(in_maintenance=1)
 		step = self.deploy(gateway)
 		self.assertEqual(gateway.calls, ["deploy", "migrate"])
-		self.assertEqual(step.migrations, "spend carried")
+		self.assertEqual(len(gateway.logged), 1)
 		self.assertIn("Still in maintenance", step.output)
 
 	def test_a_gateway_that_never_goes_idle_is_not_deployed(self):
@@ -377,8 +398,8 @@ class TestRunningMigrations(unittest.TestCase):
 
 	def test_an_ingress_is_deployed_as_ever(self):
 		gateway = self.gateway()
-		step = self.deploy(gateway, server_type="Ingress Server")
-		self.assertEqual((gateway.calls, step.migrations), (["deploy"], None))
+		self.deploy(gateway, server_type="Ingress Server")
+		self.assertEqual((gateway.calls, gateway.logged), (["deploy"], []))
 
 
 class TestTheEnd(unittest.TestCase):
