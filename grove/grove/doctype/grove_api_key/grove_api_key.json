@@ -15,7 +15,6 @@
   "expires_at",
   "revoked_at",
   "key_hash",
-  "former_hashes",
   "api_secret",
   "masked",
   "section_access",
@@ -106,14 +105,6 @@
    "read_only": 1
   },
   {
-   "description": "The hashes the key had before its rotations, oldest first. A gateway moves the record it holds under one of them to Key Hash.",
-   "fieldname": "former_hashes",
-   "fieldtype": "Small Text",
-   "hidden": 1,
-   "label": "Former Key Hashes",
-   "read_only": 1
-  },
-  {
    "fieldname": "api_secret",
    "fieldtype": "Password",
    "label": "API Secret",
@@ -153,9 +144,14 @@
    "group": "History",
    "link_doctype": "Key Transfer",
    "link_fieldname": "api_key"
+  },
+  {
+   "group": "History",
+   "link_doctype": "Key Rotation",
+   "link_fieldname": "api_key"
   }
  ],
- "modified": "2026-12-24 23:30:00.000000",
+ "modified": "2026-12-19 18:30:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Grove API Key",
