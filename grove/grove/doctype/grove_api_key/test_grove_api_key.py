@@ -658,7 +658,7 @@ class IntegrationTestExpiry(IntegrationTestCase):
 
 
 class IntegrationTestRotation(IntegrationTestCase):
-	"""A new secret on the same key: the hash it had is logged, sent as `former`, and its bucket rebuilt."""
+	"""A new secret on the same key: the hash it had is kept, sent as `former`, and its bucket rebuilt."""
 
 	@classmethod
 	def setUpClass(cls):
@@ -693,7 +693,7 @@ class IntegrationTestRotation(IntegrationTestCase):
 		doc.revoke()
 		with self.assertRaisesRegex(frappe.ValidationError, "stays revoked"):
 			doc.rotate()
-		self.assertFalse(frappe.db.exists("Key Rotation", {"api_key": doc.name}))
+		self.assertFalse(doc.reload().former_hashes)
 
 
 class IntegrationTestTransfer(IntegrationTestCase):

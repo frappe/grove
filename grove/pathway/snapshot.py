@@ -24,7 +24,6 @@ from grove.access import (
 	team_grants,
 )
 from grove.billing.pricing import nano
-from grove.grove.doctype.key_rotation.key_rotation import former_hashes
 from grove.pathway import routes
 
 
@@ -52,7 +51,9 @@ def effective_keys(names=None):
 	if names is not None:
 		filters["name"] = ("in", sorted(names))
 	keys = frappe.get_all(
-		"Grove API Key", filters=filters, fields=["name", "key_hash", "team", "geography", "cap"]
+		"Grove API Key",
+		filters=filters,
+		fields=["name", "key_hash", "former_hashes", "team", "geography", "cap"],
 	)
 	if not keys:
 		return []
@@ -67,7 +68,6 @@ def effective_keys(names=None):
 	memberships = group_rows(team_names)
 	own_groups = group_rows(key_names, "Grove API Key")
 	where = group_geographies()
-	former = former_hashes(key_names)
 	records = []
 	for k in sorted(keys, key=lambda k: k.key_hash or ""):
 		team = teams.get(k.team)
@@ -87,7 +87,7 @@ def effective_keys(names=None):
 				"budget": nano(k.cap or 0),
 				"budget_window": "total" if team.key_cap_window == "Total" else "month",
 				# Only on a rotated key: a box moves the record it holds under one of these to `key_hash`.
-				**({"former": former[k.name]} if k.name in former else {}),
+				**({"former": k.former_hashes} if k.former_hashes else {}),
 			}
 		)
 	return records
@@ -143,10 +143,13 @@ def wire_limits(rows):
 
 def dirty_buckets(since):
 	"""The key buckets a save after `since` moved: a saved key's own — revoked or not, a revoke
-	being what empties its slot — the one a rotated key left, and a saved team's every live key's,
+	being what empties its slot — the ones a rotated key left, and a saved team's every live key's,
 	its grants riding on each."""
-	hashes = frappe.get_all("Grove API Key", filters={"modified": (">", since)}, pluck="key_hash")
-	hashes += frappe.get_all("Key Rotation", filters={"creation": (">", since)}, pluck="key_hash")
+	saved = {"modified": (">", since)}
+	hashes = frappe.get_all("Grove API Key", filters=saved, pluck="key_hash")
+	rotated = {**saved, "former_hashes": ("is", "set")}
+	for former in frappe.get_all("Grove API Key", filters=rotated, pluck="former_hashes"):
+		hashes += former.split(",")
 	teams = frappe.get_all("Grove Team", filters={"modified": (">", since)}, pluck="name")
 	if teams:
 		hashes += frappe.get_all(

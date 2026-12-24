@@ -23,7 +23,7 @@ def gateway(name):
 
 
 class TestDirtyBuckets(unittest.TestCase):
-	"""Which key buckets a tick rebuilds: a saved key's own, the one a rotated key left, a saved
+	"""Which key buckets a tick rebuilds: a saved key's own, the ones a rotated key left, a saved
 	team's every live key's."""
 
 	def dirty(self, keys=(), teams=(), team_keys=(), rotated=()):
@@ -33,7 +33,7 @@ class TestDirtyBuckets(unittest.TestCase):
 			self.asked.append((doctype, filters))
 			if doctype == "Grove Team":
 				return list(teams)
-			if doctype == "Key Rotation":
+			if "former_hashes" in filters:
 				return list(rotated)
 			return list(team_keys) if "team" in filters else list(keys)
 
@@ -44,9 +44,10 @@ class TestDirtyBuckets(unittest.TestCase):
 		self.assertEqual(self.dirty(keys=["aa"]), {AA})
 		self.assertEqual(self.asked[0], ("Grove API Key", {"modified": (">", STAMP)}))
 
-	def test_a_rotated_key_dirties_the_bucket_it_left_too(self):
-		self.assertEqual(self.dirty(keys=["bb"], rotated=["aa"]), {AA, BB})
-		self.assertEqual(self.asked[1], ("Key Rotation", {"creation": (">", STAMP)}))
+	def test_a_rotated_key_dirties_the_buckets_it_left_too(self):
+		self.assertEqual(self.dirty(keys=["cc"], rotated=["aa,bb"]), {AA, BB, snapshot.bucket_of("cc")})
+		rotated = {"modified": (">", STAMP), "former_hashes": ("is", "set")}
+		self.assertEqual(self.asked[1], ("Grove API Key", rotated))
 
 	def test_a_saved_team_dirties_its_live_keys_buckets(self):
 		self.assertEqual(self.dirty(teams=["T-1"], team_keys=["aa", "bb"]), {AA, BB})

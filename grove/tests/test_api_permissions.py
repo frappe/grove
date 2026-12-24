@@ -425,7 +425,6 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 
 		self.assertEqual(row["name"], minted["name"])
 		self.assertNotEqual(row["api_key"], minted["api_key"])
-		self.assertEqual(frappe.db.count("Key Rotation", {"api_key": minted["name"]}), 1)
 
 	def test_a_bulk_revoke_is_refused_whole_for_a_key_of_another_team(self):
 		team, other = "probe-revoker-bulk", "probe-revoker-bulk-other"

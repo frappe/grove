@@ -38,6 +38,7 @@ class GroveAPIKey(Document):
 		cap: DF.Currency
 		expires_at: DF.Datetime | None
 		expiry: DF.Literal["Never", "1 Day", "7 Days", "14 Days", "30 Days"]
+		former_hashes: DF.SmallText | None
 		geography: DF.Link
 		key_hash: DF.Data | None
 		masked: DF.Data | None
@@ -165,13 +166,13 @@ class GroveAPIKey(Document):
 	def rotate(self):
 		"""A new secret on the same key: name, team, cap, usage and limits stay. The next push
 		takes the old secret off the gateways and moves what the key spent to the new one, off the
-		hash kept in `Key Rotation`. Returns the secret, readable this once."""
+		hash kept in `former_hashes`. Returns the secret, readable this once."""
 		if self.status != "active":
 			frappe.throw(_("A revoked key stays revoked. Mint a new one."))
-		former = self.key_hash
+		# ponytail: every former hash rides every push of the key; keep the last few if a key is ever rotated hundreds of times.
+		self.former_hashes = ",".join(filter(None, [self.former_hashes, self.key_hash]))
 		secret = self.set_secret()
 		self.save()
-		frappe.get_doc({"doctype": "Key Rotation", "api_key": self.name, "key_hash": former}).insert()
 		return secret
 
 	def transfer(self, to_team: str, title: str | None = None):

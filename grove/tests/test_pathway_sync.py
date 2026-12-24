@@ -272,8 +272,6 @@ class TestEffectiveKeys(unittest.TestCase):
 				return list(models)
 			if doctype == "Model Group":
 				return list(group_docs)
-			if doctype == "Key Rotation":
-				return []
 			raise AssertionError(f"unexpected get_all({doctype})")
 
 		with (
@@ -388,7 +386,6 @@ class TestEffectiveKeys(unittest.TestCase):
 				"Grove Model Row": 1,
 				"Model Group Row": 2,
 				"Model Group": 1,
-				"Key Rotation": 1,
 			},
 		)
 
