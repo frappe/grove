@@ -23,7 +23,7 @@ NODE_METRICS_PATH = "/metrics/node"
 GPU_METRICS_PATH = "/metrics/gpu"
 
 
-@frappe.whitelist(allow_guest=True, methods=["GET"])
+@frappe.whitelist(allow_guest=True, methods=["GET"], rate_limit=None)  # nosemgrep
 def targets(agent: str, kind: str = "engine", token: str = ""):
 	"""Prometheus http_sd list for one Monitoring Agent. Two kinds because they are scraped at
 	different intervals. A raw Response, not a return value: http_sd wants a bare JSON array, and

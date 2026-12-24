@@ -61,8 +61,8 @@ class NamedHost(Server):
 
 	def set_secret(self, field):
 		"""Generate the Password `field` unless a value stands behind it. Checked through get_password:
-		a saved Password reads back as asterisks even when its __Auth row is gone. Clearing the field
-		and saving rotates it; the box holds the old value until its next deploy."""
+		a saved Password reads back as asterisks even when its __Auth row is gone. A Rotate button
+		replaces it and takes the new one to the box."""
 		if not self.get_password(field, raise_exception=False):
 			setattr(self, field, frappe.generate_hash(length=48))
 
@@ -334,6 +334,35 @@ class PathwayHost(FleetHost):
 			f"Deploying agent {self.agent_version} to {self.name} — watch its Ansible Plays.",
 			alert=True,
 		)
+
+	@frappe.whitelist(methods=["POST"])
+	def rotate_admin_token(self):
+		"""Button: a new admin token, here and on the box."""
+		if self.status != "Active":
+			frappe.throw(f"{self.name} is {self.status} — only an Active server's admin token is rotated.")
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"apply_new_admin_token",
+			queue="long",
+			timeout=1200,
+			enqueue_after_commit=True,
+		)
+		frappe.msgprint(f"Rotating the admin token of {self.name} — watch its Ansible Plays.", alert=True)
+
+	@failure.reports_failure(mark_broken=False)
+	def apply_new_admin_token(self):
+		"""Job: minted here, not at the button, so the deploy follows at once. From the save until
+		the play restarts pathway the box still holds the old token, and every admin call to it
+		fails. A failed play leaves it so: Deploy Agent again."""
+		self.admin_token = frappe.generate_hash(length=48)
+		self.save()
+		# Kept before the play: the box may take the token even when the play fails.
+		frappe.db.commit()  # nosemgrep
+		play_name, rc = self._deploy_agent()
+		if rc != 0:
+			frappe.throw(f"{self.name} still holds its old admin token (Ansible Play {play_name}).")
+		return play_name, rc
 
 	@frappe.whitelist()
 	def migrate_to_vector(self):

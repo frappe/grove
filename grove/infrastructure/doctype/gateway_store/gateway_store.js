@@ -35,6 +35,42 @@ frappe.ui.form.on("Gateway Store", {
 					)
 			);
 		}
+		if (frm.doc.status === "Active" && !frm.doc.replica_of && frm.doc.redis_version) {
+			const rotating = frm.doc.former_redis_password;
+			frm.add_custom_button(
+				__("Rotate Redis Password"),
+				() =>
+					grove.confirm_call(
+						frm,
+						rotating
+							? __(
+									"{0} still accepts its old Redis password. Take the new one to the store, its replicas and each gateway again? Nothing new is minted.",
+									[frm.doc.name]
+							  )
+							: __(
+									"Mint a new Redis password for {0}? Redis accepts it beside the old one, then each gateway on it restarts onto the new one.",
+									[frm.doc.name]
+							  ),
+						"rotate_redis_password"
+					),
+				__("Danger")
+			);
+			if (rotating) {
+				frm.add_custom_button(
+					__("Remove Old Redis Password"),
+					() =>
+						grove.confirm_call(
+							frm,
+							__(
+								"Stop {0} accepting its old Redis password? A gateway that has not taken the new one is locked out of Redis.",
+								[frm.doc.name]
+							),
+							"remove_old_redis_password"
+						),
+					__("Danger")
+				);
+			}
+		}
 		if (frm.doc.status !== "Terminated") {
 			frm.add_custom_button(
 				__("Resize Server"),

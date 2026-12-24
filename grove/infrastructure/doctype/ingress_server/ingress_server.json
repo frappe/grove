@@ -163,7 +163,7 @@
    "description": "When a Projection run last confirmed this box holds the desired state \u2014 stamped on every in-sync check and every successful push, never on failure. Goes stale = the box is unreachable or rejecting pushes; the failed Pathway Sync rows say why."
   },
   {
-   "description": "Generated on insert. Authenticates every control-plane push, and the agent refuses to start without it.",
+   "description": "Generated on insert; Rotate Admin Token replaces it. Authenticates every control-plane push, and the agent refuses to start without it.",
    "fieldname": "admin_token",
    "fieldtype": "Password",
    "label": "Admin Token",
@@ -178,7 +178,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-30 13:00:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Ingress Server",

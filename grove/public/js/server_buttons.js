@@ -14,6 +14,21 @@ grove.add_agent_buttons = function (frm, group) {
 			),
 		group
 	);
+	if (frm.doc.status === "Active") {
+		frm.add_custom_button(
+			__("Rotate Admin Token"),
+			() =>
+				grove.confirm_call(
+					frm,
+					__(
+						"Mint a new admin token for {0} and deploy it? Its agent restarts, and Grove's calls to it fail until the deploy ends.",
+						[frm.doc.name]
+					),
+					"rotate_admin_token"
+				),
+			group
+		);
+	}
 	frm.add_custom_button(
 		__("Update Memory Limit"),
 		() =>

@@ -11,7 +11,7 @@ playbooks/
   inference_server/   provision.yml  serve.yml  reconfigure.yml  container_state.yml  teardown.yml  deploy_tls.yml
   machine/            grow_root.yml  scan_gpus.yml     — box-level, no role layered on yet
   monitoring_agent/   agent.yml  config.yml  exporters.yml  push_targets.yml  vector.yml
-  gateway_store/      store.yml  stop.yml  ping.yml     — Redis only, shared by a Network's gateways
+  gateway_store/      store.yml  password.yml  stop.yml  ping.yml     — Redis only, shared by a Network's gateways
   roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  grove_tcp  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector
 ```
 
@@ -118,7 +118,7 @@ spool when the store refuses.
 never 8.14. `tasks/repository.yml` adds the repository and picks that package; a
 line with nothing at the floor fails there, before anything is stopped. The repository's signing key
 comes from `packages.redis.io/keys/deb` and is pinned by SHA-256 (`redis_key_sha256`): Redis revoked the
-key before it as compromised on 2026-12-16, and a keyring file holding anything else is replaced. Two stores set up on different
+key before it as compromised on 2026-12-16, and a keyring file holding anything else is replaced. `store.yml` runs this role before `auditd`: a store set up before the change fails every apt cache refresh until it holds the new key. Two stores set up on different
 days can be on different patch releases, so a Gateway Store's `redis_version` is what the box reported
 (the role's last task), not the setting.
 
@@ -138,7 +138,7 @@ hand outlives package upgrades. Their `/etc/redis`, `/var/lib/redis` and `/var/l
 the install scripts chown those back to `redis` every time. A config or unit that changed restarts
 Redis; persistence is checked on the running server as well.
 
-Only Setup (`store.yml`) runs the role, so this is what a new store gets. A store set up before it keeps
+Only Setup (`store.yml`) runs the whole role, so this is what a new store gets. A store set up before it keeps
 the packaged Redis: nothing moves it, and Setup is offered on a Pending or Broken store alone. The role
 is not for such a store. It copies no data, and with the packaged Redis still holding port 6379
 `store-redis` fails to start. For those stores the backups and log shipping still read the packaged
@@ -151,6 +151,13 @@ A replica (a Gateway Store with **Replica Of**) runs the same play with one more
 file as before, so nothing restarts it. `store.yml` then waits up to a minute for
 `master_link_status:up` and fails the Setup without it. The master is not touched: no config, no
 restart. It forks once to send the first copy.
+
+`password.yml` runs the role's `password` tasks alone, on a store that is serving. One
+`ACL SETUSER default resetpass >new >old` tells the running Redis which passwords to accept: both while
+`redis_former_password` is passed, the new one alone without it. On a replica `masterauth` is set the
+same way. Nothing restarts, so no client is dropped, and a client holding the old password keeps
+working until it is taken away. The config file then takes the new password alone: what a restart
+comes up with, and what Setup would write, so a later Setup finds nothing to restart for.
 
 ## Monitoring
 
