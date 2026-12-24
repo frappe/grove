@@ -8,6 +8,7 @@
  "engine": "InnoDB",
  "field_order": [
   "spend_limit",
+  "max_realtime_sessions",
   "limit_scope",
   "limits",
   "key_limits"
@@ -21,6 +22,14 @@
    "in_list_view": 1,
    "label": "Spend Limit (USD / month)",
    "precision": "9"
+  },
+  {
+   "default": "0",
+   "description": "Realtime sessions the team's keys may hold open at once, all together. 0: no cap.",
+   "fieldname": "max_realtime_sessions",
+   "fieldtype": "Int",
+   "label": "Max Realtime Sessions",
+   "non_negative": 1
   },
   {
    "depends_on": "eval:doc.limit_scope != \"Key\"",
@@ -54,7 +63,7 @@
    "link_fieldname": "tier"
   }
  ],
- "modified": "2026-11-28 01:00:00.000000",
+ "modified": "2026-12-25 01:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Tier",

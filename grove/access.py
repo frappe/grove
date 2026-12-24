@@ -8,7 +8,7 @@ records, and the GATEWAY resolves the two at request time. That is what stops a 
 group from invalidating every key beneath it."""
 
 import frappe
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 LIMIT_TABLES = {"Model": "limits", "Key": "key_limits"}
 DEFAULT_LIMITS = (
@@ -142,6 +142,14 @@ def limit_scopes(teams):
 	scopes = dict(frappe.get_all("Tier", fields=["name", "limit_scope"], as_list=True))
 	fallback = default_tier()
 	return {team: scopes.get(named or fallback) or "Model" for team, named in teams.items()}
+
+
+def realtime_session_caps(teams):
+	"""{team: realtime sessions its keys may hold open at once} for `teams` ({team: tier}; blank is
+	the default tier). 0: no cap."""
+	caps = dict(frappe.get_all("Tier", fields=["name", "max_realtime_sessions"], as_list=True))
+	fallback = default_tier()
+	return {team: cint(caps.get(named or fallback)) for team, named in teams.items()}
 
 
 def limits_in_force(teams, scopes=None):

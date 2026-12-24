@@ -490,7 +490,8 @@ class TestEffectiveTeams(unittest.TestCase):
 
 	def test_a_team_carries_its_verdicts_and_its_tiers_rows_sorted_by_name(self):
 		"""pathway, internal/transport/http/admin.go `adminTeam`: team, limited, log_payloads,
-		cap_message, allowed_ips, limits, key_limits. It refuses a field it does not know."""
+		cap_message, allowed_ips, limits, key_limits, and max_realtime_sessions when the tier sets
+		one. It refuses a field it does not know."""
 		trial = self.team("T-1", suspended=1, log_payloads=1, cap_message="trial over")
 		teams = self.teams(
 			[self.team("T-2", tier="Growth"), trial],
