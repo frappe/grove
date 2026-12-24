@@ -65,6 +65,7 @@ def gateway(calls, name="gw1", in_maintenance=0, in_flight=0, rc=0):
 
 
 class FakeStore(SimpleNamespace):
+	install_redis = GatewayStore.install_redis
 	rotate_redis_password = GatewayStore.rotate_redis_password
 	apply_new_redis_password = GatewayStore.apply_new_redis_password
 	drain_gateways = GatewayStore.drain_gateways
@@ -73,14 +74,18 @@ class FakeStore(SimpleNamespace):
 
 def store(calls, name="store1", rc=0, **fields):
 	box = FakeStore(name=name, doctype="Gateway Store", status="Active", replica_of=None, **fields)
+	box.redis_version, box.play_variables = "8.12.2", {}
 
-	def setup():
-		calls.append(f"{name} setup")
+	def run_playbook(playbook, extravars):
+		calls.append(f"{name} {playbook}")
 		return "play-2", rc
 
 	box.reload = lambda: None
 	box.save = lambda: calls.append(f"{name} save {box.redis_password}")
-	box.provision = setup
+	box.run_playbook = run_playbook
+	box.record_redis_version = lambda play_name: None
+	box.queue_vector = lambda: calls.append(f"{name} vector")
+	box.sync_dns_records = lambda: calls.append(f"{name} dns")
 	return box
 
 
@@ -128,8 +133,10 @@ class TestRotatingARedisPassword(unittest.TestCase):
 				"gw2 maintenance 1",
 				"store1 save new",
 				"commit",
-				"store1 setup",
-				"store2 setup",
+				"store1 store.yml",
+				"store1 vector",
+				"store2 store.yml",
+				"store2 vector",
 				"gw1 deploy",
 				"gw2 deploy",
 				"gw1 maintenance 0",
@@ -140,7 +147,9 @@ class TestRotatingARedisPassword(unittest.TestCase):
 	def test_a_gateway_already_in_maintenance_takes_the_password_and_stays_in_it(self):
 		calls = []
 		self.rotate(store(calls), [gateway(calls, in_maintenance=1)], calls)
-		self.assertEqual(calls, ["store1 save new", "commit", "store1 setup", "gw1 deploy"])
+		self.assertEqual(
+			calls, ["store1 save new", "commit", "store1 store.yml", "store1 vector", "gw1 deploy"]
+		)
 
 	def test_a_gateway_that_never_goes_idle_changes_nothing_and_all_serve_again(self):
 		calls = []
@@ -150,18 +159,29 @@ class TestRotatingARedisPassword(unittest.TestCase):
 			calls, ["gw1 maintenance 1", "gw2 maintenance 1", "gw1 maintenance 0", "gw2 maintenance 0"]
 		)
 
-	def test_a_store_that_fails_setup_leaves_its_gateways_refusing(self):
+	def test_a_store_whose_play_fails_leaves_its_gateways_refusing(self):
 		calls = []
 		self.rotate(store(calls, rc=2), [gateway(calls)], calls, raises=frappe.ValidationError)
-		self.assertEqual(calls, ["gw1 maintenance 1", "store1 save new", "commit", "store1 setup"])
+		self.assertEqual(calls, ["gw1 maintenance 1", "store1 save new", "commit", "store1 store.yml"])
+
+	def test_the_rotation_never_waits_on_dns(self):
+		calls = []
+		self.rotate(store(calls), [gateway(calls)], calls, replicas=[store(calls, "store2")])
+		self.assertFalse([call for call in calls if call.endswith("dns")])
 
 	def test_a_gateway_that_fails_its_deploy_stays_in_maintenance(self):
 		calls = []
 		self.rotate(store(calls), [gateway(calls, rc=2)], calls, raises=frappe.ValidationError)
 		self.assertNotIn("gw1 maintenance 0", calls)
 
-	def test_a_replica_and_a_store_being_set_up_are_refused(self):
-		for fields in ({"replica_of": "store1"}, {"status": "Installing"}):
+	def test_a_store_the_play_cannot_run_on_is_refused(self):
+		"""A replica, a store that is not Active, and one on the packaged Redis: no redis_version."""
+		for fields in (
+			{"replica_of": "store1"},
+			{"status": "Installing"},
+			{"status": "Broken"},
+			{"redis_version": None},
+		):
 			box = store([], "store2")
 			box.__dict__.update(fields)
 			refused_at_the_button(self, FakeStore.rotate_redis_password, box)

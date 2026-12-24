@@ -35,7 +35,7 @@ frappe.ui.form.on("Gateway Store", {
 					)
 			);
 		}
-		if (["Active", "Broken"].includes(frm.doc.status) && !frm.doc.replica_of) {
+		if (frm.doc.status === "Active" && !frm.doc.replica_of && frm.doc.redis_version) {
 			frm.add_custom_button(
 				__("Rotate Redis Password"),
 				() =>

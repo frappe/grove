@@ -133,21 +133,20 @@ class GatewayStore(NamedHost, Document):
 
 	@frappe.whitelist()
 	def rotate_redis_password(self):
-		"""Button: a new Redis password on this store, its replicas and every gateway on it. Broken
-		too: that is how a rotation whose Setup failed leaves it."""
+		"""Button: a new Redis password on this store, its replicas and every gateway on it."""
 		if self.replica_of:
 			frappe.throw(f"{self.name} takes its password from {self.replica_of} — rotate it there.")
-		if self.status not in ("Active", "Broken"):
-			frappe.throw(
-				f"{self.name} is {self.status} — only an Active or Broken store's password is rotated."
-			)
+		if self.status != "Active":
+			frappe.throw(f"{self.name} is {self.status} — only an Active store's password is rotated.")
+		if not self.redis_version:
+			frappe.throw(f"{self.name} runs the packaged Redis, which store.yml must not be run on.")
 		frappe.enqueue_doc(self.doctype, self.name, "apply_new_redis_password", queue="long", timeout=7200)
 		frappe.msgprint(f"Rotating the Redis password of {self.name} — watch its Ansible Plays.", alert=True)
 
 	@failure.reports_failure(mark_broken=False)
 	def apply_new_redis_password(self):
-		"""Job: every gateway idle in maintenance, the new password here, on each replica and on each
-		gateway, then the gateways this job stopped serve again. Redis holds one password, so from
+		"""Job: every gateway idle in maintenance, the new password here, on each Active replica and on
+		each gateway, then the gateways this job stopped serve again. Redis holds one password, so from
 		its restart until a gateway's deploy that gateway cannot reach it: none serves meanwhile."""
 		reference = {"reference_doctype": self.doctype, "reference_docname": self.name}
 		gateways = [frappe.get_doc("Gateway Server", name) for name in gateways_on(self.name)]
@@ -160,7 +159,7 @@ class GatewayStore(NamedHost, Document):
 		frappe.db.commit()
 		replicas = [frappe.get_doc(self.doctype, name) for name in replicas_of(self.name, status="Active")]
 		for store in (self, *replicas):
-			self.check_took_password(store, *store.provision())
+			self.check_took_password(store, *store.install_redis())
 		for gateway in gateways:
 			self.check_took_password(gateway, *gateway._deploy_agent(**reference))
 		for gateway in entered:
@@ -188,14 +187,21 @@ class GatewayStore(NamedHost, Document):
 	def provision(self):
 		frappe.db.set_value(self.doctype, self.name, "status", "Installing")
 		frappe.db.commit()
-		play_name, rc = self.run_playbook("store.yml", extravars=self.play_variables)
+		play_name, rc = self.install_redis()
 		frappe.db.set_value(self.doctype, self.name, "status", "Active" if rc == 0 else "Broken")
 		if rc == 0:
-			self.record_redis_version(play_name)
 			# Redis is up whatever Route53 says next: a DNS failure must not roll that back.
 			frappe.db.commit()
-			self.queue_vector()
 			self.sync_dns_records()
+		return play_name, rc
+
+	def install_redis(self):
+		"""store.yml with the password this site holds, then Vector, whose exporter reads Redis with
+		the same one. Setup without its status and DNS: a password rotation waits on neither."""
+		play_name, rc = self.run_playbook("store.yml", extravars=self.play_variables)
+		if rc == 0:
+			self.record_redis_version(play_name)
+			self.queue_vector()
 		return play_name, rc
 
 	def record_redis_version(self, play_name):
