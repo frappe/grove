@@ -130,15 +130,16 @@ class TestRowsAddedByHand(unittest.TestCase):
 
 
 class TestStartAndContinue(unittest.TestCase):
-	def run_it(self, method, doc, running=None, statuses=None, published=200):
-		statuses = statuses or {}
-		db = SimpleNamespace(
-			get_value=lambda doctype, name, field=None: (
-				running if doctype == "Pathway Update" else statuses.get(name, "Active")
-			),
-		)
+	def run_it(self, method, doc, running=None, statuses=None, versions=None, published=200):
+		statuses, versions = statuses or {}, versions or {}
+
+		def get_value(doctype, name, field=None):
+			if doctype == "Pathway Update":
+				return running
+			return versions.get(name) if field == "agent_version" else statuses.get(name, "Active")
+
 		with (
-			patch.object(frappe, "db", db),
+			patch.object(frappe, "db", SimpleNamespace(get_value=get_value)),
 			patch.object(requests, "head", return_value=SimpleNamespace(status_code=published)) as head,
 		):
 			method(doc)
@@ -199,6 +200,21 @@ class TestStartAndContinue(unittest.TestCase):
 
 	def test_a_pending_server_no_longer_active_is_refused(self):
 		self.assert_refused(PathwayUpdate.start, self.ready(), statuses={"gw1": "Broken"})
+
+	def test_a_release_older_than_a_servers_is_refused(self):
+		self.assert_refused(PathwayUpdate.start, self.ready(release="v0.0.5"), versions={"gw1": "v0.0.41"})
+
+	def test_the_same_release_or_a_newer_one_starts(self):
+		doc = self.ready(release="v0.0.41")
+		self.run_it(PathwayUpdate.start, doc, versions={"gw1": "v0.0.41", "ing1": "v0.0.5"})
+		doc.enqueue_steps.assert_called_once()
+
+	def test_a_tag_that_is_not_a_release_number_is_not_compared(self):
+		for release, running in (("spend-test", "v0.0.41"), ("v0.0.5", "spend-test"), ("v0.0.5", None)):
+			doc = self.ready(release=release)
+			with self.subTest(release=release, running=running):
+				self.run_it(PathwayUpdate.start, doc, versions={"gw1": running})
+				doc.enqueue_steps.assert_called_once()
 
 	def test_an_unpublished_release_is_refused(self):
 		self.assert_refused(PathwayUpdate.start, self.ready(), published=404)

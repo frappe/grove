@@ -21,7 +21,7 @@
  ],
  "fields": [
   {
-   "description": "The pathway release tag this update installs, e.g. v0.0.5, written onto each server it lands on. Start refuses a tag the repo has not published.",
+   "description": "The pathway release tag this update installs, e.g. v0.0.5, written onto each server it lands on. Start refuses a tag the repo has not published, and one older than what a server already runs.",
    "fieldname": "release",
    "fieldtype": "Data",
    "in_list_view": 1,
