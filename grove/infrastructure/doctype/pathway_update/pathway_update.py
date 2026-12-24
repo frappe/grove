@@ -7,6 +7,7 @@ import frappe
 import requests
 from frappe.model.document import Document
 from frappe.utils import now_datetime
+from semantic_version import Version
 
 from grove import failure
 from grove.infrastructure.fleet import check_release_is_published, pathway_repo
@@ -20,6 +21,15 @@ STOPPED = "Stopped"
 DRAIN_ATTEMPTS = 60
 MIGRATE_ATTEMPTS = 12
 POLL_SECONDS = 5
+
+
+def release_order(release):
+	"""v0.0.41 as a semantic version, so releases compare by number: as text v0.0.5 would be the
+	newer. None for a tag that is not one, such as a pre-release named after its branch."""
+	try:
+		return Version((release or "").removeprefix("v"))
+	except ValueError:
+		return None
 
 
 class PathwayUpdate(StepHandler, Document):
@@ -132,7 +142,23 @@ class PathwayUpdate(StepHandler, Document):
 		]
 		if inactive:
 			frappe.throw(f"Not Active: {', '.join(inactive)} — delete their rows first.")
+		self.check_not_backward(pending)
 		check_release_is_published(self.repo, self.release)
+
+	def check_not_backward(self, pending):
+		"""A server never goes back to an older release: what a newer one wrote in its store, an
+		older one may misread. A tag on either side that is no semantic version cannot be ordered, and passes."""
+		release = release_order(self.release)
+		newer = []
+		for row in pending:
+			running = frappe.db.get_value(row.server_type, row.server, "agent_version")
+			order = release_order(running)
+			if release and order and order > release:
+				newer.append(f"{row.server} ({running})")
+		if newer:
+			frappe.throw(
+				f"{self.release} is older than the release on {', '.join(newer)} — delete their rows."
+			)
 
 	def check_repo_unchanged(self):
 		"""A deploy downloads from whatever repo Grove Settings names at that moment, so it must still be this update's."""
