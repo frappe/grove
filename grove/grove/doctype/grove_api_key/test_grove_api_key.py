@@ -658,7 +658,7 @@ class IntegrationTestExpiry(IntegrationTestCase):
 
 
 class IntegrationTestRotation(IntegrationTestCase):
-	"""A new secret on the same key: the hash it had is logged, sent as `former`, and its bucket rebuilt."""
+	"""A new secret on the same key: the hash it had is logged and its bucket rebuilt."""
 
 	@classmethod
 	def setUpClass(cls):
@@ -666,7 +666,7 @@ class IntegrationTestRotation(IntegrationTestCase):
 		make_test_geography()
 		frappe.db.set_single_value("Grove Settings", "default_tier", "")
 
-	def test_a_rotation_swaps_the_secret_on_the_same_row_and_the_push_names_the_hash_it_had(self):
+	def test_a_rotation_swaps_the_secret_on_the_same_row_and_rebuilds_the_bucket_it_left(self):
 		doc = key("key-rotation")
 		first = doc.key_hash
 		since = frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-1)
@@ -678,18 +678,15 @@ class IntegrationTestRotation(IntegrationTestCase):
 		self.assertEqual(doc.get_password("api_secret"), row["api_key"])
 		self.assertEqual(grove_api_key.hash_secret(row["api_key"]), doc.key_hash)
 		self.assertNotEqual(doc.key_hash, first)
+		# The push carries the key under its new hash and the same prefix, which a box counts its spend under.
 		record = projected(doc.name)
-		self.assertEqual((record["key_hash"], record["former"]), (doc.key_hash, first))
+		self.assertEqual((record["key_hash"], record["prefix"]), (doc.key_hash, doc.name))
 		# The bucket the key left is rebuilt too, or the box would keep the old secret's record.
 		self.assertLessEqual({bucket_of(first), bucket_of(doc.key_hash)}, dirty_buckets(since))
+		self.assertEqual(frappe.get_all("Key Rotation", {"api_key": doc.name}, pluck="key_hash"), [first])
 
-		second = doc.key_hash
-		doc.rotate()
-		self.assertEqual(projected(doc.name)["former"], f"{first},{second}")
-
-	def test_a_key_never_rotated_names_no_hash_and_a_revoked_one_is_refused(self):
+	def test_a_revoked_key_is_not_rotated(self):
 		doc = key("key-rotation-refused")
-		self.assertNotIn("former", projected(doc.name))
 		doc.revoke()
 		with self.assertRaisesRegex(frappe.ValidationError, "stays revoked"):
 			doc.rotate()
