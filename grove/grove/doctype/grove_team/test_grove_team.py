@@ -113,6 +113,20 @@ class IntegrationTestGroveTeam(IntegrationTestCase):
 		doc.save()
 		self.assertEqual(snapshot.effective_teams([doc.name])[0]["allowed_ips"], "")
 
+	def test_a_team_is_pushed_its_tiers_cap_on_realtime_sessions(self):
+		tier = frappe.get_doc(
+			{"doctype": "Tier", "__newname": "team-probe-sessions", "max_realtime_sessions": 3}
+		).insert()
+		doc, untiered = team("team-probe-capped", tier=tier.name), team("team-probe-uncapped")
+		self.assertEqual(snapshot.effective_teams([doc.name])[0]["max_realtime_sessions"], 3)
+		# No cap is no field: a gateway from before the cap refuses one it does not know.
+		self.assertNotIn("max_realtime_sessions", snapshot.effective_teams([untiered.name])[0])
+		frappe.db.set_single_value("Grove Settings", "default_tier", tier.name)
+		self.addCleanup(frappe.db.set_single_value, "Grove Settings", "default_tier", "")
+		self.assertEqual(snapshot.effective_teams([untiered.name])[0]["max_realtime_sessions"], 3)
+		tier.max_realtime_sessions = -1
+		self.assertRaises(frappe.ValidationError, tier.save)
+
 	def test_allowed_ips_the_gateway_would_refuse_are_refused_here(self):
 		doc = team("team-probe-bad-ips")
 		too_many = [f"203.0.113.{n}" for n in range(51)]

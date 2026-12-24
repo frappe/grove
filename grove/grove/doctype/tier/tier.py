@@ -3,7 +3,7 @@
 
 import frappe
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from grove import failure
 from grove.access import DEFAULT_LIMITS, LIMIT_TABLES, default_tier, validate_limit_rows
@@ -25,6 +25,7 @@ class Tier(Document):
 		key_limits: DF.Table[KeyLimit]
 		limit_scope: DF.Literal["Model", "Key"]
 		limits: DF.Table[ModelLimit]
+		max_realtime_sessions: DF.Int
 		spend_limit: DF.Currency
 	# end: auto-generated types
 
@@ -102,6 +103,7 @@ def ensure(name):
 			"doctype": "Tier",
 			"__newname": name,
 			"spend_limit": flt(source.get("spend_limit")),
+			"max_realtime_sessions": cint(source.get("max_realtime_sessions")),
 			"limit_scope": source.get("limit_scope") or "Model",
 			"limits": copied(source.limits),
 			"key_limits": copied(source.key_limits),
