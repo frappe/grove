@@ -128,8 +128,8 @@ class Reconciler:
 	def audit(self, row):
 		"""The gateway undercharges by at most its truncation; anything else is a discrepancy for a
 		person to decide. A dead line's is decided here: the box charged none of it, so a live key's
-		counter is owed the whole price, sent by the next tick. A revoked key's counter is gone with
-		it: billed, owed nothing."""
+		counter is owed the whole price, sent by the next tick. A revoked key's counter gates
+		nothing any more: billed, owed nothing."""
 		if self.is_dead:
 			if frappe.db.get_value("Grove API Key", row.api_key, "status") != "active":
 				return

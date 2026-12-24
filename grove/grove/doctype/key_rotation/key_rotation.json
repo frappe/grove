@@ -21,7 +21,7 @@
    "search_index": 1
   },
   {
-   "description": "sha256 of the secret the key had until this rotation. The gateways move the key's spend counter from it.",
+   "description": "sha256 of the secret the key had until this rotation. The next push rebuilds its bucket, which takes the old secret off the gateways.",
    "fieldname": "key_hash",
    "fieldtype": "Data",
    "label": "Key Hash Before",
@@ -31,7 +31,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-24 00:00:00",
+ "modified": "2026-12-25 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Key Rotation",
