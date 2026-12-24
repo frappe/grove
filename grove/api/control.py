@@ -5,12 +5,14 @@ import hmac
 
 import frappe
 from frappe import _
+from frappe.rate_limiter import rate_limit
 from frappe.utils.password import set_encrypted_password
 
 CONTROL_ROLE = "Grove Control"
 
 
-@frappe.whitelist(allow_guest=True, methods=["POST"], rate_limit=None)  # nosemgrep
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
+@rate_limit(limit=5, seconds=60 * 60)
 def create_control_client(email: str):
 	# the secret should not be stored in the Request Log.
 	token = frappe.form_dict.pop("token", None)
