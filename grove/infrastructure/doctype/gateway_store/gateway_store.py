@@ -131,7 +131,7 @@ class GatewayStore(NamedHost, Document):
 			"vector_redis_password": self.password,
 		}
 
-	@frappe.whitelist()
+	@frappe.whitelist(methods=["POST"])
 	def rotate_redis_password(self):
 		"""Button: a new Redis password on this store, its replicas and every gateway on it."""
 		if self.replica_of:
@@ -140,7 +140,14 @@ class GatewayStore(NamedHost, Document):
 			frappe.throw(f"{self.name} is {self.status} — only an Active store's password is rotated.")
 		if not self.redis_version:
 			frappe.throw(f"{self.name} runs the packaged Redis, which store.yml must not be run on.")
-		frappe.enqueue_doc(self.doctype, self.name, "apply_new_redis_password", queue="long", timeout=7200)
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"apply_new_redis_password",
+			queue="long",
+			timeout=7200,
+			enqueue_after_commit=True,
+		)
 		frappe.msgprint(f"Rotating the Redis password of {self.name} — watch its Ansible Plays.", alert=True)
 
 	@failure.reports_failure(mark_broken=False)
@@ -156,7 +163,8 @@ class GatewayStore(NamedHost, Document):
 		self.reload()  # the backup stamps this doc every five minutes
 		self.redis_password = frappe.generate_hash(length=48)
 		self.save()
-		frappe.db.commit()
+		# Kept before the plays: a box may take the password even when its play fails.
+		frappe.db.commit()  # nosemgrep
 		replicas = [frappe.get_doc(self.doctype, name) for name in replicas_of(self.name, status="Active")]
 		for store in (self, *replicas):
 			self.check_took_password(store, *store.install_redis())
@@ -191,7 +199,7 @@ class GatewayStore(NamedHost, Document):
 		frappe.db.set_value(self.doctype, self.name, "status", "Active" if rc == 0 else "Broken")
 		if rc == 0:
 			# Redis is up whatever Route53 says next: a DNS failure must not roll that back.
-			frappe.db.commit()
+			frappe.db.commit()  # nosemgrep
 			self.sync_dns_records()
 		return play_name, rc
 

@@ -338,12 +338,19 @@ class PathwayHost(FleetHost):
 			alert=True,
 		)
 
-	@frappe.whitelist()
+	@frappe.whitelist(methods=["POST"])
 	def rotate_admin_token(self):
 		"""Button: a new admin token, here and on the box."""
 		if self.status != "Active":
 			frappe.throw(f"{self.name} is {self.status} — only an Active server's admin token is rotated.")
-		frappe.enqueue_doc(self.doctype, self.name, "apply_new_admin_token", queue="long", timeout=1200)
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"apply_new_admin_token",
+			queue="long",
+			timeout=1200,
+			enqueue_after_commit=True,
+		)
 		frappe.msgprint(f"Rotating the admin token of {self.name} — watch its Ansible Plays.", alert=True)
 
 	@failure.reports_failure(mark_broken=False)
@@ -353,7 +360,8 @@ class PathwayHost(FleetHost):
 		fails. A failed play leaves it so: Deploy Agent again."""
 		self.admin_token = frappe.generate_hash(length=48)
 		self.save()
-		frappe.db.commit()
+		# Kept before the play: the box may take the token even when the play fails.
+		frappe.db.commit()  # nosemgrep
 		play_name, rc = self._deploy_agent()
 		if rc != 0:
 			frappe.throw(f"{self.name} still holds its old admin token (Ansible Play {play_name}).")
