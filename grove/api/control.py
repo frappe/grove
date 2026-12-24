@@ -10,7 +10,7 @@ from frappe.utils.password import set_encrypted_password
 CONTROL_ROLE = "Grove Control"
 
 
-@frappe.whitelist(allow_guest=True, methods=["POST"])
+@frappe.whitelist(allow_guest=True, methods=["POST"], rate_limit=None)
 def create_control_client(email: str):
 	# the secret should not be stored in the Request Log.
 	token = frappe.form_dict.pop("token", None)
