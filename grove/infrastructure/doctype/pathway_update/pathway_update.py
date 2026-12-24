@@ -1,13 +1,13 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-import re
 import time
 
 import frappe
 import requests
 from frappe.model.document import Document
 from frappe.utils import now_datetime
+from semantic_version import Version
 
 from grove import failure
 from grove.infrastructure.fleet import check_release_is_published, pathway_repo
@@ -24,10 +24,12 @@ POLL_SECONDS = 5
 
 
 def release_order(release):
-	"""v0.0.41 → (0, 0, 41), so releases compare by number: as text v0.0.5 would be the newer.
-	None for a tag that is not vX.Y.Z, such as a pre-release built from a branch."""
-	numbers = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", release or "")
-	return numbers and tuple(map(int, numbers.groups()))
+	"""v0.0.41 as a semantic version, so releases compare by number: as text v0.0.5 would be the
+	newer. None for a tag that is not one, such as a pre-release named after its branch."""
+	try:
+		return Version((release or "").removeprefix("v"))
+	except ValueError:
+		return None
 
 
 class PathwayUpdate(StepHandler, Document):
@@ -145,7 +147,7 @@ class PathwayUpdate(StepHandler, Document):
 
 	def check_not_backward(self, pending):
 		"""A server never goes back to an older release: what a newer one wrote in its store, an
-		older one may misread. A tag on either side that is not vX.Y.Z cannot be ordered, and passes."""
+		older one may misread. A tag on either side that is no semantic version cannot be ordered, and passes."""
 		release = release_order(self.release)
 		newer = []
 		for row in pending:
