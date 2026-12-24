@@ -118,7 +118,7 @@ spool when the store refuses.
 never 8.14. `tasks/repository.yml` adds the repository and picks that package; a
 line with nothing at the floor fails there, before anything is stopped. The repository's signing key
 comes from `packages.redis.io/keys/deb` and is pinned by SHA-256 (`redis_key_sha256`): Redis revoked the
-key before it as compromised on 2026-12-16, and a keyring file holding anything else is replaced. Two stores set up on different
+key before it as compromised on 2026-12-16, and a keyring file holding anything else is replaced. `store.yml` runs this role before `auditd`: a store set up before the change fails every apt cache refresh until it holds the new key. Two stores set up on different
 days can be on different patch releases, so a Gateway Store's `redis_version` is what the box reported
 (the role's last task), not the setting.
 

@@ -18,10 +18,11 @@
   roles:
     - grove_user
     - remove_cloud_user
-    - auditd
+    # Before auditd: a store still trusting redis's revoked key fails every apt cache refresh.
     - role: redis
       vars:
         redis_bind: "127.0.0.1 {{ redis_bind_ip }}"
+    - auditd
 
   tasks:
     # ponytail: 60 s covers a small data set; raise the retries once the first copy takes longer.
