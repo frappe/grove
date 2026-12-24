@@ -1,17 +1,25 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
+import time
+
 import frappe
+import requests
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
 from grove import failure
 from grove.infrastructure.fleet import check_release_is_published, pathway_repo
 from grove.infrastructure.runner import Status, StepHandler
+from grove.pathway.run import Target
 
 # Order rows are added at insert. Ingresses first: they sit downstream of the gateways that call them.
 SERVER_TYPES = (("ingresses", "Ingress Server"), ("gateways", "Gateway Server"))
 STOPPED = "Stopped"
+# Polls 5 seconds apart: five minutes for running requests to end, one for the new binary to answer.
+DRAIN_ATTEMPTS = 60
+CARRY_ATTEMPTS = 12
+POLL_SECONDS = 5
 
 
 class PathwayUpdate(StepHandler, Document):
@@ -31,6 +39,7 @@ class PathwayUpdate(StepHandler, Document):
 			PathwayUpdateServer,
 		)
 
+		carry_spend: DF.Check
 		ended_at: DF.Datetime | None
 		error: DF.Code | None
 		gateways: DF.Check
@@ -169,16 +178,59 @@ class PathwayUpdate(StepHandler, Document):
 		try:
 			self.check_repo_unchanged()
 			server = frappe.get_doc(step.server_type, step.server)
+			carries = bool(self.carry_spend) and step.server_type == "Gateway Server"
+			lifts = carries and self.drain(server)
 			play_name, rc = server._deploy_agent(
 				release=self.release, reference_doctype=self.doctype, reference_docname=self.name
 			)
+			step.job_type, step.job = "Ansible Play", play_name
+			if carries and rc == 0:
+				step.output = self.carry(server, lifts)
 		finally:
 			step.ended_at = now_datetime()
-		step.job_type, step.job = "Ansible Play", play_name
 		step.status = Status.Success if rc == 0 else Status.Failure
 		step.save()
 		if rc != 0:
 			frappe.throw(f"deploy_agent.yml failed on {step.server} (Ansible Play {play_name}).")
+
+	def drain(self, gateway):
+		"""Maintenance on, then wait until the box says no request is running, so nothing of the old
+		binary is still charging a key. → whether this update turned it on, and so lifts it."""
+		lifts = not gateway.is_in_maintenance
+		if lifts:
+			gateway.db_set("is_in_maintenance", 1)
+			gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
+		for _ in range(DRAIN_ATTEMPTS):
+			try:
+				answer = gateway.get_in_flight()
+			except requests.RequestException:
+				answer = {}  # a dropped connect: asked again
+			if answer.get("maintenance") and answer.get("in_flight") == 0:
+				return lifts
+			time.sleep(POLL_SECONDS)
+		frappe.throw(
+			f"{gateway.name} still has requests running after {DRAIN_ATTEMPTS} polls in maintenance."
+		)
+
+	def carry(self, gateway, lifts):
+		"""One-off, for the release that counts a key's spend under its name: have the box copy what
+		its store's key records counted, then serve again. Asked until the new binary answers: just
+		after the reload the old one, which has no such endpoint, may still hold the port. → the row's note."""
+		target, refusal = Target.of(gateway), None
+		for _ in range(CARRY_ATTEMPTS):
+			try:
+				read = target.post("spend-carry", {})["keys"]
+				break
+			except requests.RequestException as error:
+				refusal = error
+				time.sleep(POLL_SECONDS)
+		else:
+			frappe.throw(f"{gateway.name} did not carry its spend: {refusal}")
+		if not lifts:
+			return f"Spend carried for {read} keys. Still in maintenance: it was before this update."
+		gateway.db_set("is_in_maintenance", 0)
+		gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
+		return f"Spend carried for {read} keys."
 
 	def finish(self, success_status=Status.Success):
 		"""A row that failed earlier and was passed over still fails the update."""

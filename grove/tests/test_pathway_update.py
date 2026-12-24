@@ -44,6 +44,7 @@ def update(**fields):
 		status=Status.Pending,
 		gateways=1,
 		ingresses=1,
+		carry_spend=0,
 		servers=[],
 		error=None,
 		started_at=None,
@@ -287,6 +288,92 @@ class TestDeployingAServer(unittest.TestCase):
 		step = self.deploy(deploy_agent, raises=frappe.ValidationError, repo="other/pathway")
 		deploy_agent.assert_not_called()
 		self.assertIsNotNone(step.ended_at)
+
+
+class TestCarryingSpend(unittest.TestCase):
+	"""Carry Spend on a gateway: maintenance, an idle box, the deploy, the copy, then serving again."""
+
+	def gateway(self, in_maintenance=0, in_flight=(0,)):
+		"""A gateway that records what was done to it, answering `in_flight` poll by poll, the last for good."""
+		calls, left = [], list(in_flight)
+		gateway = SimpleNamespace(name="gw1", is_in_maintenance=in_maintenance, calls=calls)
+
+		def db_set(field, value):
+			setattr(gateway, field, value)
+			calls.append(f"maintenance {value}")
+
+		def deploy_agent(**kwargs):
+			calls.append("deploy")
+			return "play-1", 0
+
+		gateway.db_set = db_set
+		gateway.apply_config = lambda **reference: calls.append("config")
+		gateway.get_in_flight = lambda: {
+			"maintenance": True,
+			"in_flight": left.pop(0) if len(left) > 1 else left[0],
+		}
+		gateway._deploy_agent = deploy_agent
+		return gateway
+
+	def deploy(self, gateway, answers=({"keys": 7},), server_type="Gateway Server", raises=None):
+		step = row(server_type, "gw1", output=None)
+
+		def post(path, body):
+			gateway.calls.append(path)
+			answer = answers[min(gateway.calls.count(path), len(answers)) - 1]
+			if isinstance(answer, Exception):
+				raise answer
+			return answer
+
+		with (
+			patch.object(frappe, "get_doc", return_value=gateway),
+			patch.object(frappe, "db", SimpleNamespace(commit=Mock())),
+			patch.object(module, "Target", Mock(of=Mock(return_value=Mock(post=post)))),
+			patch.object(module.time, "sleep"),
+			refused(),
+		):
+			if raises:
+				with self.assertRaises(raises):
+					PathwayUpdate.deploy_server(update(carry_spend=1), step)
+			else:
+				PathwayUpdate.deploy_server(update(carry_spend=1), step)
+		return step
+
+	def test_a_gateway_goes_idle_takes_the_release_copies_its_spend_and_serves_again(self):
+		gateway = self.gateway(in_flight=(2, 0))
+		step = self.deploy(gateway)
+		self.assertEqual(
+			gateway.calls, ["maintenance 1", "config", "deploy", "spend-carry", "maintenance 0", "config"]
+		)
+		self.assertEqual((step.status, step.output), (Status.Success, "Spend carried for 7 keys."))
+
+	def test_the_copy_is_asked_again_until_the_new_binary_answers(self):
+		gateway = self.gateway()
+		step = self.deploy(gateway, answers=(requests.ConnectionError("refused"), {"keys": 3}))
+		self.assertEqual(gateway.calls.count("spend-carry"), 2)
+		self.assertEqual(step.output, "Spend carried for 3 keys.")
+
+	def test_a_gateway_already_in_maintenance_is_left_in_it(self):
+		gateway = self.gateway(in_maintenance=1)
+		step = self.deploy(gateway)
+		self.assertEqual(gateway.calls, ["deploy", "spend-carry"])
+		self.assertIn("Still in maintenance", step.output)
+
+	def test_a_gateway_that_never_goes_idle_is_not_deployed(self):
+		gateway = self.gateway(in_flight=(3,))
+		self.deploy(gateway, raises=frappe.ValidationError)
+		self.assertEqual(gateway.calls, ["maintenance 1", "config"])
+
+	def test_a_copy_the_box_keeps_refusing_fails_the_row_and_keeps_the_maintenance(self):
+		gateway = self.gateway()
+		step = self.deploy(gateway, answers=(requests.HTTPError("409"),), raises=frappe.ValidationError)
+		self.assertEqual((gateway.is_in_maintenance, step.job), (1, "play-1"))
+		self.assertNotIn("maintenance 0", gateway.calls)
+
+	def test_an_ingress_is_deployed_as_ever(self):
+		gateway = self.gateway()
+		step = self.deploy(gateway, server_type="Ingress Server")
+		self.assertEqual((gateway.calls, step.output), (["deploy"], None))
 
 
 class TestTheEnd(unittest.TestCase):

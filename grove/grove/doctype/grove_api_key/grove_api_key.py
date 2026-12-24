@@ -163,9 +163,9 @@ class GroveAPIKey(Document):
 		self.save()
 
 	def rotate(self):
-		"""A new secret on the same key: name, team, cap, usage and limits stay. The next push
-		takes the old secret off the gateways and moves what the key spent to the new one, off the
-		hash kept in `Key Rotation`. Returns the secret, readable this once."""
+		"""A new secret on the same key: name, team, cap, usage, limits and spend stay, all counted
+		under the key's name. The next push takes the old secret off the gateways, off the hash kept
+		in `Key Rotation`. Returns the secret, readable this once."""
 		if self.status != "active":
 			frappe.throw(_("A revoked key stays revoked. Mint a new one."))
 		former = self.key_hash
