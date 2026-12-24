@@ -27,7 +27,7 @@ sources:
     scrape_interval_secs: {{ vector_metrics_interval_seconds }}
   files:
     type: file
-    include: {{ vector_log_files | tojson }}
+    include: {{ (vector_log_files + vector_host_log_files) | tojson }}
     ignore_older_secs: 86400
     # A payload line tops Vector's 100 KiB default and would be dropped whole.
     max_line_bytes: {{ vector_log_max_line_bytes }}
@@ -79,6 +79,11 @@ transforms:
         del(parsed.msg)
         values = map_values(flatten(compact(parsed), "_")) -> |value| { if is_string(value) { value } else { encode_json(value) } }
         attributes = merge(attributes, values)
+      } else if source == "audit.log" {
+        # auditd stamps a record `msg=audit(<seconds>.<millis>:<event>)`. The file is first read from its
+        # start, and a record days old would otherwise leave at the time it was read.
+        stamp = parse_regex(line, r'^type=\S+ msg=audit\((?P<written>\d+\.\d+):') ?? {}
+        .timestamp = parse_timestamp(stamp.written, "%s%.f") ?? .timestamp
       } else if length(line) > 8192 {
         attributes.line = line
         message = truncate(line, 8192)

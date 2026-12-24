@@ -183,9 +183,9 @@ Vector after the space came back; with the drop-in systemd retries every 30 s wi
 ClickHouse, at the two routes its Region's Monitoring tab names: `host_metrics` plus Vector's own
 `internal_metrics` by Prometheus remote write (`Metrics Endpoint`), and every
 `/var/log/pathway/*.log` (`payload.log` included — the box's 7-day rotation is not the retention
-story any more, datum's is; its lines run past Vector's 100 KiB default, so the file source reads up to 32 MiB a line, pathway's own body limit, and drops a longer one whole, counted in `vector_component_discarded_events_total`; datum caps no log body) and `/var/log/redis/*.log` (Vector sits in `adm` for them) as datum log lines (`Logs Endpoint`: `ts`,
+story any more, datum's is; its lines run past Vector's 100 KiB default, so the file source reads up to 32 MiB a line, pathway's own body limit, and drops a longer one whole, counted in `vector_component_discarded_events_total`; datum caps no log body) and `/var/log/redis/*.log` (Vector sits in `adm` for them), and on every box auditd's `/var/log/audit/audit.log` (`vector_host_log_files`, the role's own default: `roles/auditd` is in every Setup play, its log 0640 to `adm`), as datum log lines (`Logs Endpoint`: `ts`,
 `product: grove`, `service` = log directory (`payload.log`'s with `-payload` after it: datum sorts a box's lines by service, so the prompts are stored apart from the access lines and a chart of those reads none), `source` = file name; pathway's slog JSON is parsed, so
-`ts` is its `time`, when the line was written (a line without one, and redis's, keep when Vector read it),
+`ts` is its `time`, when the line was written (a line without one, and redis's, keep when Vector read it; an audit record leaves at auditd's own `msg=audit(<seconds>.<millis>:<event>)` stamp, since the file is first read from its start, and under `service` `audit`),
 `level` is its `level` as written (pathway writes datum's names, `info`, `warning`, `error`: datum answers 422 to a batch
 holding a level it does not name, `warn` among them, and Vector drops that batch whole), `message` is its `msg` and every other key is an attribute, groups flattened with `_`,
 prompts and outputs whole, beside `host`, `server`, `machine`, `region`; a line that is not JSON keeps datum's

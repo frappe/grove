@@ -27,6 +27,7 @@ ROLE = PLAYBOOKS / "roles" / "vector"
 DEFAULTS = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
 EXPORTER = PLAYBOOKS / "roles" / "redis_exporter"
 EXPORTER_DEFAULTS = yaml.safe_load((EXPORTER / "defaults" / "main.yml").read_text())
+AUDIT_LOG = "/var/log/audit/audit.log"
 DATUM_LINE = ("ts", "product", "service", "level", "source", "message", "attributes")
 DATUM_BATCH_CAP = 10_000
 DATUM_WRITES_A_MINUTE = 12
@@ -137,13 +138,28 @@ class TestTheConfig(unittest.TestCase):
 
 	def test_the_role_reads_the_log_files_the_box_names(self):
 		self.assertEqual([], DEFAULTS["vector_log_files"])
-		self.assertEqual(VARIABLES["vector_log_files"], config()["sources"]["files"]["include"])
+		self.assertEqual([*VARIABLES["vector_log_files"], AUDIT_LOG], config()["sources"]["files"]["include"])
 		self.assertEqual(
-			["/var/log/redis/*.log"],
+			["/var/log/redis/*.log", AUDIT_LOG],
 			config(vector_log_files=["/var/log/redis/*.log"])["sources"]["files"]["include"],
 		)
 		# Vector drops a longer line whole: a prompt as big as pathway accepts (max_body_bytes) must fit.
 		self.assertGreaterEqual(config()["sources"]["files"]["max_line_bytes"], 32 << 20)
+
+	def test_every_box_ships_auditds_records_whatever_it_runs(self):
+		# The auditd role is in every Setup play, so the file is the role's to name, not a box type's.
+		self.assertEqual([AUDIT_LOG], DEFAULTS["vector_host_log_files"])
+
+	def test_an_audit_record_leaves_at_the_time_auditd_stamped_it(self):
+		# The file is first read from its start: unread, days-old records would all leave as of now.
+		source = config()["transforms"]["datum_lines"]["source"]
+		self.assertIn('.timestamp = parse_timestamp(stamp.written, "%s%.f") ?? .timestamp', source)
+		stamp = re.search(r"stamp = parse_regex\(line, r'(.+)'\) \?\? {}", source).group(1)
+		record = (
+			'type=EXECVE msg=audit(1798023154.123:4331): argc=2 a0="echo" a1="type=X msg=audit(1.001:1):"'
+		)
+		self.assertEqual("1798023154.123", re.match(stamp, record)["written"])
+		self.assertIsNone(re.match(stamp, "a line auditd never wrote"))
 
 	def test_host_metrics_are_a_switch_and_vectors_own_health_is_not(self):
 		on = config(vector_ship_host_metrics=True)

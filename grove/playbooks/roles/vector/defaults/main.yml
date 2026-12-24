@@ -30,6 +30,8 @@ vector_redis_exporter_url: "http://127.0.0.1:9121/metrics"
 # parsed line and the values that match; such a line stays in the local log and never reaches datum.
 vector_log_files: []
 vector_unshipped_lines: []
+# What every box writes whatever it runs: auditd's records (roles/auditd), 0640 to adm.
+vector_host_log_files: [/var/log/audit/audit.log]
 # Vector drops a longer line whole. 32 MiB is pathway's own max_body_bytes; higher takes Vector past the
 # 512 MB the box keeps for everything but pathway.
 vector_log_max_line_bytes: 33554432
