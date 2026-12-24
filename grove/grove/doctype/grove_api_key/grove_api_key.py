@@ -51,13 +51,18 @@ class GroveAPIKey(Document):
 	def before_insert(self):
 		# Blank is no title: NULL, which the (title, team) unique index never counts as a twin.
 		self.title = self.title or None
+		self.set_secret()
+		days = EXPIRY_DAYS.get(self.expiry)
+		self.expires_at = add_days(self.creation, days) if days else None
+		self.set_geography()
+
+	def set_secret(self):
+		"""A new secret with its hash and mask. Returned, since the field reads back masked."""
 		full_key = KEY_PREFIX + secrets.token_hex(24)
 		self.key_hash = hash_secret(full_key)
 		self.api_secret = full_key
 		self.masked = f"{full_key[: len(KEY_PREFIX) + 4]}…"
-		days = EXPIRY_DAYS.get(self.expiry)
-		self.expires_at = add_days(self.creation, days) if days else None
-		self.set_geography()
+		return full_key
 
 	def set_geography(self):
 		"""One geography per key: blank is the default one."""
@@ -156,6 +161,18 @@ class GroveAPIKey(Document):
 		self.status = "revoked"
 		self.revoked_at = now_datetime()
 		self.save()
+
+	def rotate(self):
+		"""A new secret on the same key: name, team, cap, usage and limits stay. The next push
+		takes the old secret off the gateways and moves what the key spent to the new one, off the
+		hash kept in `Key Rotation`. Returns the secret, readable this once."""
+		if self.status != "active":
+			frappe.throw(_("A revoked key stays revoked. Mint a new one."))
+		former = self.key_hash
+		secret = self.set_secret()
+		self.save()
+		frappe.get_doc({"doctype": "Key Rotation", "api_key": self.name, "key_hash": former}).insert()
+		return secret
 
 	def transfer(self, to_team: str, title: str | None = None):
 		"""The trial's rules go with the trial: its own groups are cleared and its expiry lifted, so

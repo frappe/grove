@@ -413,6 +413,20 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		keys.revoke_key(team, key)
 		self.assertEqual(frappe.db.get_value("Grove API Key", key, "status"), "revoked")
 
+	def test_a_key_is_rotated_by_name_only_for_the_team_holding_it(self):
+		team, other = "probe-rotator", "probe-rotator-other"
+		for each in (team, other):
+			teams.provision_team(each)
+		minted = keys.provision_key(team, title="ci")
+
+		with self.assertRaises(frappe.DoesNotExistError):
+			keys.rotate_key(other, minted["name"])
+		row = keys.rotate_key(team, minted["name"])
+
+		self.assertEqual(row["name"], minted["name"])
+		self.assertNotEqual(row["api_key"], minted["api_key"])
+		self.assertEqual(frappe.db.count("Key Rotation", {"api_key": minted["name"]}), 1)
+
 	def test_a_bulk_revoke_is_refused_whole_for_a_key_of_another_team(self):
 		team, other = "probe-revoker-bulk", "probe-revoker-bulk-other"
 		for each in (team, other):
@@ -445,6 +459,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			lambda: keys.update_key(team, first, cap=1),
 			lambda: keys.update_caps(team, {first: 1}),
 			lambda: keys.transfer_key(trial, moving, team),
+			lambda: keys.rotate_key(team, first),
 		):
 			with self.assertRaisesRegex(frappe.ValidationError, "team is suspended"):
 				change()
@@ -698,6 +713,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 			"revoke_key": lambda: keys.revoke_key(team, key),
 			"revoke_keys": lambda: keys.revoke_keys(team, [key]),
 			"transfer_key": lambda: keys.transfer_key(team, key, f"{team}-to"),
+			"rotate_key": lambda: keys.rotate_key(team, key),
 			"provision_team": lambda: teams.provision_team(team),
 			# Older than the report on record: answered without a save.
 			"update_team": lambda: teams.update_team(team, suspended=True, observed_at="2020-01-01 00:00:00"),
