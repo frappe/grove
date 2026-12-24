@@ -15,7 +15,7 @@ from grove.grove.doctype.grove_api_key import grove_api_key
 from grove.grove.doctype.grove_api_key.grove_api_key import GroveAPIKey
 from grove.grove.doctype.model_provider.test_model_provider import keyed_provider, our_model, vendor_model
 from grove.infrastructure.doctype.geography.test_geography import make_test_geography
-from grove.pathway.snapshot import effective_keys, effective_teams
+from grove.pathway.snapshot import bucket_of, dirty_buckets, effective_keys, effective_teams
 from grove.utils import utc_timestamp
 
 
@@ -655,6 +655,45 @@ class IntegrationTestExpiry(IntegrationTestCase):
 			gone.extend_expiry(3)
 		with self.assertRaises(frappe.ValidationError):
 			forever.extend_expiry(0)
+
+
+class IntegrationTestRotation(IntegrationTestCase):
+	"""A new secret on the same key: the hash it had is logged, sent as `former`, and its bucket rebuilt."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		make_test_geography()
+		frappe.db.set_single_value("Grove Settings", "default_tier", "")
+
+	def test_a_rotation_swaps_the_secret_on_the_same_row_and_the_push_names_the_hash_it_had(self):
+		doc = key("key-rotation")
+		first = doc.key_hash
+		since = frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-1)
+
+		row = keys.rotate_key(doc.team, doc.name)
+
+		doc.reload()
+		self.assertEqual((row["name"], row["masked"]), (doc.name, doc.masked))
+		self.assertEqual(doc.get_password("api_secret"), row["api_key"])
+		self.assertEqual(grove_api_key.hash_secret(row["api_key"]), doc.key_hash)
+		self.assertNotEqual(doc.key_hash, first)
+		record = projected(doc.name)
+		self.assertEqual((record["key_hash"], record["former"]), (doc.key_hash, first))
+		# The bucket the key left is rebuilt too, or the box would keep the old secret's record.
+		self.assertLessEqual({bucket_of(first), bucket_of(doc.key_hash)}, dirty_buckets(since))
+
+		second = doc.key_hash
+		doc.rotate()
+		self.assertEqual(projected(doc.name)["former"], f"{first},{second}")
+
+	def test_a_key_never_rotated_names_no_hash_and_a_revoked_one_is_refused(self):
+		doc = key("key-rotation-refused")
+		self.assertNotIn("former", projected(doc.name))
+		doc.revoke()
+		with self.assertRaisesRegex(frappe.ValidationError, "stays revoked"):
+			doc.rotate()
+		self.assertFalse(frappe.db.exists("Key Rotation", {"api_key": doc.name}))
 
 
 class IntegrationTestTransfer(IntegrationTestCase):
