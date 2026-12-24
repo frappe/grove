@@ -18,7 +18,7 @@ SERVER_TYPES = (("ingresses", "Ingress Server"), ("gateways", "Gateway Server"))
 STOPPED = "Stopped"
 # Polls 5 seconds apart: five minutes for running requests to end, one for the new binary to answer.
 DRAIN_ATTEMPTS = 60
-CARRY_ATTEMPTS = 12
+MIGRATE_ATTEMPTS = 12
 POLL_SECONDS = 5
 
 
@@ -39,13 +39,13 @@ class PathwayUpdate(StepHandler, Document):
 			PathwayUpdateServer,
 		)
 
-		carry_spend: DF.Check
 		ended_at: DF.Datetime | None
 		error: DF.Code | None
 		gateways: DF.Check
 		ingresses: DF.Check
 		release: DF.Data
 		repo: DF.Data | None
+		run_migrations: DF.Check
 		servers: DF.Table[PathwayUpdateServer]
 		started_at: DF.Datetime | None
 		status: DF.Literal["Pending", "Running", "Stopped", "Success", "Failure"]
@@ -178,14 +178,14 @@ class PathwayUpdate(StepHandler, Document):
 		try:
 			self.check_repo_unchanged()
 			server = frappe.get_doc(step.server_type, step.server)
-			carries = bool(self.carry_spend) and step.server_type == "Gateway Server"
-			lifts = carries and self.drain(server)
+			migrates = bool(self.run_migrations) and step.server_type == "Gateway Server"
+			lifts = migrates and self.drain(server)
 			play_name, rc = server._deploy_agent(
 				release=self.release, reference_doctype=self.doctype, reference_docname=self.name
 			)
 			step.job_type, step.job = "Ansible Play", play_name
-			if carries and rc == 0:
-				step.output = self.carry(server, lifts)
+			if migrates and rc == 0:
+				self.migrate(server, step, lifts)
 		finally:
 			step.ended_at = now_datetime()
 		step.status = Status.Success if rc == 0 else Status.Failure
@@ -195,7 +195,7 @@ class PathwayUpdate(StepHandler, Document):
 
 	def drain(self, gateway):
 		"""Maintenance on, then wait until the box says no request is running, so nothing of the old
-		binary is still charging a key. → whether this update turned it on, and so lifts it."""
+		binary is still writing its store. → whether this update turned it on, and so lifts it."""
 		lifts = not gateway.is_in_maintenance
 		if lifts:
 			gateway.db_set("is_in_maintenance", 1)
@@ -212,25 +212,26 @@ class PathwayUpdate(StepHandler, Document):
 			f"{gateway.name} still has requests running after {DRAIN_ATTEMPTS} polls in maintenance."
 		)
 
-	def carry(self, gateway, lifts):
-		"""One-off, for the release that counts a key's spend under its name: have the box copy what
-		its store's key records counted, then serve again. Asked until the new binary answers: just
-		after the reload the old one, which has no such endpoint, may still hold the port. → the row's note."""
+	def migrate(self, gateway, step, lifts):
+		"""Have the box run its release's one-off migrations, keep what it says it did on the row,
+		then serve again. Asked until the new binary answers: just after the reload the old one,
+		which may not know them, can still hold the port."""
 		target, refusal = Target.of(gateway), None
-		for _ in range(CARRY_ATTEMPTS):
+		for _ in range(MIGRATE_ATTEMPTS):
 			try:
-				read = target.post("spend-carry", {})["keys"]
+				done = target.post("migrate", {})["migrations"]
 				break
 			except requests.RequestException as error:
 				refusal = error
 				time.sleep(POLL_SECONDS)
 		else:
-			frappe.throw(f"{gateway.name} did not carry its spend: {refusal}")
+			frappe.throw(f"{gateway.name} did not run its migrations: {refusal}")
+		step.migrations = "\n".join(done)
 		if not lifts:
-			return f"Spend carried for {read} keys. Still in maintenance: it was before this update."
+			step.output = "Still in maintenance: it was before this update."
+			return
 		gateway.db_set("is_in_maintenance", 0)
 		gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
-		return f"Spend carried for {read} keys."
 
 	def finish(self, success_status=Status.Success):
 		"""A row that failed earlier and was passed over still fails the update."""

@@ -39,7 +39,7 @@ function add_run_buttons(frm, status, stopping) {
 			frm.doc.release,
 			pending,
 		]);
-		if (frm.doc.carry_spend) {
+		if (frm.doc.run_migrations) {
 			message += " " + __("Each gateway refuses requests while it is updated.");
 		}
 		frm.add_custom_button(__("Start"), () => grove.confirm_call(frm, message, "start"));

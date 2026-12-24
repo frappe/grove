@@ -44,7 +44,7 @@ def update(**fields):
 		status=Status.Pending,
 		gateways=1,
 		ingresses=1,
-		carry_spend=0,
+		run_migrations=0,
 		servers=[],
 		error=None,
 		started_at=None,
@@ -290,8 +290,8 @@ class TestDeployingAServer(unittest.TestCase):
 		self.assertIsNotNone(step.ended_at)
 
 
-class TestCarryingSpend(unittest.TestCase):
-	"""Carry Spend on a gateway: maintenance, an idle box, the deploy, the copy, then serving again."""
+class TestRunningMigrations(unittest.TestCase):
+	"""Run Migrations on a gateway: maintenance, an idle box, the deploy, the migrations, then serving again."""
 
 	def gateway(self, in_maintenance=0, in_flight=(0,)):
 		"""A gateway that records what was done to it, answering `in_flight` poll by poll, the last for good."""
@@ -315,8 +315,10 @@ class TestCarryingSpend(unittest.TestCase):
 		gateway._deploy_agent = deploy_agent
 		return gateway
 
-	def deploy(self, gateway, answers=({"keys": 7},), server_type="Gateway Server", raises=None):
-		step = row(server_type, "gw1", output=None)
+	def deploy(
+		self, gateway, answers=({"migrations": ["spend carried"]},), server_type="Gateway Server", raises=None
+	):
+		step = row(server_type, "gw1", output=None, migrations=None)
 
 		def post(path, body):
 			gateway.calls.append(path)
@@ -334,29 +336,32 @@ class TestCarryingSpend(unittest.TestCase):
 		):
 			if raises:
 				with self.assertRaises(raises):
-					PathwayUpdate.deploy_server(update(carry_spend=1), step)
+					PathwayUpdate.deploy_server(update(run_migrations=1), step)
 			else:
-				PathwayUpdate.deploy_server(update(carry_spend=1), step)
+				PathwayUpdate.deploy_server(update(run_migrations=1), step)
 		return step
 
-	def test_a_gateway_goes_idle_takes_the_release_copies_its_spend_and_serves_again(self):
+	def test_a_gateway_goes_idle_takes_the_release_migrates_and_serves_again(self):
 		gateway = self.gateway(in_flight=(2, 0))
 		step = self.deploy(gateway)
 		self.assertEqual(
-			gateway.calls, ["maintenance 1", "config", "deploy", "spend-carry", "maintenance 0", "config"]
+			gateway.calls, ["maintenance 1", "config", "deploy", "migrate", "maintenance 0", "config"]
 		)
-		self.assertEqual((step.status, step.output), (Status.Success, "Spend carried for 7 keys."))
+		self.assertEqual((step.status, step.migrations, step.output), (Status.Success, "spend carried", None))
 
-	def test_the_copy_is_asked_again_until_the_new_binary_answers(self):
+	def test_the_box_is_asked_again_until_the_new_binary_answers(self):
 		gateway = self.gateway()
-		step = self.deploy(gateway, answers=(requests.ConnectionError("refused"), {"keys": 3}))
-		self.assertEqual(gateway.calls.count("spend-carry"), 2)
-		self.assertEqual(step.output, "Spend carried for 3 keys.")
+		step = self.deploy(
+			gateway, answers=(requests.ConnectionError("refused"), {"migrations": ["one", "two"]})
+		)
+		self.assertEqual(gateway.calls.count("migrate"), 2)
+		self.assertEqual(step.migrations, "one\ntwo")
 
 	def test_a_gateway_already_in_maintenance_is_left_in_it(self):
 		gateway = self.gateway(in_maintenance=1)
 		step = self.deploy(gateway)
-		self.assertEqual(gateway.calls, ["deploy", "spend-carry"])
+		self.assertEqual(gateway.calls, ["deploy", "migrate"])
+		self.assertEqual(step.migrations, "spend carried")
 		self.assertIn("Still in maintenance", step.output)
 
 	def test_a_gateway_that_never_goes_idle_is_not_deployed(self):
@@ -364,7 +369,7 @@ class TestCarryingSpend(unittest.TestCase):
 		self.deploy(gateway, raises=frappe.ValidationError)
 		self.assertEqual(gateway.calls, ["maintenance 1", "config"])
 
-	def test_a_copy_the_box_keeps_refusing_fails_the_row_and_keeps_the_maintenance(self):
+	def test_a_box_that_keeps_refusing_fails_the_row_and_keeps_the_maintenance(self):
 		gateway = self.gateway()
 		step = self.deploy(gateway, answers=(requests.HTTPError("409"),), raises=frappe.ValidationError)
 		self.assertEqual((gateway.is_in_maintenance, step.job), (1, "play-1"))
@@ -373,7 +378,7 @@ class TestCarryingSpend(unittest.TestCase):
 	def test_an_ingress_is_deployed_as_ever(self):
 		gateway = self.gateway()
 		step = self.deploy(gateway, server_type="Ingress Server")
-		self.assertEqual((gateway.calls, step.output), (["deploy"], None))
+		self.assertEqual((gateway.calls, step.migrations), (["deploy"], None))
 
 
 class TestTheEnd(unittest.TestCase):
