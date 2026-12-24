@@ -6,13 +6,13 @@ against. `grove.utils.ansible_project_dir("Gateway Server")` is literally
 
 ```
 playbooks/
-  gateway_server/     gateway.yml  deploy_agent.yml  deploy_tls.yml  retire_exporter.yml  config.yml  memory.yml  stop.yml   + config.json.j2, systemd/
+  gateway_server/     gateway.yml  deploy_agent.yml  deploy_tls.yml  retire_exporter.yml  config.yml  memory.yml  fail2ban.yml  stop.yml   + config.json.j2, systemd/
   ingress_server/     ingress.yml  deploy_agent.yml  config.yml
   inference_server/   provision.yml  serve.yml  reconfigure.yml  container_state.yml  teardown.yml  deploy_tls.yml
   machine/            grow_root.yml  scan_gpus.yml     — box-level, no role layered on yet
   monitoring_agent/   agent.yml  config.yml  exporters.yml  push_targets.yml  vector.yml
   gateway_store/      store.yml  stop.yml  ping.yml     — Redis only, shared by a Network's gateways
-  roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  grove_tcp  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector
+  roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  grove_tcp  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector  fail2ban
 ```
 
 A project's own `roles/` is searched first, then `playbooks/roles/`. So a shared role is written once
@@ -224,6 +224,34 @@ box with `is_vector_setup` pushes under `grove:<machine>`. Reader rule (Insights
 whose latest roster row reads Active with vector 1; alert on one with no row of its own in the last few
 minutes. Stopped and Terminated drop out of expected; an Active box that never shipped is in it, so a
 broken pipeline shows. No per-action hook, so a new action (a resize job) needs nothing.
+
+## fail2ban
+
+A Gateway Server answers the internet on 22, 80 and 443. `gateway_server/fail2ban.yml` (shared role
+`roles/fail2ban`, Ubuntu's package) lays two jails in `/etc/fail2ban/jail.d/grove.conf`:
+
+| Jail | Counts | Ban |
+|---|---|---|
+| `sshd` | a failed SSH login (the package's filter, `mode = aggressive`) | 5 in 10 minutes: 1 hour off the SSH port |
+| `pathway-admin` | an `access.log` line whose path holds `grove-admin` and whose status is 301, 307, 401, 403, 404 or 405 (`filter.d/pathway-admin.conf`) | 3 in 10 minutes: 24 hours off every port |
+
+Both bans grow on a repeat (`bantime.increment`). Only the control plane asks for `/grove-admin`, so the
+second jail cannot meet a customer. What it does not count: a request the admin token let in (200, 400),
+so a peer holding the token is not stopped here, and a refusal on any other path, since customers share
+egress addresses.
+
+Never banned (`ignoreip`): loopback, the box's Network CIDR (`GatewayServer.fail2ban_variables`: its store
+and siblings answer it, and a ban drops their replies too) and the control plane, which the role reads on
+the box from the play's own SSH session (`SSH_CLIENT`, without sudo, which drops it). So a token rotated on
+the doc and not yet deployed never bans Grove. This holds while Grove dials `/grove-admin` from the address
+it SSHes from; when the control plane's address changes, run **Setup Fail2ban** again on every gateway.
+
+Setup chains the play as its own job and sets `is_fail2ban_setup`; **Setup Fail2ban** runs it on a box set
+up before, or again to re-render the jails. The play checks the configuration (`fail2ban-client --test`)
+before the restart, and fails on a box where pathway never started: the jail has no log to read.
+
+On the box: `fail2ban-client status pathway-admin`, `fail2ban-client set pathway-admin unbanip <ip>`,
+`/var/log/fail2ban.log`.
 
 ## Running one by hand
 

@@ -24,6 +24,7 @@
   "ship_host_metrics",
   "is_vector_setup",
   "datum_token_expires_at",
+  "is_fail2ban_setup",
   "memory_limit_mb",
   "gateway_store",
   "is_store_writer",
@@ -209,10 +210,18 @@
    "fieldtype": "Datetime",
    "label": "Datum Token Expires At",
    "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Set once fail2ban has been set up on this box (Setup chains it; Setup Fail2ban for an older box, or to re-render the jails). It bans a peer that fails SSH logins, and one refused on /grove-admin.",
+   "fieldname": "is_fail2ban_setup",
+   "fieldtype": "Check",
+   "label": "Fail2ban Setup",
+   "read_only": 1
   }
  ],
  "links": [],
- "modified": "2026-11-30 13:00:00.000000",
+ "modified": "2026-12-24 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Gateway Server",

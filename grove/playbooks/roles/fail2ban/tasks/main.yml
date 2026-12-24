@@ -1,0 +1,36 @@
+---
+# The control plane dials this box over SSH and over /grove-admin from one address. Read off this
+# play's own session, so a token rotated on the doc but not yet deployed never gets it banned.
+- name: read the address this play came from
+  ansible.builtin.command: printenv SSH_CLIENT
+  become: false
+  changed_when: false
+  register: fail2ban_control_plane
+
+- name: install fail2ban
+  ansible.builtin.apt:
+    name: fail2ban
+    state: present
+    update_cache: true
+
+- name: pathway-admin filter
+  ansible.builtin.copy:
+    src: pathway-admin.conf
+    dest: /etc/fail2ban/filter.d/pathway-admin.conf
+    mode: "0644"
+
+- name: jails
+  ansible.builtin.template:
+    src: grove.conf.j2
+    dest: /etc/fail2ban/jail.d/grove.conf
+    mode: "0644"
+
+- name: check the configuration
+  ansible.builtin.command: fail2ban-client --test
+  changed_when: false
+
+- name: fail2ban enabled and on the new jails
+  ansible.builtin.systemd:
+    name: fail2ban
+    enabled: true
+    state: restarted

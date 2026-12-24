@@ -1,0 +1,24 @@
+# Laid by Grove (roles/fail2ban). Never banned: this box, the control plane, the box's Network.
+[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1 {{ fail2ban_control_plane.stdout.split() | first }} {{ fail2ban_ignore_ips | default('') }}
+
+[sshd]
+enabled = true
+port = {{ ansible_port | default(22) }}
+mode = aggressive
+maxretry = 5
+findtime = 10m
+bantime = 1h
+bantime.increment = true
+
+# Nobody but the control plane asks for /grove-admin: three refusals and the peer loses every port.
+[pathway-admin]
+enabled = true
+filter = pathway-admin
+logpath = /var/log/pathway/access.log
+backend = auto
+banaction = %(banaction_allports)s
+maxretry = 3
+findtime = 10m
+bantime = 24h
+bantime.increment = true
