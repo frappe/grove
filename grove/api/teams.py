@@ -77,7 +77,7 @@ def archive_team(team: str):
 	return frappe.get_doc("Grove Team", get_team(team)).revoke_keys()
 
 
-@frappe.whitelist(allow_guest=True, methods=["POST"])
+@frappe.whitelist(allow_guest=True, methods=["POST"], rate_limit=None)
 def team_webhook(
 	team: str | None = None,
 	tier: str | None = None,
