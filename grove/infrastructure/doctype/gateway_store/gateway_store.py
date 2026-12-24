@@ -131,6 +131,59 @@ class GatewayStore(NamedHost, Document):
 			"vector_redis_password": self.password,
 		}
 
+	@frappe.whitelist()
+	def rotate_redis_password(self):
+		"""Button: a new Redis password on this store, its replicas and every gateway on it. Broken
+		too: that is how a rotation whose Setup failed leaves it."""
+		if self.replica_of:
+			frappe.throw(f"{self.name} takes its password from {self.replica_of} — rotate it there.")
+		if self.status not in ("Active", "Broken"):
+			frappe.throw(
+				f"{self.name} is {self.status} — only an Active or Broken store's password is rotated."
+			)
+		frappe.enqueue_doc(self.doctype, self.name, "apply_new_redis_password", queue="long", timeout=7200)
+		frappe.msgprint(f"Rotating the Redis password of {self.name} — watch its Ansible Plays.", alert=True)
+
+	@failure.reports_failure(mark_broken=False)
+	def apply_new_redis_password(self):
+		"""Job: every gateway idle in maintenance, the new password here, on each replica and on each
+		gateway, then the gateways this job stopped serve again. Redis holds one password, so from
+		its restart until a gateway's deploy that gateway cannot reach it: none serves meanwhile."""
+		reference = {"reference_doctype": self.doctype, "reference_docname": self.name}
+		gateways = [frappe.get_doc("Gateway Server", name) for name in gateways_on(self.name)]
+		entered = self.drain_gateways(gateways, reference)
+		# ponytail: a failure from here leaves the gateways in maintenance. Rotate again, then end it
+		# on each by hand; a stepped doc like Server Resize if that proves common.
+		self.reload()  # the backup stamps this doc every five minutes
+		self.redis_password = frappe.generate_hash(length=48)
+		self.save()
+		frappe.db.commit()
+		replicas = [frappe.get_doc(self.doctype, name) for name in replicas_of(self.name, status="Active")]
+		for store in (self, *replicas):
+			self.check_took_password(store, *store.provision())
+		for gateway in gateways:
+			self.check_took_password(gateway, *gateway._deploy_agent(**reference))
+		for gateway in entered:
+			gateway.end_maintenance(**reference)
+
+	def drain_gateways(self, gateways, reference):
+		"""→ the gateways this job put in maintenance. One that cannot go idle fails the rotation
+		before anything changed, so those serve again."""
+		entered = [gateway for gateway in gateways if not gateway.is_in_maintenance]
+		try:
+			for gateway in gateways:
+				gateway.drain(**reference)
+		except Exception:
+			for gateway in entered:
+				if gateway.is_in_maintenance:
+					gateway.end_maintenance(**reference)
+			raise
+		return entered
+
+	def check_took_password(self, server, play_name, rc):
+		if rc != 0:
+			frappe.throw(f"{server.name} did not take the new Redis password (Ansible Play {play_name}).")
+
 	@failure.reports_failure(mark_broken=True)
 	def provision(self):
 		frappe.db.set_value(self.doctype, self.name, "status", "Installing")
@@ -201,10 +254,13 @@ def gateways_on(store, **filters):
 	)
 
 
-def replicas_of(store):
-	"""The replicas still following `store`, whatever their state short of Terminated."""
+def replicas_of(store, **filters):
+	"""The replicas still following `store`, whatever their state short of Terminated unless
+	`filters` says otherwise."""
 	return frappe.get_all(
-		"Gateway Store", filters={"replica_of": store, "status": ("!=", "Terminated")}, pluck="name"
+		"Gateway Store",
+		filters={"replica_of": store, "status": ("!=", "Terminated"), **filters},
+		pluck="name",
 	)
 
 

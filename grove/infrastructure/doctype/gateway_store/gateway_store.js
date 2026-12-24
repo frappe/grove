@@ -35,6 +35,21 @@ frappe.ui.form.on("Gateway Store", {
 					)
 			);
 		}
+		if (["Active", "Broken"].includes(frm.doc.status) && !frm.doc.replica_of) {
+			frm.add_custom_button(
+				__("Rotate Redis Password"),
+				() =>
+					grove.confirm_call(
+						frm,
+						__(
+							"Mint a new Redis password for {0}? Every gateway on it refuses requests until the store, its replicas and the gateways all hold the new one.",
+							[frm.doc.name]
+						),
+						"rotate_redis_password"
+					),
+				__("Danger")
+			);
+		}
 		if (frm.doc.status !== "Terminated") {
 			frm.add_custom_button(
 				__("Resize Server"),

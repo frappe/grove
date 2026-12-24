@@ -117,7 +117,7 @@
   },
   {
    "depends_on": "eval:!doc.replica_of",
-   "description": "Redis requirepass. Minted, never typed: clear it and save to rotate, then Setup this store and each of its replicas, and Deploy Agent on each of its gateways.",
+   "description": "Redis requirepass. Minted, never typed: Rotate Redis Password mints a new one and takes it to this store, its replicas and every gateway on it.",
    "fieldname": "redis_password",
    "fieldtype": "Password",
    "label": "Redis Password",
@@ -177,7 +177,7 @@
    "link_fieldname": "gateway_store"
   }
  ],
- "modified": "2026-12-25 00:00:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Gateway Store",

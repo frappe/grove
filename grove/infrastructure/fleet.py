@@ -20,6 +20,9 @@ from grove.infrastructure.tls import dns_credentials
 from grove.pathway.run import Target
 
 INSTANCE_TYPES_TTL_SEC = 6 * 3600
+# Five minutes for running requests to end.
+DRAIN_ATTEMPTS = 60
+DRAIN_POLL_SECONDS = 5
 
 
 def instance_size(info):
@@ -61,8 +64,8 @@ class NamedHost(Server):
 
 	def set_secret(self, field):
 		"""Generate the Password `field` unless a value stands behind it. Checked through get_password:
-		a saved Password reads back as asterisks even when its __Auth row is gone. Clearing the field
-		and saving rotates it; the box holds the old value until its next deploy."""
+		a saved Password reads back as asterisks even when its __Auth row is gone. A Rotate button
+		replaces it and takes the new one to the box."""
 		if not self.get_password(field, raise_exception=False):
 			setattr(self, field, frappe.generate_hash(length=48))
 
@@ -336,6 +339,27 @@ class PathwayHost(FleetHost):
 		)
 
 	@frappe.whitelist()
+	def rotate_admin_token(self):
+		"""Button: a new admin token, here and on the box."""
+		if self.status != "Active":
+			frappe.throw(f"{self.name} is {self.status} — only an Active server's admin token is rotated.")
+		frappe.enqueue_doc(self.doctype, self.name, "apply_new_admin_token", queue="long", timeout=1200)
+		frappe.msgprint(f"Rotating the admin token of {self.name} — watch its Ansible Plays.", alert=True)
+
+	@failure.reports_failure(mark_broken=False)
+	def apply_new_admin_token(self):
+		"""Job: minted here, not at the button, so the deploy follows at once. From the save until
+		the play restarts pathway the box still holds the old token, and every admin call to it
+		fails. A failed play leaves it so: Deploy Agent again."""
+		self.admin_token = frappe.generate_hash(length=48)
+		self.save()
+		frappe.db.commit()
+		play_name, rc = self._deploy_agent()
+		if rc != 0:
+			frappe.throw(f"{self.name} still holds its old admin token (Ansible Play {play_name}).")
+		return play_name, rc
+
+	@frappe.whitelist()
 	def migrate_to_vector(self):
 		"""Button: move a box set up before Vector onto it — vector.yml, then retire the node_exporter
 		and scrape htpasswd its old play installed. A box set up since has neither."""
@@ -393,6 +417,27 @@ class PathwayHost(FleetHost):
 		frappe.throw(
 			f"{self.name} kept maintenance={not want}: pathway rejected config.json, see its journal."
 		)
+
+	def drain(self, **reference) -> bool:
+		"""Maintenance on, then wait until the box says no request is running. → whether this call
+		turned it on: whoever did ends it, and a maintenance someone else set stays."""
+		entered = not self.is_in_maintenance
+		if entered:
+			self.db_set("is_in_maintenance", 1)
+			self.apply_config(**reference)
+		for _ in range(DRAIN_ATTEMPTS):
+			try:
+				answer = self.get_in_flight()
+			except requests.RequestException:
+				answer = {}  # a dropped connect: asked again
+			if answer.get("maintenance") and answer.get("in_flight") == 0:
+				return entered
+			time.sleep(DRAIN_POLL_SECONDS)
+		frappe.throw(f"{self.name} still has requests running after {DRAIN_ATTEMPTS} polls in maintenance.")
+
+	def end_maintenance(self, **reference):
+		self.db_set("is_in_maintenance", 0)
+		self.apply_config(**reference)
 
 	@property
 	def memory_variables(self):
