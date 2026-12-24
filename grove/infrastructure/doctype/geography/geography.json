@@ -10,6 +10,10 @@
   "column_break_htfv",
   "endpoint",
   "is_default",
+  "section_scheduled_runs",
+  "pause_projection",
+  "column_break_scheduled_runs",
+  "pause_usage_pull",
   "fleet_certificate_tab",
   "section_fleet_tls",
   "fleet_tls_expires_on",
@@ -134,6 +138,29 @@
    "fieldname": "backup_secret_access_key",
    "fieldtype": "Password",
    "label": "Secret Access Key"
+  },
+  {
+   "fieldname": "section_scheduled_runs",
+   "fieldtype": "Section Break",
+   "label": "Scheduled Runs"
+  },
+  {
+   "default": "0",
+   "description": "Stops the every-minute push of keys, routes and spend adjustments to this geography's boxes. The Sync buttons still push.",
+   "fieldname": "pause_projection",
+   "fieldtype": "Check",
+   "label": "Pause Projection"
+  },
+  {
+   "fieldname": "column_break_scheduled_runs",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "description": "Stops the hourly usage pull and the 6-hourly key stats read from this geography's gateways. The Pull buttons still run. Usage waits on the gateways until it is pulled, so none is lost; billing lags.",
+   "fieldname": "pause_usage_pull",
+   "fieldtype": "Check",
+   "label": "Pause Usage Pull"
   }
  ],
  "links": [
@@ -153,7 +180,7 @@
    "link_fieldname": "geography"
   }
  ],
- "modified": "2026-10-14 15:00:00.000000",
+ "modified": "2026-12-23 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Geography",

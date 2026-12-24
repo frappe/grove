@@ -244,16 +244,14 @@ class ServerResize(StepHandler, Document):
 		step.save()
 
 	def reactivate_server(self):
-		"""The server back to Active on the Machine's addresses: the save refetches them, DNS and
-		the health check follow, and a moved public IP goes into the security groups now rather
-		than at the next tick."""
+		"""The server back to Active on the Machine's addresses: DNS and the health check follow,
+		and the security groups are read now rather than at the next tick. The Machine's start has
+		already put a moved public IP on the server, so nothing here can tell that it moved."""
 		server = self.server_doc
-		before = server.public_ip
 		server.status = "Active"
 		server.save()
 		server.sync_dns_records()
-		if server.public_ip != before:
-			reconcile.sync_networks()
+		reconcile.sync_networks()
 
 	def wait_for_pathway(self, step):
 		"""Wait for pathway"""

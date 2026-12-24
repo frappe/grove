@@ -105,10 +105,22 @@ class Unit:
 	store: str | None
 	targets: tuple
 
+	@property
+	def geography(self):
+		"""Its store's, else its one box's: every writer of a store is in the store's Geography."""
+		first = self.targets[0] if self.targets else None
+		doctype, name = ("Gateway Store", self.store) if self.store else (first.server_type, first.name)
+		return frappe.db.get_value(doctype, name, "geography")
+
 	def failed_row(self, error):
 		"""A row naming the unit's first box, or its store when it has no writer."""
 		first = self.targets[0] if self.targets else Target("Gateway Store", self.store)
 		return {"server_type": first.server_type, "server": first.name, "error": error}
+
+
+def paused_geographies(pause_field):
+	"""The Geographies whose `pause_field` keeps their boxes out of the scheduled runs."""
+	return set(frappe.get_all("Geography", filters={pause_field: 1}, pluck="name"))
 
 
 def sync_targets(geography=None):
@@ -233,24 +245,30 @@ class SyncRun:
 
 	def run(self):
 		"""→ the Pathway Sync name, or None when nothing was logged: a run already in flight, no
-		boxes to dial, a fleet already in sync, or a scheduled run Grove Settings pauses. `skipped`
+		boxes to dial, a fleet already in sync, or a scheduled run every Geography pauses. `skipped`
 		says which, for a caller that has to tell a quiet fleet from one it could not reach."""
-		if self.trigger == "Scheduled" and frappe.db.get_single_value("Grove Settings", self.pause_field):
-			self.skipped = "paused"
-			return None
 		self.doc = new_run(self.sync_type, self.trigger)
 		if not self.doc.acquire_lock(wait=self.wait):
 			self.skipped = "locked"
 			return None
 		try:
-			units = self.units()
+			every = self.units()
+			units = self.unpaused(every)
 			if not units:
-				self.skipped = "nothing"
+				self.skipped = "paused" if every else "nothing"
 				return None
 			self.prepare(units)
 			return self.record([self.settle(unit, guarded(self.work, unit)) for unit in units])
 		finally:
 			self.doc.release_lock()
+
+	def unpaused(self, units):
+		"""A scheduled run leaves out the boxes of a Geography that pauses it (`pause_field`, on the
+		Geography). A button reaches them all."""
+		paused = paused_geographies(self.pause_field) if self.trigger == "Scheduled" else None
+		if not paused:
+			return units
+		return [unit for unit in units if unit.geography not in paused]
 
 	def units(self):
 		"""The units this run dials, each resolved before any is dialled."""

@@ -5,8 +5,12 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import add_days, cint, now_datetime
 
+from grove import failure
+
 # Log Settings owns the number once an operator edits it there; this seeds it.
 RETENTION_DAYS = 60
+# Failed runs in a row, of any sync type, before the operators are told.
+FAILURE_STREAK = 5
 
 
 class PathwaySync(Document):
@@ -14,6 +18,25 @@ class PathwaySync(Document):
 
 	The advisory lock is named by `sync_type`, so runs of the same type serialize — a slow one
 	cannot land a stale write after a newer one — while Projection and Usage run independently."""
+
+	def after_insert(self):
+		if self.status == "Failed":
+			self.report_failure_streak()
+
+	def report_failure_streak(self):
+		"""One notification per streak: at the run that makes it `FAILURE_STREAK` failed in a row,
+		not at each one after. Read off the log itself, so a run that left no doc neither counts
+		nor breaks it."""
+		statuses = frappe.get_all(
+			"Pathway Sync", order_by="creation desc", limit=FAILURE_STREAK + 1, pluck="status"
+		)
+		streak, before = statuses[:FAILURE_STREAK], statuses[FAILURE_STREAK:]
+		if streak != ["Failed"] * FAILURE_STREAK or before == ["Failed"]:
+			return
+		errors = sorted({row.error for row in self.results if row.error})
+		failure.report_to_operators(
+			self.doctype, self.name, f"{FAILURE_STREAK} Pathway Syncs failed in a row", "; ".join(errors)
+		)
 
 	def lock_name(self):
 		# GET_LOCK is server-global, hence the site in the name.

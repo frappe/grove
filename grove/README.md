@@ -278,8 +278,8 @@ Nothing else pushes. A doctype hook, a provision and a pod lifecycle all just wr
 tick carries it within a minute. The only manual paths are Gateway Server → **Full Sync**, Ingress
 Server → **Sync Replicas**, and **Force Sync All** on the Pathway Sync list.
 
-Grove Settings → **Pause Projection** stops the scheduled push (Start Maintenance on a Gateway or Ingress Server offers to tick it, End Maintenance to untick it); **Pause Usage Pull** stops the
-hourly usage pull and 6-hourly key stats read (`SyncRun.pause_field`). The manual paths above still work.
+Geography → **Pause Projection** stops the scheduled push to that geography's boxes (Start Maintenance on a Gateway or Ingress Server offers to tick it for the box's geography, End Maintenance to untick it); **Pause Usage Pull** stops the
+hourly usage pull and 6-hourly key stats read from its gateways (`SyncRun.pause_field`, `SyncRun.unpaused`). Other geographies carry on, and the manual paths above still work. A cap check (`peek_team`) is refused while a geography one of the team's keys lives in pauses its pushes.
 
 There is no separate backstop job: the hashes live on the box, so losing the store means losing
 them, which the very next tick reads as a box with no key hash and rebuilds everything for. All

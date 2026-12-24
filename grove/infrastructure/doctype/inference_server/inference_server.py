@@ -51,11 +51,13 @@ class InferenceServer(FleetHost, Document):
 			frappe.throw(f"Standalone is fixed once {self.name} is set up.")
 
 	def on_update(self):
-		"""The DNS record follows the flag, so a replica never derives a name nothing resolves. Routes
-		need no hook: moving a box between ingresses moves both tables' hashes for the next tick."""
+		"""The DNS record follows the flag and the address, so a replica never derives a name nothing
+		resolves. Routes need no hook: moving a box between ingresses moves both tables' hashes for
+		the next tick."""
 		before = self.get_doc_before_save()
 		was_standalone = bool(before and before.is_standalone)
-		if self.is_standalone and not was_standalone and self.machine_ip:
+		is_newly_standalone = not was_standalone and self.machine_ip
+		if self.is_standalone and (is_newly_standalone or self.has_new_address):
 			self.sync_dns_records()
 		terminated = self.has_value_changed("status") and self.status == "Terminated"
 		if was_standalone and (terminated or not self.is_standalone):

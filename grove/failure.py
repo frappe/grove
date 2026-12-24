@@ -7,6 +7,7 @@ import functools
 
 import frappe
 from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
+from frappe.utils.user import get_users_with_role
 
 IN_PROGRESS = ("Installing", "Provisioning")
 
@@ -23,6 +24,12 @@ def report(doctype, name, title, detail, *, mark_broken=False):
 
 	_toast(doctype, name, title, detail)
 	_notify(doctype, name, title, detail)
+
+
+def report_to_operators(doctype, name, title, detail):
+	"""A failure nobody clicked for: a scheduled run has no session to tell, so every System Manager
+	gets the notification."""
+	_notify(doctype, name, title, detail, users=get_users_with_role("System Manager"))
 
 
 def was_reported():
@@ -85,18 +92,21 @@ def _toast(doctype, name, title, detail):
 		frappe.log_error(title=f"Could not toast a failure on {doctype} {name}")
 
 
-def _notify(doctype, name, title, detail):
-	"""type="Alert" is load-bearing: make_notification_logs drops a notification whose recipient is
-	also its sender for every other type, and someone provisioning their own box is exactly that.
-	Administrator is skipped by the framework, so a job with no real session — the scheduler —
-	produces no notification here: it is why the scheduled syncs are not wired into this."""
+def _notify(doctype, name, title, detail, users=None):
+	"""To `users`, else to whoever the session is. type="Alert" is load-bearing:
+	make_notification_logs drops a notification whose recipient is also its sender for every other
+	type, and someone provisioning their own box is exactly that. Administrator is skipped by the
+	framework, so a job with no real session — the scheduler — reaches no one unless it names
+	`users`."""
 	user = frappe.session.user
-	if not user or user == "Guest":
+	if users is None:
+		users = [user] if user and user != "Guest" else []
+	if not users:
 		return
 
 	try:
 		enqueue_create_notification(
-			user,
+			users,
 			{
 				"type": "Alert",
 				"document_type": doctype,

@@ -23,7 +23,7 @@ from grove.billing.doctype.stuck_usage.stuck_usage import record_stuck, resolve_
 from grove.billing.pricing import NANO, PriceBook
 from grove.pathway.data_models import Drain, DrainAnswer
 from grove.pathway.reconcile import DEAD, Reconciler
-from grove.pathway.run import SyncRun, Target, error_text, gateway_units, in_turn
+from grove.pathway.run import SyncRun, Target, error_text, gateway_units, in_turn, paused_geographies
 from grove.utils import utc_today
 
 # A store of a lakh keys answers tens of MB after as many Redis reads; the run's default is for a push.
@@ -99,13 +99,20 @@ def pull_all(gateways=None, trigger="Scheduled", wait=30, team=None):
 def peek_team(team):
 	"""This month's spend the boxes count for each of `team`'s keys, USD by key name, off each key's
 	own counter, summed over the stores of its geographies; a key no store holds is left out. No
-	lock, no run doc: it reads beside a pull. Refused rather than stale: pushes paused (a lowered cap
-	would not reach the box), or a store answering through none of its writers."""
-	if frappe.db.get_single_value("Grove Settings", "pause_projection"):
-		frappe.throw(
-			"Pushes to the gateways are paused, so a cap change would not reach them. Try again once they resume."
-		)
+	lock, no run doc: it reads beside a pull. Refused rather than stale: pushes paused in a Geography
+	a key lives in (a lowered cap would not reach the box), or a store answering through none of its
+	writers."""
 	keys, units = get_team_keys_and_units(team)
+	paused = paused_geographies("pause_projection")
+	geographies = {k.geography for k in keys}
+	# A key pinned nowhere is held by every store.
+	if all(geographies):
+		paused &= geographies
+	if paused:
+		frappe.throw(
+			f"Pushes to the gateways of {', '.join(sorted(paused))} are paused, so a cap change would "
+			"not reach them. Try again once they resume."
+		)
 	hashes = {k.key_hash: k.name for k in keys if k.key_hash}
 	spent = {}
 	for unit in units:

@@ -73,6 +73,31 @@ class TestReportReachesEveryAudience(unittest.TestCase):
 		self.assertEqual([("Gateway Server", "gw-1")], rec.statuses)
 
 
+class TestAFailureNobodyClickedForReachesTheOperators(unittest.TestCase):
+	"""A scheduled run's session is Administrator, whom the framework never notifies."""
+
+	def notified(self, operators, session="Administrator"):
+		with (
+			patch.object(failure, "get_users_with_role", return_value=operators) as asked,
+			patch.object(failure, "enqueue_create_notification") as enqueue,
+			patch.object(failure.frappe, "session", SimpleNamespace(user=session)),
+		):
+			failure.report_to_operators("Pathway Sync", "run-1", "5 Pathway Syncs failed in a row", "down")
+		asked.assert_called_once_with("System Manager")
+		return enqueue
+
+	def test_every_system_manager_is_told(self):
+		users, doc = self.notified(["a@x.test", "b@x.test"]).call_args.args
+		self.assertEqual(["a@x.test", "b@x.test"], users)
+		self.assertEqual(("Alert", "Pathway Sync", "run-1", "down"), tuple(doc[k] for k in KEYS))
+
+	def test_no_operator_means_no_notification(self):
+		self.notified([]).assert_not_called()
+
+
+KEYS = ("type", "document_type", "document_name", "email_content")
+
+
 class TestTheDecoratorReportsAndReraises(unittest.TestCase):
 	def failing_doc(self):
 		return SimpleNamespace(doctype="Gateway Server", name="gw-1")

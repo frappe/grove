@@ -56,8 +56,16 @@ const open = (box) => host.navigate?.(["Form", "Gateway Server", box.name]);
 	<section :class="CARD">
 		<header class="mb-2 flex flex-wrap items-center gap-2">
 			<h2 :class="`${CARD_TITLE} mr-2`">Gateways</h2>
-			<Badge v-if="data?.paused.projection" theme="red" label="Pushes paused" />
-			<Badge v-if="data?.paused.usage_pull" theme="red" label="Usage pull paused" />
+			<Badge
+				v-if="data?.paused.projection.length"
+				theme="red"
+				:label="`Pushes paused: ${data.paused.projection.join(', ')}`"
+			/>
+			<Badge
+				v-if="data?.paused.usage_pull.length"
+				theme="red"
+				:label="`Usage pull paused: ${data.paused.usage_pull.join(', ')}`"
+			/>
 			<p :class="`${MUTED} ml-auto`">
 				last push (every minute, hash-gated) · last usage pull (hourly)
 			</p>
