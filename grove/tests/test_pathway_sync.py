@@ -537,8 +537,8 @@ class TestEffectiveTeams(unittest.TestCase):
 		)
 
 	def test_a_cap_on_sessions_open_at_once_goes_out_with_its_window_blank(self):
-		"""pathway, internal/domain/limit.go `LimitSessions`: concurrent_sessions::value[:model], in
-		either list. It refuses the metric with a window, and any other without one."""
+		"""pathway, internal/domain/limit.go `LimitSessions` (requests and realtime sessions open at
+		once): concurrent_sessions::value[:model], in either list. It refuses the metric with a window, and any other without one."""
 		sessions = {"metric": "concurrent_sessions", "window": None}
 		teams = self.teams(
 			[self.team("T-1", tier="Growth"), self.team("T-2", tier="Trial")],
