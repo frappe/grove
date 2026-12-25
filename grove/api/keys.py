@@ -145,6 +145,7 @@ def get_api_key(team, key, ptype="write"):
 
 def key_rows(names, limits=None):
 	"""The keys named. `limits` is {team: its rows in force}, for a caller that read them."""
+	from grove.billing.doctype.usage_record.usage_record import last_used
 	from grove.billing.pricing import month_spent_by
 
 	if not names:
@@ -155,7 +156,7 @@ def key_rows(names, limits=None):
 		fields=[*KEY_FIELDS, "team"],
 		order_by="creation desc",
 	)
-	month = month_spent_by("api_key", names)
+	month, used = month_spent_by("api_key", names), last_used("api_key", names)
 	if limits is None:
 		teams = frappe.get_list(
 			"Grove Team", filters={"name": ("in", {row.team for row in rows})}, fields=["name", "tier"]
@@ -167,6 +168,7 @@ def key_rows(names, limits=None):
 		row["limits"] = limits.get(row.pop("team"), [])
 		row["gateway_url"] = gateway_urls[row.geography]
 		row["month_spent"] = flt(month.get(row.name, 0), 9)
+		row["last_used"] = used.get(row.name)
 		row["creation"] = utc_timestamp(row.creation)
 		row["expires_at"] = utc_timestamp(row.expires_at) if row.expires_at else None
 	rows.sort(key=lambda row: row.status == "revoked")

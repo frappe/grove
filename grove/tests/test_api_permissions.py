@@ -325,6 +325,17 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		self.assertEqual(usage.figures(team)["spend"]["month_spent"], 2)
 		self.assertTrue(teams.update_team(team, suspended=True)["suspended"])
 
+	def test_a_key_names_the_last_utc_day_it_served(self):
+		team = "probe-last-used"
+		teams.provision_team(team)
+		used = keys.provision_key(team, title="used")["name"]
+		idle = keys.provision_key(team, title="idle")["name"]
+		days = [frappe.utils.add_days(utc_today(), -back) for back in (5, 2)]
+		for day in days:
+			billed_record(used, team, day, 1)
+		listed = {row["name"]: row["last_used"] for row in usage.figures(team)["keys"]}
+		self.assertEqual(listed, {used: str(days[-1]), idle: None})
+
 	def test_a_revoked_key_lists_after_every_live_one(self):
 		team = "probe-order"
 		teams.provision_team(team)
