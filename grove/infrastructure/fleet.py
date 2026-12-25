@@ -15,6 +15,7 @@ from frappe.utils import escape_html
 from grove import failure
 from grove.infrastructure import datum
 from grove.infrastructure.cloud_provider.dns import Route53Client, Route53Error
+from grove.infrastructure.doctype.blocked_ip.blocked_ip import BlockedIP
 from grove.infrastructure.server import Server
 from grove.infrastructure.tls import dns_credentials
 from grove.pathway.run import Target
@@ -319,6 +320,25 @@ class PathwayHost(FleetHost):
 			# A Gateway Server field; an ingress runs no transform and has none.
 			"isolate_caches": bool(self.get("isolate_caches")),
 		}
+
+	def queue_blocked_ips(self):
+		"""The Blocked IP list as its own job — after Setup too, so a failed push never marks a serving
+		box Broken. Queued at once, as Vector is: the job reads nothing its caller has yet to commit,
+		and held for the commit it would be dropped when a later step of Setup fails."""
+		frappe.enqueue_doc(  # nosemgrep: frappe-enqueue-without-after-commit
+			self.doctype, self.name, "sync_blocked_ips", queue="long", timeout=1200
+		)
+
+	@failure.reports_failure(mark_broken=False)
+	def sync_blocked_ips(self):
+		"""Job: the whole list onto this box's firewall. The play replaces the table, so an entry
+		deleted in Grove is gone from the box."""
+		play_name, rc = self.run_playbook(
+			"blocked_ips.yml", project="Gateway Server", extravars=BlockedIP.get_firewall_variables()
+		)
+		if rc != 0:
+			frappe.throw(f"blocked_ips.yml failed on {self.name} (Ansible Play {play_name}).")
+		return play_name, rc
 
 	@frappe.whitelist()
 	def setup(self):

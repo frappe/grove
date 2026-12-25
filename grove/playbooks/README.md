@@ -6,13 +6,13 @@ against. `grove.utils.ansible_project_dir("Gateway Server")` is literally
 
 ```
 playbooks/
-  gateway_server/     gateway.yml  deploy_agent.yml  deploy_tls.yml  retire_exporter.yml  config.yml  memory.yml  fail2ban.yml  stop.yml   + config.json.j2, systemd/
+  gateway_server/     gateway.yml  deploy_agent.yml  deploy_tls.yml  retire_exporter.yml  config.yml  memory.yml  fail2ban.yml  blocked_ips.yml  stop.yml   + config.json.j2, systemd/
   ingress_server/     ingress.yml  deploy_agent.yml  config.yml
   inference_server/   provision.yml  serve.yml  reconfigure.yml  container_state.yml  teardown.yml  deploy_tls.yml
   machine/            grow_root.yml  scan_gpus.yml     — box-level, no role layered on yet
   monitoring_agent/   agent.yml  config.yml  exporters.yml  push_targets.yml  vector.yml
   gateway_store/      store.yml  password.yml  stop.yml  ping.yml     — Redis only, shared by a Network's gateways
-  roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  grove_tcp  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector  fail2ban
+  roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  grove_tcp  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector  fail2ban  blocked_ips
 ```
 
 A project's own `roles/` is searched first, then `playbooks/roles/`. So a shared role is written once
@@ -263,6 +263,31 @@ before the restart, and fails on a box where pathway never started: the jail has
 
 On the box: `fail2ban-client status pathway-admin`, `fail2ban-client set pathway-admin unbanip <ip>`,
 `/var/log/fail2ban.log`.
+
+## Blocked IPs
+
+`Blocked IP` documents are the addresses and ranges, IPv4 or IPv6, that every Gateway and Ingress Server
+drops in its kernel firewall, whatever the port. `gateway_server/blocked_ips.yml` (shared role
+`roles/blocked_ips`, run against both box types) lays the whole list as `/etc/grove/blocked_ips.nft` and
+loads it: one nftables table, `inet grove_blocked_ips`, with a set of ranges for each IP version and a
+counter on each drop rule. Loading replaces the table, so the file is the list: an entry deleted in Grove
+is gone from the box on the next sync. `grove-blocked-ips.service` loads the file again at boot.
+
+Nothing syncs by itself. Saving or deleting a Blocked IP changes Grove alone and says so. The list reaches
+a serving box when someone presses **Sync Blocked IPs** on its Geography, which queues the play for every
+Active gateway and ingress server there, one job a box. Setup chains the same job, so a new box starts
+with the list as it stands.
+
+The control plane is accepted ahead of the list, read off the play's own SSH session as `roles/fail2ban`
+reads it. A Blocked IP that overlaps a private, loopback or link-local network is refused at save, and so
+is one wider than a /8 (IPv4) or a /16 (IPv6). nftables holds ranges, which fail2ban's own set cannot, and
+the file is checked with `nft -c` before it replaces the last one.
+
+A dropped peer never reaches pathway: it leaves no access-log line, only the count on the rule. A sync
+lays the table again, which starts both counts from zero.
+
+On the box: `nft list chain inet grove_blocked_ips input` (the rules and their counts),
+`nft list set inet grove_blocked_ips v4`.
 
 ## Running one by hand
 

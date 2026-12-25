@@ -1,0 +1,33 @@
+---
+# The control plane is let through ahead of the list. Its address is read off this play's own session,
+# as roles/fail2ban reads it: sudo drops SSH_CLIENT, so the task runs as the login user.
+- name: read the address this play came from
+  ansible.builtin.command: printenv SSH_CLIENT
+  become: false
+  changed_when: false
+  register: blocked_ips_control_plane
+
+- name: install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: the list, checked before it replaces the last one
+  ansible.builtin.template:
+    src: blocked_ips.nft.j2
+    dest: /etc/grove/blocked_ips.nft
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+
+- name: unit that loads the list at boot
+  ansible.builtin.copy:
+    src: grove-blocked-ips.service
+    dest: /etc/systemd/system/grove-blocked-ips.service
+    mode: "0644"
+
+- name: the list loaded now and at every boot
+  ansible.builtin.systemd:
+    name: grove-blocked-ips
+    daemon_reload: true
+    enabled: true
+    state: restarted

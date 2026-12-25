@@ -465,11 +465,12 @@ class TestEveryTemplateVariableHasADefault(unittest.TestCase):
 		for owner in ("grove_https", "openresty"):
 			shared.update(yaml.safe_load((SHARED_ROLES / owner / "defaults/main.yml").read_text()) or {})
 		# Not defaults but made by the play itself: a gathered fact, auditd's setuid scan, and the
-		# address fail2ban's role reads off the play's own session.
+		# address two roles read off the play's own session.
 		shared.update(
 			ansible_architecture="x86_64",
 			auditd_privileged_binaries={"stdout_lines": []},
 			fail2ban_control_plane={"stdout": "203.0.113.7 51234 22"},
+			blocked_ips_control_plane={"stdout": "203.0.113.7 51234 22"},
 		)
 		for role in sorted(path.name for path in roles if (path / "templates").is_dir()):
 			defaults_file = role_dir(role) / "defaults/main.yml"
