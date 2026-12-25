@@ -6,6 +6,7 @@ import json
 import re
 import unittest
 from configparser import ConfigParser
+from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -205,7 +206,8 @@ class TestTheButton(unittest.TestCase):
 		with patch("frappe.enqueue_doc") as enqueue:
 			doc.setup_fail2ban()
 		self.assertEqual(("Gateway Server", "gw-1", "provision_fail2ban"), enqueue.call_args.args)
-		self.assertIs(True, enqueue.call_args.kwargs["enqueue_after_commit"])
+		# At once: held for the commit, a later step of Setup failing would drop it.
+		self.assertNotIn("enqueue_after_commit", enqueue.call_args.kwargs)
 		doc.run_playbook.assert_not_called()
 
 	def test_a_box_not_yet_set_up_is_refused(self):
@@ -227,7 +229,7 @@ class TestTheButton(unittest.TestCase):
 
 
 class TestSetup(unittest.TestCase):
-	def provisioned(self, rc):
+	def provisioned(self, rc, dns_error=None):
 		doc = fake_gateway(
 			rc=rc,
 			network_store="store-1",
@@ -239,14 +241,24 @@ class TestSetup(unittest.TestCase):
 			record_store=Mock(),
 			queue_vector=Mock(),
 			queue_fail2ban=Mock(),
-			sync_dns_records=Mock(),
+			sync_dns_records=Mock(side_effect=dns_error),
 		)
-		with patch("frappe.db"), patch("grove.failure.report"):
+		with patch("frappe.db"), patch("grove.failure.report"), suppress(RuntimeError):
 			doc.provision()
 		return doc
 
-	def test_setup_chains_fail2ban_as_its_own_job(self):
-		self.provisioned(rc=0).queue_fail2ban.assert_called_once_with()
+	def test_setup_chains_vector_and_fail2ban_as_their_own_jobs(self):
+		doc = self.provisioned(rc=0)
+		doc.queue_vector.assert_called_once_with()
+		doc.queue_fail2ban.assert_called_once_with()
 
-	def test_a_failed_setup_does_not(self):
-		self.provisioned(rc=2).queue_fail2ban.assert_not_called()
+	def test_a_dns_step_that_fails_drops_neither(self):
+		doc = self.provisioned(rc=0, dns_error=RuntimeError("no hosted zone"))
+		doc.sync_dns_records.assert_called_once_with()
+		doc.queue_vector.assert_called_once_with()
+		doc.queue_fail2ban.assert_called_once_with()
+
+	def test_a_failed_setup_chains_neither(self):
+		doc = self.provisioned(rc=2)
+		doc.queue_vector.assert_not_called()
+		doc.queue_fail2ban.assert_not_called()

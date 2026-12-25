@@ -297,14 +297,11 @@ class GatewayServer(PathwayHost, Document):
 		frappe.msgprint(f"Setting up fail2ban on {self.name} — watch its Ansible Plays.", alert=True)
 
 	def queue_fail2ban(self):
-		"""Its own job — after Setup too, so a failed install never marks a serving box Broken."""
-		frappe.enqueue_doc(
-			self.doctype,
-			self.name,
-			"provision_fail2ban",
-			queue="long",
-			timeout=1200,
-			enqueue_after_commit=True,
+		"""Its own job — after Setup too, so a failed install never marks a serving box Broken. Queued
+		at once, as Vector is: the job reads nothing its caller has yet to commit, and held for the
+		commit it would be dropped when a later step of Setup fails."""
+		frappe.enqueue_doc(  # nosemgrep: frappe-enqueue-without-after-commit
+			self.doctype, self.name, "provision_fail2ban", queue="long", timeout=1200
 		)
 
 	@failure.reports_failure(mark_broken=False)
