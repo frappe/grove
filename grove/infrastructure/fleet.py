@@ -302,10 +302,11 @@ class PathwayHost(FleetHost):
 
 	@property
 	def vector_variables(self):
-		"""pathway's access, error and payload logs. Route53 probes /healthz from 16 checkers, 30
-		lines a minute, nine in ten of access.log, so those lines stay on the box."""
+		"""pathway's access, error and payload logs, and fail2ban's where the box runs it. Route53
+		probes /healthz from 16 checkers, 30 lines a minute, nine in ten of access.log, so those
+		lines stay on the box."""
 		return {
-			"vector_log_files": ["/var/log/pathway/*.log"],
+			"vector_log_files": ["/var/log/pathway/*.log", "/var/log/fail2ban.log"],
 			"vector_unshipped_lines": [{"source": "access.log", "key": "path", "values": ["/healthz"]}],
 		}
 

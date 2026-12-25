@@ -84,6 +84,15 @@ transforms:
         # start, and a record days old would otherwise leave at the time it was read.
         stamp = parse_regex(line, r'^type=\S+ msg=audit\((?P<written>\d+\.\d+):') ?? {}
         .timestamp = parse_timestamp(stamp.written, "%s%.f") ?? .timestamp
+      } else if source == "fail2ban.log" {
+        # `2026-12-25 08:51:04,974 fail2ban.actions [269823]: NOTICE [sshd] Ban 203.0.113.7`, in the box's own
+        # time zone. datum refuses a batch holding a level it does not name, so any other stays info.
+        head = parse_regex(line, r'^(?P<written>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3}) \S+\s+\[\d+\]: (?P<level>[A-Z]+)\s') ?? {}
+        .timestamp = parse_timestamp(head.written, "%F %T,%3f") ?? .timestamp
+        written = downcase(string(head.level) ?? "")
+        if includes(["debug", "info", "notice", "warning", "error", "critical"], written) {
+          level = written
+        }
       } else if length(line) > 8192 {
         attributes.line = line
         message = truncate(line, 8192)
@@ -93,6 +102,9 @@ transforms:
       service = string!(parts[-2])
       if source == "payload.log" {
         service = service + "-payload"
+      } else if source == "fail2ban.log" {
+        # Alone in /var/log, a directory that names nothing.
+        service = "fail2ban"
       }
       . = {
         "ts": format_timestamp!(.timestamp, "%+"),

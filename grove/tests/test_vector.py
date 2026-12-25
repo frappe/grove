@@ -161,6 +161,20 @@ class TestTheConfig(unittest.TestCase):
 		self.assertEqual("1798023154.123", re.match(stamp, record)["written"])
 		self.assertIsNone(re.match(stamp, "a line auditd never wrote"))
 
+	def test_a_fail2ban_line_leaves_at_the_time_and_level_fail2ban_wrote(self):
+		source = config()["transforms"]["datum_lines"]["source"]
+		self.assertIn('.timestamp = parse_timestamp(head.written, "%F %T,%3f") ?? .timestamp', source)
+		head = re.search(r"head = parse_regex\(line, r'(.+)'\) \?\? {}", source).group(1)
+		ban = "2026-12-25 08:41:02,330 fail2ban.actions        [49560]: NOTICE  [sshd] Ban 203.0.113.7"
+		self.assertEqual(
+			{"written": "2026-12-25 08:41:02,330", "level": "NOTICE"}, re.match(head, ban).groupdict()
+		)
+		self.assertIsNone(re.match(head, "a line fail2ban never stamped"))
+		# datum answers 422 to a batch holding a level it does not name, and Vector drops that batch whole.
+		self.assertIn(
+			'includes(["debug", "info", "notice", "warning", "error", "critical"], written)', source
+		)
+
 	def test_host_metrics_are_a_switch_and_vectors_own_health_is_not(self):
 		on = config(vector_ship_host_metrics=True)
 		self.assertEqual("host_metrics", on["sources"]["host"]["type"])
@@ -378,7 +392,7 @@ class TestTheButton(unittest.TestCase):
 		doc = FakePathwayHost(**vars(fake_host(doctype="Gateway Server", name="gw-1")))
 		doc.provision_vector()
 		extravars = doc.run_playbook.call_args.kwargs["extravars"]
-		self.assertEqual(["/var/log/pathway/*.log"], extravars["vector_log_files"])
+		self.assertEqual(["/var/log/pathway/*.log", "/var/log/fail2ban.log"], extravars["vector_log_files"])
 		self.assertEqual(
 			[{"source": "access.log", "key": "path", "values": ["/healthz"]}],
 			extravars["vector_unshipped_lines"],

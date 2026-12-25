@@ -190,15 +190,15 @@ Vector after the space came back; with the drop-in systemd retries every 30 s wi
 ClickHouse, at the two routes its Region's Monitoring tab names: `host_metrics` plus Vector's own
 `internal_metrics` by Prometheus remote write (`Metrics Endpoint`), and every
 `/var/log/pathway/*.log` (`payload.log` included — the box's 7-day rotation is not the retention
-story any more, datum's is; its lines run past Vector's 100 KiB default, so the file source reads up to 32 MiB a line, pathway's own body limit, and drops a longer one whole, counted in `vector_component_discarded_events_total`; datum caps no log body) and `/var/log/redis/*.log` (Vector sits in `adm` for them), and on every box auditd's `/var/log/audit/audit.log` (`vector_host_log_files`, the role's own default: `roles/auditd` is in every Setup play, its log 0640 to `adm`), as datum log lines (`Logs Endpoint`: `ts`,
+story any more, datum's is; its lines run past Vector's 100 KiB default, so the file source reads up to 32 MiB a line, pathway's own body limit, and drops a longer one whole, counted in `vector_component_discarded_events_total`; datum caps no log body) and `/var/log/redis/*.log` (Vector sits in `adm` for them), and on every box auditd's `/var/log/audit/audit.log` (`vector_host_log_files`, the role's own default: `roles/auditd` is in every Setup play, its log 0640 to `adm`), and on a pathway box fail2ban's `/var/log/fail2ban.log` (0640 to `adm` as well; an Ingress Server runs no fail2ban and has no such file), as datum log lines (`Logs Endpoint`: `ts`,
 `product: grove`, `service` = log directory (`payload.log`'s with `-payload` after it: datum sorts a box's lines by service, so the prompts are stored apart from the access lines and a chart of those reads none), `source` = file name; pathway's slog JSON is parsed, so
-`ts` is its `time`, when the line was written (a line without one, and redis's, keep when Vector read it; an audit record leaves at auditd's own `msg=audit(<seconds>.<millis>:<event>)` stamp, since the file is first read from its start, and under `service` `audit`),
+`ts` is its `time`, when the line was written (a line without one, and redis's, keep when Vector read it; an audit record leaves at auditd's own `msg=audit(<seconds>.<millis>:<event>)` stamp, since the file is first read from its start, and under `service` `audit`; a fail2ban line leaves at its own `2026-12-25 08:51:04,974` stamp, read in the box's time zone, and under `service` `fail2ban`),
 `level` is its `level` as written (pathway writes datum's names, `info`, `warning`, `error`: datum answers 422 to a batch
-holding a level it does not name, `warn` among them, and Vector drops that batch whole), `message` is its `msg` and every other key is an attribute, groups flattened with `_`,
+holding a level it does not name, `warn` among them, and Vector drops that batch whole; a fail2ban line's is fail2ban's own in lower case when it is one of `debug`, `info`, `notice`, `warning`, `error`, `critical`, else `info`), `message` is its `msg` and every other key is an attribute, groups flattened with `_`,
 prompts and outputs whole, beside `host`, `server`, `machine`, `region`; a line that is not JSON keeps datum's
 8 KiB message cap and ships whole as attribute `line`; a line a `vector_unshipped_lines` rule matches, by file, key and
 values, stays on the box). Each box type names its own log files and rules in `vector_variables`: a pathway
-box its three logs, keeping `access.log` lines with `path` `/healthz`; a store redis's log. Batches stay under datum's 10,000
+box its three logs and fail2ban's, keeping `access.log` lines with `path` `/healthz`; a store redis's log. Batches stay under datum's 10,000
 cap and each sink flushes once a minute (datum takes 12 writes a minute per token and route); the logs sink also flushes at 32 MB and sends one request every 6 seconds, so a burst of large payload lines waits in the disk buffer and datum does not answer 429. Sink
 healthchecks are off (datum answers 405 to a GET), and each sink keeps a disk buffer because datum
 buffers nothing, dropping the newest event when it is full rather than stalling the sources. Host metrics arrive as `host_*` series, not node_exporter's `node_*` (cpu, disk, filesystem, load, host, memory,
@@ -262,7 +262,8 @@ up before, or again to re-render the jails. The play checks the configuration (`
 before the restart, and fails on a box where pathway never started: the jail has no log to read.
 
 On the box: `fail2ban-client status pathway-admin`, `fail2ban-client set pathway-admin unbanip <ip>`,
-`/var/log/fail2ban.log`.
+`/var/log/fail2ban.log`. Vector ships that log to datum under `service` `fail2ban` (see Vector → datum): a ban is a
+`notice` line, `[<jail>] Ban <address>`.
 
 ## Running one by hand
 
