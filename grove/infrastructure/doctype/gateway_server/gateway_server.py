@@ -298,7 +298,14 @@ class GatewayServer(PathwayHost, Document):
 
 	def queue_fail2ban(self):
 		"""Its own job — after Setup too, so a failed install never marks a serving box Broken."""
-		frappe.enqueue_doc(self.doctype, self.name, "provision_fail2ban", queue="long", timeout=1200)
+		frappe.enqueue_doc(
+			self.doctype,
+			self.name,
+			"provision_fail2ban",
+			queue="long",
+			timeout=1200,
+			enqueue_after_commit=True,
+		)
 
 	@failure.reports_failure(mark_broken=False)
 	def provision_fail2ban(self):

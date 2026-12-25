@@ -205,6 +205,7 @@ class TestTheButton(unittest.TestCase):
 		with patch("frappe.enqueue_doc") as enqueue:
 			doc.setup_fail2ban()
 		self.assertEqual(("Gateway Server", "gw-1", "provision_fail2ban"), enqueue.call_args.args)
+		self.assertIs(True, enqueue.call_args.kwargs["enqueue_after_commit"])
 		doc.run_playbook.assert_not_called()
 
 	def test_a_box_not_yet_set_up_is_refused(self):
