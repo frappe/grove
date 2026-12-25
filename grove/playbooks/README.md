@@ -232,19 +232,23 @@ A Gateway Server answers the internet on 22, 80 and 443. `gateway_server/fail2ba
 
 | Jail | Counts | Ban |
 |---|---|---|
-| `sshd` | a failed SSH login (the package's filter, `mode = aggressive`) | 5 in 10 minutes: 1 hour off the SSH port |
-| `pathway-admin` | an `access.log` line whose path holds `grove-admin` and whose status is 301, 307, 401, 403, 404 or 405 (`filter.d/pathway-admin.conf`) | 3 in 10 minutes: 24 hours off every port |
+| `sshd` | a line sshd writes for a failed login (the package's filter, `mode = aggressive`; a login as a user the box does not have writes two) | 5 in 10 minutes, so the third login as an unknown user: 1 hour off the SSH port |
+| `pathway-admin` | an `access.log` line whose path holds `grove-admin` and whose status is 301, 307, 401, 403, 404 or 405 (`filter.d/pathway-admin.conf`; it names every key up to `status` in pathway's order, so it needs pathway v0.0.41 or later, the first to say `version`, and a key added before `remote` needs the pattern changed with it) | 3 in 10 minutes: 24 hours off every port |
 
-Both bans grow on a repeat (`bantime.increment`). Only the control plane asks for `/grove-admin`, so the
+Both bans grow on a repeat (`bantime.increment`). fail2ban scales a peer's count by its pace rather than
+keeping a strict window: on gw1 one refusal every 5 minutes 10 seconds was banned on the third, one every
+7 minutes never. Only the control plane asks for `/grove-admin`, so the
 second jail cannot meet a customer. What it does not count: a request the admin token let in (200, 400),
 so a peer holding the token is not stopped here, and a refusal on any other path, since customers share
 egress addresses.
 
-Never banned (`ignoreip`): loopback, the box's Network CIDR (`GatewayServer.fail2ban_variables`: its store
-and siblings answer it, and a ban drops their replies too) and the control plane, which the role reads on
-the box from the play's own SSH session (`SSH_CLIENT`, without sudo, which drops it). So a token rotated on
-the doc and not yet deployed never bans Grove. This holds while Grove dials `/grove-admin` from the address
-it SSHes from; when the control plane's address changes, run **Setup Fail2ban** again on every gateway.
+Never banned (`ignoreip`): loopback and the control plane, which the role reads on the box from the play's
+own SSH session (`SSH_CLIENT`, without sudo, which drops it). So a token rotated on the doc and not yet
+deployed never bans Grove. This holds while Grove dials `/grove-admin` from the address it SSHes from; when
+the control plane's address changes, run **Setup Fail2ban** again on every gateway. The box's Network is
+not on the list: nothing in it dials a gateway (the gateway dials its store and engines), and the proxy
+group opens 22, 80 and 443 to every address alike. A ban rejects every TCP packet from the address, replies
+included, so a store that earned one would take its gateway's Redis with it.
 
 Setup chains the play as its own job and sets `is_fail2ban_setup`; **Setup Fail2ban** runs it on a box set
 up before, or again to re-render the jails. The play checks the configuration (`fail2ban-client --test`)

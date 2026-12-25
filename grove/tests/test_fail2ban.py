@@ -43,18 +43,28 @@ def counted_peer(line):
 	return found.group("host") if cuts and found else None
 
 
-def access_line(remote, path, status, time="2026-12-23T10:52:34.260963048Z", user_agent="-", method="GET"):
-	"""An access line as pathway writes it: slog JSON, keys in this order."""
+def access_line(
+	remote,
+	path,
+	status,
+	time="2026-12-23T10:52:34.260963048Z",
+	user_agent="-",
+	method="GET",
+	tags=None,
+):
+	"""An access line as pathway writes it: slog JSON, the caller's tags last, their keys sorted."""
 	fields = {
 		"time": time,
 		"level": "info",
 		"msg": "access",
+		"version": "v0.0.46",
 		"remote": remote,
 		"method": method,
 		"path": path,
 		"status": status,
 		"bytes": 10,
 		"user_agent": user_agent,
+		**({"meta": dict(sorted(tags.items()))} if tags else {}),
 	}
 	return json.dumps(fields, separators=(",", ":"))
 
@@ -93,6 +103,12 @@ class TestTheFilter(unittest.TestCase):
 		self.assertIsNone(counted_peer(access_line("198.51.100.10", in_path, 200)))
 		self.assertIsNone(counted_peer(access_line("198.51.100.11", "/healthz", 200, user_agent=forged)))
 
+	def test_a_callers_tags_never_count_against_another_peer(self):
+		tags = {"remote": GROVE, "method": "GET", "path": "/grove-admin/state", "status": "403"}
+		self.assertIsNone(counted_peer(access_line("198.51.100.12", "/openai/v1/models", 401, tags=tags)))
+		refused = access_line("198.51.100.12", "/grove-admin/state", 403, tags=tags)
+		self.assertEqual("198.51.100.12", counted_peer(refused))
+
 	def test_the_time_is_read_with_or_without_a_fraction_in_either_zone_form(self):
 		for time in (
 			"2026-12-23T10:52:34.260963048Z",
@@ -107,7 +123,6 @@ class TestTheFilter(unittest.TestCase):
 def jails(**overrides):
 	variables = {
 		"fail2ban_control_plane": SimpleNamespace(stdout=f"{GROVE} 51234 22"),
-		"fail2ban_ignore_ips": "10.3.0.0/16",
 		"ansible_port": 22,
 		**overrides,
 	}
@@ -122,12 +137,10 @@ def role_tasks():
 
 
 class TestTheJails(unittest.TestCase):
-	def test_the_box_the_control_plane_and_the_network_are_never_banned(self):
+	def test_only_the_box_and_the_control_plane_are_never_banned(self):
+		# Not the box's Network: nothing in it dials a gateway, and its engines run other people's code.
 		ignored = jails().defaults()["ignoreip"].split()
-		self.assertEqual(["127.0.0.1/8", "::1", GROVE, "10.3.0.0/16"], ignored)
-
-	def test_a_box_in_no_network_still_ignores_the_control_plane(self):
-		self.assertIn(GROVE, jails(fail2ban_ignore_ips="").defaults()["ignoreip"].split())
+		self.assertEqual(["127.0.0.1/8", "::1", GROVE], ignored)
 
 	def test_three_refusals_on_the_admin_plane_cost_every_port_for_a_day(self):
 		jail = jails()["pathway-admin"]
@@ -160,7 +173,6 @@ class TestTheRole(unittest.TestCase):
 
 
 class FakeGateway(SimpleNamespace):
-	fail2ban_variables = GatewayServer.fail2ban_variables
 	setup_fail2ban = GatewayServer.setup_fail2ban
 	queue_fail2ban = GatewayServer.queue_fail2ban
 	provision_fail2ban = GatewayServer.provision_fail2ban
@@ -176,9 +188,7 @@ def fake_gateway(rc=0, **fields):
 
 class TestTheButton(unittest.TestCase):
 	def setUp(self):
-		values = {"Machine": "net-1", "Network": "10.3.0.0/16"}
 		patches = [
-			patch("frappe.db.get_value", side_effect=lambda doctype, *a, **k: values[doctype]),
 			patch(
 				"frappe.throw",
 				side_effect=lambda msg, *a, **k: (_ for _ in ()).throw(frappe.ValidationError(msg)),
@@ -202,12 +212,10 @@ class TestTheButton(unittest.TestCase):
 			fake_gateway(status="Pending").setup_fail2ban()
 		enqueue.assert_not_called()
 
-	def test_the_job_passes_the_boxs_network_and_records_the_setup(self):
+	def test_the_job_runs_the_play_and_records_the_setup(self):
 		doc = fake_gateway()
 		doc.provision_fail2ban()
-		doc.run_playbook.assert_called_once_with(
-			"fail2ban.yml", extravars={"fail2ban_ignore_ips": "10.3.0.0/16"}
-		)
+		doc.run_playbook.assert_called_once_with("fail2ban.yml")
 		doc.db_set.assert_called_once_with("is_fail2ban_setup", 1)
 
 	def test_a_failed_play_is_an_error_and_records_nothing(self):

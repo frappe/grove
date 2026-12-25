@@ -1,6 +1,6 @@
-# Laid by Grove (roles/fail2ban). Never banned: this box, the control plane, the box's Network.
+# Laid by Grove (roles/fail2ban). Never banned: this box and the control plane.
 [DEFAULT]
-ignoreip = 127.0.0.1/8 ::1 {{ fail2ban_control_plane.stdout.split() | first }} {{ fail2ban_ignore_ips | default('') }}
+ignoreip = 127.0.0.1/8 ::1 {{ fail2ban_control_plane.stdout.split() | first }}
 
 [sshd]
 enabled = true

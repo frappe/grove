@@ -287,13 +287,6 @@ class GatewayServer(PathwayHost, Document):
 			self.sync_dns_records()
 		return play_name, rc
 
-	@property
-	def fail2ban_variables(self):
-		"""Never banned, beside the box itself and the control plane the play reads off its own
-		session: the box's Network, whose store and siblings answer it."""
-		network = frappe.db.get_value("Machine", self.machine, "network")
-		return {"fail2ban_ignore_ips": frappe.db.get_value("Network", network, "cidr_block") or ""}
-
 	@frappe.whitelist()
 	def setup_fail2ban(self):
 		"""Button: fail2ban on this box — a peer that fails SSH logins or is refused on /grove-admin
@@ -309,7 +302,7 @@ class GatewayServer(PathwayHost, Document):
 
 	@failure.reports_failure(mark_broken=False)
 	def provision_fail2ban(self):
-		play_name, rc = self.run_playbook("fail2ban.yml", extravars=self.fail2ban_variables)
+		play_name, rc = self.run_playbook("fail2ban.yml")
 		if rc != 0:
 			frappe.throw(f"fail2ban.yml failed on {self.name} (Ansible Play {play_name}).")
 		self.db_set("is_fail2ban_setup", 1)
