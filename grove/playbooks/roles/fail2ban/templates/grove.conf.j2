@@ -23,7 +23,7 @@ findtime = 10m
 bantime = 24h
 bantime.increment = true
 
-# No key and refused ten times off the API paths: a scanner. A wrong key (401) and a wrong base URL (/v1/) are not counted.
+# Refused ten times in ten minutes, on any path, with a key or without.
 [pathway-refused]
 enabled = true
 filter = pathway-refused
