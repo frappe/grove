@@ -108,7 +108,7 @@ fleet gets re-pushed over row order. Order means nothing on the wire; it exists 
 |---|---|---|
 | `key:<sha256(secret)>` | state push (keys) + the agent | the whole policy: `team`, `group` (comma list: its team's groups of its geography, and its own), `allow`/`deny` (its team's rows that reach its geography; a model of ours reaches every geography), `geography`, `budget` (its cap) and `budget_window`; the agent's own `spent:` fields, the copy of `spend:` that a pathway build from before it reads. A rotated key goes out under its new hash and the bucket of the hash it left is rebuilt, so the old secret stops |
 | `spend:<key prefix>` | the agent | what the key spent, `spent:<YYYY-MM>` and `spent:total`, under the key's name and not its hash: a rotated key counts on from it. No push writes or deletes it |
-| `team:<Grove Team>` | state push (teams) | what is the team's, read beside each of its keys: `limited`, `log_payloads`, `cap_message`, `allowed_ips` (comma list of CIDR ranges; blank is anywhere), and its rate limit rows (its Tier's, else the default tier's, else the defaults, with the team's own laid over them; a row at 0 is no limit there) as `limits`, counted per model for the team as a whole, or as `key_limits`, counted under each of its keys on its own with every model together (those rows name no model), by its Tier's Limits Count Per (each scope has its own table of rows); and `max_realtime_sessions`, its Tier's cap on realtime sessions its keys hold open at once (else the default tier's), sent only when there is one: a gateway from before the cap refuses a field it does not know |
+| `team:<Grove Team>` | state push (teams) | what is the team's, read beside each of its keys: `limited`, `log_payloads`, `cap_message`, `allowed_ips` (comma list of CIDR ranges; blank is anywhere), and its rate limit rows (its Tier's, else the default tier's, else the defaults, with the team's own laid over them; a row at 0 is no limit there; a `concurrent_sessions` row, requests and realtime sessions open at once, goes out with its window blank) as `limits`, counted per model for the team as a whole, or as `key_limits`, counted under each of its keys on its own with every model together (those rows name no model), by its Tier's Limits Count Per (each scope has its own table of rows) |
 | `model_group:<name>` | state push (groups) | the model grant for everyone in it |
 | `deploy:<model>` | state push (routes) | every placement of one model |
 | `grove:state_hash` | state push | per-section/bucket hashes of what the box holds |
@@ -156,6 +156,11 @@ always). An engine we launch is `--language-model-only` when it is text in and
 text out, and a pooling model (`--runner pooling`) when it gives `embeddings`. A vendor's embedding
 model answers on `/openai` alone and is priced on `prompt_tokens` alone — the only counter its
 usage carries.
+
+The **Display Name** of the Model's `Model ID` rides every row of `deploy:<key>` as `display_name`,
+and the gateway's `/anthropic/v1/models` shows it as that list's `display_name`. A Model ID with
+none leaves the key off the row, and the list shows the id. The gateway must know the field before
+a display name is pushed: one that does not refuses the whole push.
 
 **Supported Reasoning Efforts** on the Model is a multi-select of `Reasoning Effort` records, each
 picked once. A record is named as a caller sends the word (`none`, `low`, `xhigh`) and has a **Rank**.

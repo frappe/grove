@@ -21,7 +21,6 @@ from grove.access import (
 	limits_reaching,
 	model_rows,
 	reaching,
-	realtime_session_caps,
 	team_grants,
 )
 from grove.billing.pricing import nano
@@ -99,8 +98,7 @@ def get_key_groups(key, memberships, own_groups, where):
 def effective_teams(names=None, geography=""):
 	"""Every Grove Team projected for a gateway of `geography`, read beside each of its keys. Its
 	rate limit rows go out as `limits` (per model, for the team) or as `key_limits` (per key, every
-	model together), by its tier's scope; its tier's cap on realtime sessions open at once as
-	`max_realtime_sessions`."""
+	model together), by its tier's scope."""
 	if names is not None and not names:
 		return []
 	teams = frappe.get_all(
@@ -110,15 +108,11 @@ def effective_teams(names=None, geography=""):
 	)
 	tiers = {team.name: team.tier for team in teams}
 	limits, scopes = limits_in_force(tiers), limit_scopes(tiers)
-	sessions = realtime_session_caps(tiers)
 	addresses = allowed_ips(names)
 	records = []
 	for team in sorted(teams, key=lambda team: team.name):
 		rows = wire_limits(limits_reaching(limits[team.name], geography))
 		is_per_key = scopes[team.name] == "Key"
-		# Left out when there is none: a gateway from before the cap refuses a field it does not know,
-		# and one that knows it reads a record without it as no cap.
-		capped = {"max_realtime_sessions": sessions[team.name]} if sessions[team.name] else {}
 		records.append(
 			{
 				"team": team.name,
@@ -129,7 +123,6 @@ def effective_teams(names=None, geography=""):
 				"allowed_ips": ",".join(addresses.get(team.name, [])),
 				"limits": "" if is_per_key else rows,
 				"key_limits": rows if is_per_key else "",
-				**capped,
 			}
 		)
 	return records

@@ -8,7 +8,7 @@ records, and the GATEWAY resolves the two at request time. That is what stops a 
 group from invalidating every key beneath it."""
 
 import frappe
-from frappe.utils import cint, flt
+from frappe.utils import flt
 
 LIMIT_TABLES = {"Model": "limits", "Key": "key_limits"}
 DEFAULT_LIMITS = (
@@ -144,14 +144,6 @@ def limit_scopes(teams):
 	return {team: scopes.get(named or fallback) or "Model" for team, named in teams.items()}
 
 
-def realtime_session_caps(teams):
-	"""{team: realtime sessions its keys may hold open at once} for `teams` ({team: tier}; blank is
-	the default tier). 0: no cap."""
-	caps = dict(frappe.get_all("Tier", fields=["name", "max_realtime_sessions"], as_list=True))
-	fallback = default_tier()
-	return {team: cint(caps.get(named or fallback)) for team, named in teams.items()}
-
-
 def limits_in_force(teams, scopes=None):
 	"""{team: rows} for `teams` ({team: tier}): the table its tier's scope names, the team's own
 	rows laid over it by model, metric and window. No tier at all: DEFAULT_LIMITS. `scopes` is
@@ -179,7 +171,7 @@ def sorted_limits(rows):
 				"model_key": r.get("model_key") or "",
 				"geography": r.get("geography") or "",
 				"metric": r.get("metric"),
-				"window": r.get("window"),
+				"window": r.get("window") or "",
 				"value": r.get("value"),
 			}
 			for r in rows
@@ -188,19 +180,31 @@ def sorted_limits(rows):
 	)
 
 
+def validate_limit_window(row):
+	"""Sessions open at once count on no window; every other metric counts on one."""
+	if row.metric == "concurrent_sessions" and row.window:
+		frappe.throw(f"Limit row {row.idx}: concurrent_sessions takes no window.")
+	if row.metric != "concurrent_sessions" and not row.window:
+		frappe.throw(f"Limit row {row.idx}: {row.metric} needs a window.")
+
+
 def validate_limit_rows(rows):
 	seen = set()
 	for row in rows:
 		model, model_key = row.get("model") or "", row.get("model_key")
+		validate_limit_window(row)
 		if (row.value or 0) < 0:
 			frappe.throw(f"Limit row {row.idx}: the value cannot be below zero.")
 		if model_key and not model:
 			frappe.throw(f"Limit row {row.idx}: link the model, {model_key!r} is only its key.")
-		if (model, row.metric, row.window) in seen:
+		slot = (model, row.metric, row.window or "")
+		if slot in seen:
 			frappe.throw(
-				f"Two limits on {row.metric} per {row.window}" + (f" for {model_key}." if model else ".")
+				f"Two limits on {row.metric}"
+				+ (f" per {row.window}" if row.window else "")
+				+ (f" for {model_key}." if model else ".")
 			)
-		seen.add((model, row.metric, row.window))
+		seen.add(slot)
 
 
 def get_reachable_models(team, geography):

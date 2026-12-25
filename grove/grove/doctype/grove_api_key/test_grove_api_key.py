@@ -266,6 +266,29 @@ class IntegrationTestRateLimits(IntegrationTestCase):
 			f"requests:1m:5:{served.model_key}",
 		)
 
+	def test_concurrent_sessions_takes_no_window_and_every_other_metric_needs_one(self):
+		served = our_model("key-limit-live").insert()
+		name = team(
+			"key-limit-sessions",
+			limits=[
+				{"metric": "concurrent_sessions", "value": 5},
+				{"model": served.name, "metric": "concurrent_sessions", "value": 2},
+			],
+		)
+		self.assertEqual(
+			team_limits_pushed(name),
+			"concurrent_sessions::5,requests:1m:20,total_tokens:1m:100000,"
+			f"concurrent_sessions::2:{served.model_key}",
+		)
+		twice = [{"metric": "concurrent_sessions", "value": 5}, {"metric": "concurrent_sessions", "value": 6}]
+		for rows in (
+			[{"metric": "concurrent_sessions", "window": "1m", "value": 5}],
+			[{"metric": "requests", "value": 5}],
+			twice,
+		):
+			with self.subTest(rows=rows), self.assertRaises(frappe.ValidationError):
+				team("key-limit-sessions-refused", limits=rows)
+
 	def test_a_team_refuses_two_limits_on_one_metric_and_window_and_one_below_zero(self):
 		twice = [
 			{"metric": "requests", "window": "1m", "value": 200},
