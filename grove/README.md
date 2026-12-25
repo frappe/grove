@@ -157,6 +157,11 @@ text out, and a pooling model (`--runner pooling`) when it gives `embeddings`. A
 model answers on `/openai` alone and is priced on `prompt_tokens` alone — the only counter its
 usage carries.
 
+The **Display Name** of the Model's `Model ID` rides every row of `deploy:<key>` as `display_name`,
+and the gateway's `/anthropic/v1/models` shows it as that list's `display_name`. A Model ID with
+none leaves the key off the row, and the list shows the id. The gateway must know the field before
+a display name is pushed: one that does not refuses the whole push.
+
 **Supported Reasoning Efforts** on the Model is a multi-select of `Reasoning Effort` records, each
 picked once. A record is named as a caller sends the word (`none`, `low`, `xhigh`) and has a **Rank**.
 The records are seeded from the catalog, so a new vendor word is a record, not a code change. Every row
