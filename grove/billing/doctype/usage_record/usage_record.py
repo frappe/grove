@@ -3,6 +3,7 @@
 
 import frappe
 from frappe.model.document import Document
+from frappe.query_builder.functions import Max
 from frappe.utils import add_days, cint
 
 from grove.utils import utc_today
@@ -65,6 +66,20 @@ def on_doctype_update():
 	)
 	frappe.db.add_index("Usage Record", ["team", "day"])
 	frappe.db.add_index("Usage Record", ["api_key", "day"])
+
+
+def last_used(field, names):
+	"""{name: the last UTC day a record was served} by `team` or `api_key`."""
+	if not names:
+		return {}
+	record = frappe.qb.DocType("Usage Record")
+	rows = (
+		frappe.qb.from_(record)
+		.where(record[field].isin(names))
+		.groupby(record[field])
+		.select(record[field], Max(record.day))
+	).run()
+	return {name: str(day) for name, day in rows}
 
 
 def tokens_expression(alias="u"):

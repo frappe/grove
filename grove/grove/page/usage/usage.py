@@ -12,7 +12,7 @@ from frappe.utils import add_days, cint, flt
 from grove.access import team_limits
 from grove.api.keys import key_rows
 from grove.api.usage import usage_window
-from grove.billing.doctype.usage_record.usage_record import money_rows
+from grove.billing.doctype.usage_record.usage_record import last_used, money_rows
 from grove.billing.pricing import month_spent_by
 from grove.grove.doctype.key_transfer.key_transfer import transfers_of
 from grove.pathway.key_stats import COUNTS, LAST
@@ -269,15 +269,6 @@ def key_counts(teams):
 	return dict(rows)
 
 
-def last_used(field, names):
-	"""{name: the last UTC day a record was served} by `team` or `api_key`."""
-	rows = frappe.db.sql(
-		f"select `{field}`, max(day) from `tabUsage Record` where `{field}` in %(names)s group by `{field}`",
-		{"names": names},
-	)
-	return {name: str(day) for name, day in rows}
-
-
 def spent_since_mint(names):
 	"""{key: USD} for the keys of Total teams among `names`: their caps count every month, not this
 	one. Off the records under the team holding the key, so it stops at their retention."""
@@ -321,7 +312,7 @@ def keys(filters: dict | str | None = None) -> list[dict]:
 			"Grove API Key", filters={"name": ("in", names)}, fields=["name", "team"], as_list=True
 		)
 	)
-	used, moves = last_used("api_key", names), transfers_of(names)
+	moves = transfers_of(names)
 	since_mint = spent_since_mint(names)
 	rows = []
 	for row in key_rows(names):
@@ -334,7 +325,6 @@ def keys(filters: dict | str | None = None) -> list[dict]:
 				"team": teams.get(row.name),
 				"cap_spent": cap_spent,
 				"cap_pct": round(cap_spent / cap * 100, 1) if cap else None,
-				"last_used": used.get(row.name),
 				"transfers": moves.get(row.name, []),
 				**usage_of(usage.get(row.name)),
 			}
