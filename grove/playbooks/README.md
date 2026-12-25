@@ -235,19 +235,25 @@ broken pipeline shows. No per-action hook, so a new action (a resize job) needs 
 ## fail2ban
 
 A Gateway Server answers the internet on 22, 80 and 443. `gateway_server/fail2ban.yml` (shared role
-`roles/fail2ban`, Ubuntu's package) lays two jails in `/etc/fail2ban/jail.d/grove.conf`:
+`roles/fail2ban`, Ubuntu's package) lays three jails in `/etc/fail2ban/jail.d/grove.conf`:
 
 | Jail | Counts | Ban |
 |---|---|---|
 | `sshd` | a line sshd writes for a failed login (the package's filter, `mode = aggressive`; a login as a user the box does not have writes two) | 5 in 10 minutes, so the third login as an unknown user: 1 hour off the SSH port |
 | `pathway-admin` | an `access.log` line whose path holds `grove-admin` and whose status is 301, 307, 401, 403, 404 or 405 (`filter.d/pathway-admin.conf`; it names every key up to `status` in pathway's order, so it needs pathway v0.0.41 or later, the first to say `version`, and a key added before `remote` needs the pattern changed with it) | 3 in 10 minutes: 24 hours off every port |
+| `pathway-refused` | an `access.log` line on any path whose status is 301, 307, 401, 403, 404 or 405, with a key or without (`filter.d/pathway-refused.conf`, the same pattern without the path) | 10 in 10 minutes: 1 hour off every port |
 
-Both bans grow on a repeat (`bantime.increment`). fail2ban scales a peer's count by its pace rather than
+Every ban grows on a repeat (`bantime.increment`). fail2ban scales a peer's count by its pace rather than
 keeping a strict window: on gw1 one refusal every 5 minutes 10 seconds was banned on the third, one every
 7 minutes never. Only the control plane asks for `/grove-admin`, so the
 second jail cannot meet a customer. What it does not count: a request the admin token let in (200, 400),
-so a peer holding the token is not stopped here, and a refusal on any other path, since customers share
-egress addresses.
+so a peer holding the token is not stopped here.
+
+The third jail counts a refusal wherever it was earned: a scanner walking paths like `/wp-login.php` (on
+prod one sent 177 such requests in 22 seconds and met no jail), and equally a customer with a revoked key
+(401) or a wrong base URL (404). A ban is on the address, so it takes with it every other customer behind
+the same egress address, and that customer's own good requests. Not counted: what pathway served or could
+not serve (200, 400, 429, 5xx).
 
 Never banned (`ignoreip`): loopback and the control plane, which the role reads on the box from the play's
 own SSH session (`SSH_CLIENT`, without sudo, which drops it). So a token rotated on the doc and not yet
@@ -261,7 +267,7 @@ Setup chains the play as its own job and sets `is_fail2ban_setup`; **Setup Fail2
 up before, or again to re-render the jails. The play checks the configuration (`fail2ban-client --test`)
 before the restart, and fails on a box where pathway never started: the jail has no log to read.
 
-On the box: `fail2ban-client status pathway-admin`, `fail2ban-client set pathway-admin unbanip <ip>`,
+On the box: `fail2ban-client status pathway-refused`, `fail2ban-client set pathway-refused unbanip <ip>`,
 `/var/log/fail2ban.log`.
 
 ## Running one by hand

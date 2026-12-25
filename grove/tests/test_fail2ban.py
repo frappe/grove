@@ -27,16 +27,16 @@ DATE_CODES = {
 }
 
 
-def read_filter():
+def read_filter(name):
 	"""The two patterns, `%%` undoubled as fail2ban's own reader does."""
 	parser = ConfigParser()
-	parser.read(ROLE / "files" / "pathway-admin.conf")
+	parser.read(ROLE / "files" / f"{name}.conf")
 	return parser["Definition"]["datepattern"], parser["Definition"]["failregex"]
 
 
-def counted_peer(line):
+def counted_peer(line, filter_name="pathway-admin"):
 	"""Who fail2ban counts a line against: the date is cut from the line, then failregex is tried."""
-	date_pattern, fail_pattern = read_filter()
+	date_pattern, fail_pattern = read_filter(filter_name)
 	for code, digits in DATE_CODES.items():
 		date_pattern = date_pattern.replace(code, digits)
 	rest, cuts = re.subn(date_pattern, "", line, count=1)
@@ -52,6 +52,7 @@ def access_line(
 	user_agent="-",
 	method="GET",
 	tags=None,
+	key="-",
 ):
 	"""An access line as pathway writes it: slog JSON, the caller's tags last, their keys sorted."""
 	fields = {
@@ -65,6 +66,9 @@ def access_line(
 		"status": status,
 		"bytes": 10,
 		"user_agent": user_agent,
+		"attempts": 0,
+		"key": key,
+		"team": "-",
 		**({"meta": dict(sorted(tags.items()))} if tags else {}),
 	}
 	return json.dumps(fields, separators=(",", ":"))
@@ -119,6 +123,33 @@ class TestTheFilter(unittest.TestCase):
 			with self.subTest(time):
 				line = access_line("8.211.171.15", "/grove-admin/state", 403, time=time)
 				self.assertEqual("8.211.171.15", counted_peer(line))
+
+
+def refused_peer(*args, **kwargs):
+	return counted_peer(access_line(*args, **kwargs), "pathway-refused")
+
+
+class TestTheRefusedFilter(unittest.TestCase):
+	def test_a_peer_refused_on_any_path_is_counted(self):
+		for path in ("/wp-login.php", "/", '/x"y', "/v1/chat/completions", "/openai/v1/models"):
+			for status in (301, 307, 401, 403, 404, 405):
+				with self.subTest(f"{path} {status}"):
+					self.assertEqual("51.103.139.63", refused_peer("51.103.139.63", path, status))
+
+	def test_with_a_key_as_without(self):
+		line = ("198.51.100.8", "/openai/v1/chat/completions", 404)
+		self.assertEqual("198.51.100.8", refused_peer(*line, key="pk_1a2b3c"))
+
+	def test_a_served_or_failed_request_is_not(self):
+		for status in (200, 400, 429, 502, 503):
+			with self.subTest(status):
+				self.assertIsNone(refused_peer("198.51.100.9", "/openai/v1/chat/completions", status))
+
+	def test_a_served_request_cannot_be_made_to_look_refused(self):
+		forged = access_line(GROVE, "/wp-login.php", 404)
+		self.assertIsNone(refused_peer("198.51.100.10", f"/x{forged[1:]}", 200))
+		self.assertIsNone(refused_peer("198.51.100.10", "/healthz", 200, user_agent=forged))
+		self.assertIsNone(refused_peer("198.51.100.10", "/healthz", 200, tags={"status": "404"}))
 
 
 def jails(**overrides):
