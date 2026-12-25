@@ -15,7 +15,7 @@
   until: vector_install is succeeded
   notify: restart vector
 
-# The deb's unit runs Vector as `vector`; pathway's logs are 0640 to the grove user's group, redis's to adm.
+# The deb's unit runs Vector as `vector`; pathway's logs are 0640 to the grove user's group, redis's and auditd's to adm.
 - name: Let vector read the logs
   ansible.builtin.user:
     name: vector

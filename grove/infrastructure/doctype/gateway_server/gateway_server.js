@@ -2,7 +2,10 @@ frappe.ui.form.on("Gateway Server", {
 	refresh(frm) {
 		if (frm.is_new()) return;
 		add_setup_buttons(frm);
-		if (frm.doc.status === "Active") grove.add_vector_button(frm);
+		if (frm.doc.status === "Active") {
+			grove.add_vector_button(frm);
+			add_fail2ban_button(frm);
+		}
 		add_danger_buttons(frm);
 		if (frm.doc.status === "Active" && frm.doc.admin_url) add_live_buttons(frm);
 		if (frm.doc.is_in_maintenance) {
@@ -34,6 +37,22 @@ function add_setup_buttons(frm) {
 		grove.add_agent_buttons(frm, __("Gateway"));
 		grove.add_tls_buttons(frm);
 	}
+}
+
+function add_fail2ban_button(frm) {
+	frm.add_custom_button(
+		__("Setup Fail2ban"),
+		() =>
+			grove.confirm_call(
+				frm,
+				__(
+					"Set up fail2ban on {0}? A peer that fails SSH logins, or is refused on /grove-admin, gets banned.",
+					[frm.doc.name]
+				),
+				"setup_fail2ban"
+			),
+		__("Gateway")
+	);
 }
 
 function add_danger_buttons(frm) {

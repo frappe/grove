@@ -6,13 +6,13 @@ against. `grove.utils.ansible_project_dir("Gateway Server")` is literally
 
 ```
 playbooks/
-  gateway_server/     gateway.yml  deploy_agent.yml  deploy_tls.yml  retire_exporter.yml  config.yml  memory.yml  stop.yml   + config.json.j2, systemd/
+  gateway_server/     gateway.yml  deploy_agent.yml  deploy_tls.yml  retire_exporter.yml  config.yml  memory.yml  fail2ban.yml  stop.yml   + config.json.j2, systemd/
   ingress_server/     ingress.yml  deploy_agent.yml  config.yml
   inference_server/   provision.yml  serve.yml  reconfigure.yml  container_state.yml  teardown.yml  deploy_tls.yml
   machine/            grow_root.yml  scan_gpus.yml     — box-level, no role layered on yet
   monitoring_agent/   agent.yml  config.yml  exporters.yml  push_targets.yml  vector.yml
   gateway_store/      store.yml  password.yml  stop.yml  ping.yml     — Redis only, shared by a Network's gateways
-  roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  grove_tcp  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector
+  roles/              grove_user  remove_cloud_user  auditd  dcgm_exporter  node_exporter  fleet_tls  grove_https  grove_tcp  install_gateway_agent  openresty  redis  redis_exporter  pathway_memory  vector  fail2ban
 ```
 
 A project's own `roles/` is searched first, then `playbooks/roles/`. So a shared role is written once
@@ -190,9 +190,9 @@ Vector after the space came back; with the drop-in systemd retries every 30 s wi
 ClickHouse, at the two routes its Region's Monitoring tab names: `host_metrics` plus Vector's own
 `internal_metrics` by Prometheus remote write (`Metrics Endpoint`), and every
 `/var/log/pathway/*.log` (`payload.log` included — the box's 7-day rotation is not the retention
-story any more, datum's is; its lines run past Vector's 100 KiB default, so the file source reads up to 32 MiB a line, pathway's own body limit, and drops a longer one whole, counted in `vector_component_discarded_events_total`; datum caps no log body) and `/var/log/redis/*.log` (Vector sits in `adm` for them) as datum log lines (`Logs Endpoint`: `ts`,
+story any more, datum's is; its lines run past Vector's 100 KiB default, so the file source reads up to 32 MiB a line, pathway's own body limit, and drops a longer one whole, counted in `vector_component_discarded_events_total`; datum caps no log body) and `/var/log/redis/*.log` (Vector sits in `adm` for them), and on every box auditd's `/var/log/audit/audit.log` (`vector_host_log_files`, the role's own default: `roles/auditd` is in every Setup play, its log 0640 to `adm`), as datum log lines (`Logs Endpoint`: `ts`,
 `product: grove`, `service` = log directory (`payload.log`'s with `-payload` after it: datum sorts a box's lines by service, so the prompts are stored apart from the access lines and a chart of those reads none), `source` = file name; pathway's slog JSON is parsed, so
-`ts` is its `time`, when the line was written (a line without one, and redis's, keep when Vector read it),
+`ts` is its `time`, when the line was written (a line without one, and redis's, keep when Vector read it; an audit record leaves at auditd's own `msg=audit(<seconds>.<millis>:<event>)` stamp, since the file is first read from its start, and under `service` `audit`),
 `level` is its `level` as written (pathway writes datum's names, `info`, `warning`, `error`: datum answers 422 to a batch
 holding a level it does not name, `warn` among them, and Vector drops that batch whole), `message` is its `msg` and every other key is an attribute, groups flattened with `_`,
 prompts and outputs whole, beside `host`, `server`, `machine`, `region`; a line that is not JSON keeps datum's
@@ -231,6 +231,38 @@ box with `is_vector_setup` pushes under `grove:<machine>`. Reader rule (Insights
 whose latest roster row reads Active with vector 1; alert on one with no row of its own in the last few
 minutes. Stopped and Terminated drop out of expected; an Active box that never shipped is in it, so a
 broken pipeline shows. No per-action hook, so a new action (a resize job) needs nothing.
+
+## fail2ban
+
+A Gateway Server answers the internet on 22, 80 and 443. `gateway_server/fail2ban.yml` (shared role
+`roles/fail2ban`, Ubuntu's package) lays two jails in `/etc/fail2ban/jail.d/grove.conf`:
+
+| Jail | Counts | Ban |
+|---|---|---|
+| `sshd` | a line sshd writes for a failed login (the package's filter, `mode = aggressive`; a login as a user the box does not have writes two) | 5 in 10 minutes, so the third login as an unknown user: 1 hour off the SSH port |
+| `pathway-admin` | an `access.log` line whose path holds `grove-admin` and whose status is 301, 307, 401, 403, 404 or 405 (`filter.d/pathway-admin.conf`; it names every key up to `status` in pathway's order, so it needs pathway v0.0.41 or later, the first to say `version`, and a key added before `remote` needs the pattern changed with it) | 3 in 10 minutes: 24 hours off every port |
+
+Both bans grow on a repeat (`bantime.increment`). fail2ban scales a peer's count by its pace rather than
+keeping a strict window: on gw1 one refusal every 5 minutes 10 seconds was banned on the third, one every
+7 minutes never. Only the control plane asks for `/grove-admin`, so the
+second jail cannot meet a customer. What it does not count: a request the admin token let in (200, 400),
+so a peer holding the token is not stopped here, and a refusal on any other path, since customers share
+egress addresses.
+
+Never banned (`ignoreip`): loopback and the control plane, which the role reads on the box from the play's
+own SSH session (`SSH_CLIENT`, without sudo, which drops it). So a token rotated on the doc and not yet
+deployed never bans Grove. This holds while Grove dials `/grove-admin` from the address it SSHes from; when
+the control plane's address changes, run **Setup Fail2ban** again on every gateway. The box's Network is
+not on the list: nothing in it dials a gateway (the gateway dials its store and engines), and the proxy
+group opens 22, 80 and 443 to every address alike. A ban rejects every TCP packet from the address, replies
+included, so a store that earned one would take its gateway's Redis with it.
+
+Setup chains the play as its own job and sets `is_fail2ban_setup`; **Setup Fail2ban** runs it on a box set
+up before, or again to re-render the jails. The play checks the configuration (`fail2ban-client --test`)
+before the restart, and fails on a box where pathway never started: the jail has no log to read.
+
+On the box: `fail2ban-client status pathway-admin`, `fail2ban-client set pathway-admin unbanip <ip>`,
+`/var/log/fail2ban.log`.
 
 ## Running one by hand
 

@@ -1,5 +1,5 @@
 ---
-# Host metrics to the Region's datum remote write, journald and every pathway and redis log to its log
+# Host metrics to the Region's datum remote write, auditd's records and every pathway and redis log to its log
 # route (Setup chains it, Install Vector re-runs it, the hourly token refresh re-runs it with a day left).
 # extra-vars: the vector role's vector_* variables (the doctype's, see NamedHost.vector_variables).
 - name: Install Vector

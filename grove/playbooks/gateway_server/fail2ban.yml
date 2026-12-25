@@ -1,0 +1,9 @@
+---
+# fail2ban on a Gateway Server (Setup chains it, Setup Fail2ban re-runs it): failed SSH logins, and a
+# peer refused on /grove-admin.
+- hosts: all
+  become: true
+  gather_facts: false
+
+  roles:
+    - fail2ban

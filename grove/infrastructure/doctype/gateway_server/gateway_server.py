@@ -28,6 +28,7 @@ class GatewayServer(PathwayHost, Document):
 		gateway_store: DF.Link | None
 		geography: DF.Link | None
 		health_check_id: DF.Data | None
+		is_fail2ban_setup: DF.Check
 		is_in_maintenance: DF.Check
 		is_static_ip: DF.Check
 		is_store_writer: DF.Check
@@ -282,5 +283,31 @@ class GatewayServer(PathwayHost, Document):
 
 		if rc == 0:
 			self.queue_vector()
+			self.queue_fail2ban()
 			self.sync_dns_records()
+		return play_name, rc
+
+	@frappe.whitelist()
+	def setup_fail2ban(self):
+		"""Button: fail2ban on this box — a peer that fails SSH logins or is refused on /grove-admin
+		is banned. Run again to re-render the jails."""
+		if self.status != "Active":
+			frappe.throw(f"{self.name} is {self.status} — set it up before setting up fail2ban.")
+		self.queue_fail2ban()
+		frappe.msgprint(f"Setting up fail2ban on {self.name} — watch its Ansible Plays.", alert=True)
+
+	def queue_fail2ban(self):
+		"""Its own job — after Setup too, so a failed install never marks a serving box Broken. Queued
+		at once, as Vector is: the job reads nothing its caller has yet to commit, and held for the
+		commit it would be dropped when a later step of Setup fails."""
+		frappe.enqueue_doc(  # nosemgrep: frappe-enqueue-without-after-commit
+			self.doctype, self.name, "provision_fail2ban", queue="long", timeout=1200
+		)
+
+	@failure.reports_failure(mark_broken=False)
+	def provision_fail2ban(self):
+		play_name, rc = self.run_playbook("fail2ban.yml")
+		if rc != 0:
+			frappe.throw(f"fail2ban.yml failed on {self.name} (Ansible Play {play_name}).")
+		self.db_set("is_fail2ban_setup", 1)
 		return play_name, rc
