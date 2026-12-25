@@ -284,6 +284,7 @@ class GatewayServer(PathwayHost, Document):
 		if rc == 0:
 			self.queue_vector()
 			self.queue_fail2ban()
+			self.queue_blocked_ips()
 			self.sync_dns_records()
 		return play_name, rc
 

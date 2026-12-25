@@ -241,6 +241,7 @@ class TestSetup(unittest.TestCase):
 			record_store=Mock(),
 			queue_vector=Mock(),
 			queue_fail2ban=Mock(),
+			queue_blocked_ips=Mock(),
 			sync_dns_records=Mock(side_effect=dns_error),
 		)
 		with patch("frappe.db"), patch("grove.failure.report"), suppress(RuntimeError):

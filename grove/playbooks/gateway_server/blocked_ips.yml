@@ -1,0 +1,9 @@
+---
+# Grove's Blocked IP list on a gateway's or an ingress server's firewall. Setup chains it; a Geography's
+# Sync Blocked IPs runs it again. extra-vars: blocked_ipv4, blocked_ipv6.
+- hosts: all
+  become: true
+  gather_facts: false
+
+  roles:
+    - blocked_ips
