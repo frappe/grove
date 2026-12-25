@@ -490,8 +490,7 @@ class TestEffectiveTeams(unittest.TestCase):
 
 	def test_a_team_carries_its_verdicts_and_its_tiers_rows_sorted_by_name(self):
 		"""pathway, internal/transport/http/admin.go `adminTeam`: team, limited, log_payloads,
-		cap_message, allowed_ips, limits, key_limits, and max_realtime_sessions when the tier sets
-		one. It refuses a field it does not know."""
+		cap_message, allowed_ips, limits, key_limits. It refuses a field it does not know."""
 		trial = self.team("T-1", suspended=1, log_payloads=1, cap_message="trial over")
 		teams = self.teams(
 			[self.team("T-2", tier="Growth"), trial],
@@ -535,6 +534,28 @@ class TestEffectiveTeams(unittest.TestCase):
 		)
 		self.assertEqual(
 			team["limits"], "requests:1m:200,total_tokens:1h:50000,requests:1m:10:openai/gpt-6-luna"
+		)
+
+	def test_a_cap_on_sessions_open_at_once_goes_out_with_its_window_blank(self):
+		"""pathway, internal/domain/limit.go `LimitSessions`: concurrent_sessions::value[:model], in
+		either list. It refuses the metric with a window, and any other without one."""
+		sessions = {"metric": "concurrent_sessions", "window": None}
+		teams = self.teams(
+			[self.team("T-1", tier="Growth"), self.team("T-2", tier="Trial")],
+			limits=[
+				self.tier_row(value=200),
+				self.tier_row(**sessions, value=5),
+				self.tier_row(**sessions, model_key="morph/transcribe-live", value=2),
+				self.tier_row("Trial", parentfield="key_limits", **sessions, value=1),
+			],
+			tiers=[("Growth", "Model"), ("Trial", "Key")],
+		)
+		self.assertEqual(
+			[(team["limits"], team["key_limits"]) for team in teams],
+			[
+				("concurrent_sessions::5,requests:1m:200,concurrent_sessions::2:morph/transcribe-live", ""),
+				("", "concurrent_sessions::1"),
+			],
 		)
 
 	def test_a_teams_own_rows_are_laid_over_its_tiers_row_by_row(self):

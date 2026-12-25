@@ -8,7 +8,6 @@
  "engine": "InnoDB",
  "field_order": [
   "spend_limit",
-  "max_realtime_sessions",
   "limit_scope",
   "limits",
   "key_limits"
@@ -24,16 +23,8 @@
    "precision": "9"
   },
   {
-   "default": "0",
-   "description": "Realtime sessions the team's keys may hold open at once, all together. 0: no cap.",
-   "fieldname": "max_realtime_sessions",
-   "fieldtype": "Int",
-   "label": "Max Realtime Sessions",
-   "non_negative": 1
-  },
-  {
    "depends_on": "eval:doc.limit_scope != \"Key\"",
-   "description": "One row per model, metric and window; a blank model is every model. A value of 0 is no limit. No rows: uncapped.",
+   "description": "One row per model, metric and window; a blank model is every model. A value of 0 is no limit. No rows: uncapped. concurrent_sessions is realtime sessions open at once and takes no window.",
    "fieldname": "limits",
    "fieldtype": "Table",
    "label": "Limits",
@@ -49,7 +40,7 @@
   },
   {
    "depends_on": "eval:doc.limit_scope == \"Key\"",
-   "description": "One row per metric and window, for each key across every model. A value of 0 is no limit. No rows: uncapped.",
+   "description": "One row per metric and window, for each key across every model. A value of 0 is no limit. No rows: uncapped. concurrent_sessions is realtime sessions open at once and takes no window.",
    "fieldname": "key_limits",
    "fieldtype": "Table",
    "label": "Limits Per Key",
@@ -63,7 +54,7 @@
    "link_fieldname": "tier"
   }
  ],
- "modified": "2026-12-25 01:00:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Tier",
