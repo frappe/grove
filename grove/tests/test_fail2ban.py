@@ -27,16 +27,16 @@ DATE_CODES = {
 }
 
 
-def read_filter():
+def read_filter(name):
 	"""The two patterns, `%%` undoubled as fail2ban's own reader does."""
 	parser = ConfigParser()
-	parser.read(ROLE / "files" / "pathway-admin.conf")
+	parser.read(ROLE / "files" / f"{name}.conf")
 	return parser["Definition"]["datepattern"], parser["Definition"]["failregex"]
 
 
-def counted_peer(line):
+def counted_peer(line, filter_name="pathway-admin"):
 	"""Who fail2ban counts a line against: the date is cut from the line, then failregex is tried."""
-	date_pattern, fail_pattern = read_filter()
+	date_pattern, fail_pattern = read_filter(filter_name)
 	for code, digits in DATE_CODES.items():
 		date_pattern = date_pattern.replace(code, digits)
 	rest, cuts = re.subn(date_pattern, "", line, count=1)
@@ -52,6 +52,7 @@ def access_line(
 	user_agent="-",
 	method="GET",
 	tags=None,
+	key="-",
 ):
 	"""An access line as pathway writes it: slog JSON, the caller's tags last, their keys sorted."""
 	fields = {
@@ -65,6 +66,9 @@ def access_line(
 		"status": status,
 		"bytes": 10,
 		"user_agent": user_agent,
+		"attempts": 0,
+		"key": key,
+		"team": "-",
 		**({"meta": dict(sorted(tags.items()))} if tags else {}),
 	}
 	return json.dumps(fields, separators=(",", ":"))
@@ -119,6 +123,53 @@ class TestTheFilter(unittest.TestCase):
 			with self.subTest(time):
 				line = access_line("8.211.171.15", "/grove-admin/state", 403, time=time)
 				self.assertEqual("8.211.171.15", counted_peer(line))
+
+
+def refused_peer(*args, **kwargs):
+	return counted_peer(access_line(*args, **kwargs), "pathway-refused")
+
+
+class TestTheRefusedFilter(unittest.TestCase):
+	def test_a_peer_with_no_key_refused_off_the_api_paths_is_counted(self):
+		for path in ("/wp-login.php", "/", "//wp-admin/", '/x"y', "/grove-admin/state", "/v1", "/api/v10/x"):
+			for status in (301, 307, 403, 404, 405):
+				with self.subTest(f"{path} {status}"):
+					self.assertEqual("51.103.139.63", refused_peer("51.103.139.63", path, status))
+
+	def test_a_wrong_key_is_not(self):
+		# Customers share egress addresses: one site's revoked key would ban its neighbours.
+		self.assertIsNone(refused_peer("103.48.90.171", "/openai/v1/models", 401))
+
+	def test_a_wrong_base_url_is_not(self):
+		# pathway answers these before it reads the key, so a customer's line says `"key":"-"` too.
+		lines = (
+			("/v1/chat/completions", 404),
+			("/v1/messages", 404),
+			("//v1/chat/completions", 301),
+			("/openai/v1//chat/completions", 301),
+			("/openai/v1/models", 405),
+		)
+		for path, status in lines:
+			with self.subTest(path):
+				self.assertIsNone(refused_peer("198.51.100.8", path, status))
+
+	def test_a_customer_refused_with_its_key_is_not(self):
+		for status in (403, 404, 429):
+			with self.subTest(status):
+				line = ("198.51.100.8", "/openai/chat/completions", status)
+				self.assertIsNone(refused_peer(*line, key="pk_1a2b3c"))
+
+	def test_a_served_or_failed_request_is_not(self):
+		for status in (200, 400, 502, 503):
+			with self.subTest(status):
+				self.assertIsNone(refused_peer("198.51.100.9", "/healthz", status))
+
+	def test_a_customer_cannot_be_made_to_look_keyless(self):
+		keyless = '","attempts":0,"key":"-",'
+		line = ("198.51.100.8", "/openai/models", 404)
+		self.assertIsNone(refused_peer(*line, key="pk_1a2b3c", user_agent=keyless))
+		self.assertIsNone(refused_peer(*line, key="pk_1a2b3c", tags={"key": "-"}))
+		self.assertIsNone(refused_peer("198.51.100.8", f"/openai/models{keyless}", 404, key="pk_1a2b3c"))
 
 
 def jails(**overrides):

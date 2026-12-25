@@ -22,3 +22,15 @@ maxretry = 3
 findtime = 10m
 bantime = 24h
 bantime.increment = true
+
+# No key and refused ten times off the API paths: a scanner. A wrong key (401) and a wrong base URL (/v1/) are not counted.
+[pathway-refused]
+enabled = true
+filter = pathway-refused
+logpath = /var/log/pathway/access.log
+backend = auto
+banaction = %(banaction_allports)s
+maxretry = 10
+findtime = 10m
+bantime = 1h
+bantime.increment = true
