@@ -11,6 +11,8 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from grove.grove.doctype.allowed_ip.allowed_ip import AllowedIP
+from grove.grove.doctype.grove_settings.grove_settings import GroveSettings
 from grove.infrastructure import tls
 
 
@@ -93,6 +95,47 @@ class TestRealtimeMaxDurationValidation(unittest.TestCase):
 			self.assertRegex(valid, GO_DURATION_PATTERN)
 		for invalid in ("1 hour", "-5m", "\u0661h", "9999999999999h"):
 			self.assertNotRegex(invalid, GO_DURATION_PATTERN)
+
+
+class TestAdminAllowedIPs(unittest.TestCase):
+	def row(self, ip_range):
+		return SimpleNamespace(
+			ip_range=ip_range, idx=1, parenttype="Grove Settings", parentfield="admin_allowed_ips"
+		)
+
+	def test_an_address_is_kept_as_the_range_pathway_reads(self):
+		row = self.row(" 203.0.113.7 ")
+		AllowedIP.set_cidr_range(row)
+		self.assertEqual("203.0.113.7/32", row.ip_range)
+
+	def test_what_pathway_cannot_read_is_refused(self):
+		"""pathway refuses to start on one, so it must never reach agent.env."""
+		for ip_range in ("", "gateway.example.com", "203.0.113.7/24", "2001:db8::/32"):
+			with (
+				self.subTest(ip_range),
+				patch.object(frappe, "get_meta", return_value=SimpleNamespace(get_label=lambda field: field)),
+				patch.object(frappe, "throw", side_effect=ValueError),
+				self.assertRaises(ValueError),
+			):
+				AllowedIP.set_cidr_range(self.row(ip_range))
+
+	def test_the_boxes_are_sent_one_comma_list(self):
+		rows = [self.row("203.0.113.0/24"), self.row("198.51.100.7/32"), self.row("203.0.113.0/24")]
+		variables = GroveSettings.admin_variables.fget(SimpleNamespace(admin_allowed_ips=rows))
+		self.assertEqual({"admin_allowed_ips": "198.51.100.7/32,203.0.113.0/24"}, variables)
+		self.assertEqual(
+			"", GroveSettings.admin_variables.fget(SimpleNamespace(admin_allowed_ips=[]))["admin_allowed_ips"]
+		)
+
+
+class TestAdminAllowedIPsAreSaved(IntegrationTestCase):
+	def test_a_save_keeps_each_row_as_a_range_or_refuses_it(self):
+		settings = frappe.get_single("Grove Settings")
+		settings.set("admin_allowed_ips", [{"ip_range": "203.0.113.7"}])
+		settings.save()
+		self.assertEqual("203.0.113.7/32", settings.admin_variables["admin_allowed_ips"])
+		settings.set("admin_allowed_ips", [{"ip_range": "gateway.example.com"}])
+		self.assertRaisesRegex(frappe.ValidationError, "Admin Allowed IPs row 1", settings.save)
 
 
 class TestServiceDiscoveryToken(IntegrationTestCase):

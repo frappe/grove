@@ -63,7 +63,8 @@ gateways cannot jointly overrun one replica.
 
 ## What gets pushed, and under which key
 
-The agent's admin API is token-gated (`X-Grove-Admin-Token`) at
+The agent's admin API is token-gated (`X-Grove-Admin-Token`), and answers only the addresses in
+Grove Settings' Admin Allowed IPs once any are listed, at
 `<box>/grove-admin/{state,state-hash,usage}`. The push is **desired state, whole, and absence
 prunes**: `POST state` carries any subset of the four sections (groups, teams, keys, routes),
 each stamped with a hash the agent stores in `grove:state_hash` and returns from `GET state-hash`.

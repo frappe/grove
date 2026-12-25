@@ -17,6 +17,8 @@
   "default_tier",
   "pause_projection",
   "pause_usage_pull",
+  "section_admin_plane",
+  "admin_allowed_ips",
   "weights_bucket_tab",
   "section_weights_bucket",
   "weights_bucket",
@@ -278,6 +280,18 @@
    "fieldname": "central_report_secret",
    "fieldtype": "Password",
    "label": "Central Report Secret"
+  },
+  {
+   "fieldname": "section_admin_plane",
+   "fieldtype": "Section Break",
+   "label": "Admin Plane"
+  },
+  {
+   "description": "Where a gateway's or an ingress's /grove-admin may be called from: this control plane's outbound address, and anyone else who must reach it. Any other address gets 403, whatever token it holds. No rows is anywhere. Written to each box's agent.env by its next Deploy Agent or Setup, which restarts pathway. Leave this control plane out and every sync and usage pull to that box fails until a deploy puts it back.",
+   "fieldname": "admin_allowed_ips",
+   "fieldtype": "Table",
+   "label": "Admin Allowed IPs",
+   "options": "Allowed IP"
   }
  ],
  "issingle": 1,
