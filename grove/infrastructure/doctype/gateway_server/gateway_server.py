@@ -241,7 +241,7 @@ class GatewayServer(PathwayHost, Document):
 		return {
 			**agent_release(release or self.agent_version),
 			"agent_binary": agent_binary,
-			"admin_token": self.get_password("admin_token"),
+			**self.admin_variables,
 			"gateway_id": self.short_name,
 			"gateway_region": self.region or "",
 			"gateway_geography": self.geography or "",

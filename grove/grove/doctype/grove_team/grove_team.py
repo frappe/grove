@@ -1,7 +1,6 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
-import ipaddress
 
 import frappe
 from frappe.model.document import Document
@@ -96,16 +95,11 @@ class GroveTeam(Document):
 
 	def validate_allowed_ips(self):
 		"""Each row is kept as the CIDR range the gateway reads: one it cannot read fails the whole
-		push. IPv4 only, the gateways having no IPv6 address to be reached on."""
+		push."""
 		if len(self.allowed_ips) > MAX_ALLOWED_IPS:
 			frappe.throw(f"Allowed IPs: at most {MAX_ALLOWED_IPS} rows, not {len(self.allowed_ips)}.")
 		for row in self.allowed_ips:
-			try:
-				row.ip_range = str(ipaddress.IPv4Network((row.ip_range or "").strip()))
-			except ValueError as e:
-				frappe.throw(
-					f"Allowed IPs row {row.idx}: {row.ip_range} is not an IPv4 address or CIDR range ({e})."
-				)
+			row.set_cidr_range()
 
 	@property
 	def allowed_ip_rows(self):

@@ -16,6 +16,7 @@ PLAYBOOKS = pathlib.Path(__file__).resolve().parent.parent / "playbooks"
 
 KNOWN_ENV = {
 	"GROVE_ADMIN_TOKEN",
+	"GROVE_ADMIN_ALLOWED_IPS",
 	"GROVE_GATEWAY_ID",
 	"GROVE_INGRESS_ID",
 	"GROVE_INGRESS_TOKEN",

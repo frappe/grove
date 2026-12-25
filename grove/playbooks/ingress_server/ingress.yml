@@ -114,6 +114,7 @@
         group: frappe
         content: |
           GROVE_ADMIN_TOKEN={{ admin_token }}
+          GROVE_ADMIN_ALLOWED_IPS={{ admin_allowed_ips | default('') }}
           GROVE_INGRESS_ID={{ ingress_id | default('') }}
           GROVE_INGRESS_TOKEN={{ data_token }}
           GROVE_REDIS_ADDR=127.0.0.1:6379
