@@ -15,7 +15,7 @@ from grove.grove.doctype.grove_api_key import grove_api_key
 from grove.grove.doctype.grove_api_key.grove_api_key import GroveAPIKey
 from grove.grove.doctype.model_provider.test_model_provider import keyed_provider, our_model, vendor_model
 from grove.infrastructure.doctype.geography.test_geography import make_test_geography
-from grove.pathway.snapshot import effective_keys, effective_teams
+from grove.pathway.snapshot import bucket_of, dirty_buckets, effective_keys, effective_teams
 from grove.utils import utc_timestamp
 
 
@@ -265,6 +265,29 @@ class IntegrationTestRateLimits(IntegrationTestCase):
 			"requests:1m:200,total_tokens:1M:50000000,total_tokens:1m:100000,"
 			f"requests:1m:5:{served.model_key}",
 		)
+
+	def test_concurrent_sessions_takes_no_window_and_every_other_metric_needs_one(self):
+		served = our_model("key-limit-live").insert()
+		name = team(
+			"key-limit-sessions",
+			limits=[
+				{"metric": "concurrent_sessions", "value": 5},
+				{"model": served.name, "metric": "concurrent_sessions", "value": 2},
+			],
+		)
+		self.assertEqual(
+			team_limits_pushed(name),
+			"concurrent_sessions::5,requests:1m:20,total_tokens:1m:100000,"
+			f"concurrent_sessions::2:{served.model_key}",
+		)
+		twice = [{"metric": "concurrent_sessions", "value": 5}, {"metric": "concurrent_sessions", "value": 6}]
+		for rows in (
+			[{"metric": "concurrent_sessions", "window": "1m", "value": 5}],
+			[{"metric": "requests", "value": 5}],
+			twice,
+		):
+			with self.subTest(rows=rows), self.assertRaises(frappe.ValidationError):
+				team("key-limit-sessions-refused", limits=rows)
 
 	def test_a_team_refuses_two_limits_on_one_metric_and_window_and_one_below_zero(self):
 		twice = [
@@ -655,6 +678,42 @@ class IntegrationTestExpiry(IntegrationTestCase):
 			gone.extend_expiry(3)
 		with self.assertRaises(frappe.ValidationError):
 			forever.extend_expiry(0)
+
+
+class IntegrationTestRotation(IntegrationTestCase):
+	"""A new secret on the same key: the hash it had is logged and its bucket rebuilt."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		make_test_geography()
+		frappe.db.set_single_value("Grove Settings", "default_tier", "")
+
+	def test_a_rotation_swaps_the_secret_on_the_same_row_and_rebuilds_the_bucket_it_left(self):
+		doc = key("key-rotation")
+		first = doc.key_hash
+		since = frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-1)
+
+		row = keys.rotate_key(doc.team, doc.name)
+
+		doc.reload()
+		self.assertEqual((row["name"], row["masked"]), (doc.name, doc.masked))
+		self.assertEqual(doc.get_password("api_secret"), row["api_key"])
+		self.assertEqual(grove_api_key.hash_secret(row["api_key"]), doc.key_hash)
+		self.assertNotEqual(doc.key_hash, first)
+		# The push carries the key under its new hash and the same prefix, which a box counts its spend under.
+		record = projected(doc.name)
+		self.assertEqual((record["key_hash"], record["prefix"]), (doc.key_hash, doc.name))
+		# The bucket the key left is rebuilt too, or the box would keep the old secret's record.
+		self.assertLessEqual({bucket_of(first), bucket_of(doc.key_hash)}, dirty_buckets(since))
+		self.assertEqual(frappe.get_all("Key Rotation", {"api_key": doc.name}, pluck="key_hash"), [first])
+
+	def test_a_revoked_key_is_not_rotated(self):
+		doc = key("key-rotation-refused")
+		doc.revoke()
+		with self.assertRaisesRegex(frappe.ValidationError, "stays revoked"):
+			doc.rotate()
+		self.assertFalse(frappe.db.exists("Key Rotation", {"api_key": doc.name}))
 
 
 class IntegrationTestTransfer(IntegrationTestCase):

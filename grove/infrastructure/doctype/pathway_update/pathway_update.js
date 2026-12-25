@@ -35,10 +35,13 @@ frappe.ui.form.on("Pathway Update", {
 function add_run_buttons(frm, status, stopping) {
 	const pending = frm.doc.servers.filter((row) => row.status === "Pending").length;
 	if (status === "Pending" && !stopping) {
-		const message = __("Deploy pathway {0} to {1} servers, one at a time?", [
+		let message = __("Deploy pathway {0} to {1} servers, one at a time?", [
 			frm.doc.release,
 			pending,
 		]);
+		if (frm.doc.run_migrations) {
+			message += " " + __("Each gateway refuses requests while it is updated.");
+		}
 		frm.add_custom_button(__("Start"), () => grove.confirm_call(frm, message, "start"));
 	}
 	if (["Stopped", "Failure", "Success"].includes(status) && pending) {

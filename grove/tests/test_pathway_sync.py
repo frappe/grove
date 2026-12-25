@@ -536,6 +536,28 @@ class TestEffectiveTeams(unittest.TestCase):
 			team["limits"], "requests:1m:200,total_tokens:1h:50000,requests:1m:10:openai/gpt-6-luna"
 		)
 
+	def test_a_cap_on_sessions_open_at_once_goes_out_with_its_window_blank(self):
+		"""pathway, internal/domain/limit.go `LimitSessions` (requests and realtime sessions open at
+		once): concurrent_sessions::value[:model], in either list. It refuses the metric with a window, and any other without one."""
+		sessions = {"metric": "concurrent_sessions", "window": None}
+		teams = self.teams(
+			[self.team("T-1", tier="Growth"), self.team("T-2", tier="Trial")],
+			limits=[
+				self.tier_row(value=200),
+				self.tier_row(**sessions, value=5),
+				self.tier_row(**sessions, model_key="morph/transcribe-live", value=2),
+				self.tier_row("Trial", parentfield="key_limits", **sessions, value=1),
+			],
+			tiers=[("Growth", "Model"), ("Trial", "Key")],
+		)
+		self.assertEqual(
+			[(team["limits"], team["key_limits"]) for team in teams],
+			[
+				("concurrent_sessions::5,requests:1m:200,concurrent_sessions::2:morph/transcribe-live", ""),
+				("", "concurrent_sessions::1"),
+			],
+		)
+
 	def test_a_teams_own_rows_are_laid_over_its_tiers_row_by_row(self):
 		own = [
 			self.tier_row("T-1", parenttype="Grove Team", value=9),

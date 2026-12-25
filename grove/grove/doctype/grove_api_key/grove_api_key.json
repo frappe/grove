@@ -144,6 +144,11 @@
    "group": "History",
    "link_doctype": "Key Transfer",
    "link_fieldname": "api_key"
+  },
+  {
+   "group": "History",
+   "link_doctype": "Key Rotation",
+   "link_fieldname": "api_key"
   }
  ],
  "modified": "2026-12-19 18:30:00.000000",

@@ -38,6 +38,7 @@ MODELS = [
 		"kimi/k2",
 		"kimi",
 		model_id="k2",
+		display_name="Kimi K2",
 		supported_reasoning_efforts=["none", "low", "high"],
 		fallback_reasoning_effort="low",
 	),
@@ -218,6 +219,15 @@ class TestAVendorModelIsRoutable(unittest.TestCase):
 			self.assertEqual(row["supported_reasoning_efforts"], ["none", "low", "high"])
 		[row] = table["deepseek/deepseek-chat"]
 		self.assertNotIn("supported_reasoning_efforts", row)
+
+	def test_every_row_carries_the_model_ids_display_name_and_none_when_blank(self):
+		"""pathway, internal/domain/route.go `Route.DisplayName`: the Anthropic model list's
+		display_name; without it the list shows the id."""
+		table = routes()
+		for row in table["kimi/k2"]:
+			self.assertEqual(row["display_name"], "Kimi K2")
+		[row] = table["deepseek/deepseek-chat"]
+		self.assertNotIn("display_name", row)
 
 	def test_every_row_carries_the_models_fallback_effort_and_none_when_blank(self):
 		table = routes()

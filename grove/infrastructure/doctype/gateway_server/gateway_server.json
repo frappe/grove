@@ -183,6 +183,7 @@
    "read_only": 1
   },
   {
+   "description": "What Grove presents to this box's /grove-admin. Minted, never typed: Rotate Admin Token mints a new one and deploys it.",
    "fieldname": "admin_token",
    "fieldtype": "Password",
    "label": "Admin Token",
@@ -221,7 +222,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-24 16:00:00.000000",
+ "modified": "2026-12-25 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Gateway Server",

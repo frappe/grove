@@ -139,8 +139,10 @@ def wire_limits(rows):
 
 def dirty_buckets(since):
 	"""The key buckets a save after `since` moved: a saved key's own — revoked or not, a revoke
-	being what empties its slot — and a saved team's every live key's, its grants riding on each."""
+	being what empties its slot — the one a rotated key left, and a saved team's every live key's,
+	its grants riding on each."""
 	hashes = frappe.get_all("Grove API Key", filters={"modified": (">", since)}, pluck="key_hash")
+	hashes += frappe.get_all("Key Rotation", filters={"creation": (">", since)}, pluck="key_hash")
 	teams = frappe.get_all("Grove Team", filters={"modified": (">", since)}, pluck="name")
 	if teams:
 		hashes += frappe.get_all(

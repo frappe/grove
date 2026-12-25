@@ -124,6 +124,7 @@ def gateway_routes(geography):
 		routes.setdefault(key_of[model], []).append({**row, "upstream_model": upstream.get(model, "")})
 	add_vendor_routes(routes, models, vendors, upstream)
 	stamp_modalities(routes, models)
+	stamp_display_names(routes, models)
 	stamp_reasoning_efforts(routes, models)
 	routes = published_routes(routes, models)
 	for rows in routes.values():
@@ -197,6 +198,16 @@ def stamp_modalities(routes, models):
 	for key, rows in routes.items():
 		for row in rows:
 			row.update(by_key[key])
+
+
+def stamp_display_names(routes, models):
+	"""The Model ID's display name, on every row of the model: what the gateway's Anthropic model
+	list shows as `display_name`. Left off a model with none, so its rows push as before and the
+	list shows the id."""
+	for model in models:
+		if model.display_name:
+			for row in routes.get(model.model_key, ()):
+				row["display_name"] = model.display_name
 
 
 def stamp_reasoning_efforts(routes, models):

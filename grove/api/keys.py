@@ -109,6 +109,16 @@ def revoke_keys(team: str, keys: list[str]):
 
 
 @frappe.whitelist()
+def rotate_key(team: str, key: str):
+	"""A new secret for a live key, answered once as `api_key`. The old secret stops and the new
+	one starts at the gateways with the next push, a minute at most. Asked again after a lost
+	reply, it rotates again."""
+	doc = get_api_key(team, key)
+	secret = doc.rotate()
+	return {**key_rows([doc.name])[0], "api_key": secret}
+
+
+@frappe.whitelist()
 def transfer_key(team: str, key: str, to_team: str, title: str | None = None):
 	"""What Central sends when a trial converts, so the secret the customer's server holds keeps
 	working."""

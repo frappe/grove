@@ -134,8 +134,9 @@ No money read needs a record that old (`month_spent` is this month's, an invoice
 it holds no money that must not run out. What gates is:
 
 - **Each key's `cap`.** The gateway holds `budget` = `cap` in nano-USD on the key's
-  record, counts the key's spend per UTC month on the same record (`spent:<YYYY-MM>`; a new month
-  is a field not yet written, which reads 0, so nothing resets and nothing runs at midnight), and
+  record, counts the key's spend per UTC month under the key's name (`spend:<key prefix>`, field
+  `spent:<YYYY-MM>`; a new month is a field not yet written, which reads 0, so nothing resets and
+  nothing runs at midnight; a key whose secret was rotated counts on from the same record), and
   refuses at `spent >= budget` (402, saying the team's `cap_message` when it has one). A team whose **Key Cap Window** is Total has its keys pushed
   with `budget_window: total`: the box counts their spend in one field (`spent:total`) that never
   turns over, so a key spent is spent for good — a trial team's budget. Such a team has no

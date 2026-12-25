@@ -23,15 +23,18 @@ def gateway(name):
 
 
 class TestDirtyBuckets(unittest.TestCase):
-	"""Which key buckets a tick rebuilds: a saved key's own, a saved team's every live key's."""
+	"""Which key buckets a tick rebuilds: a saved key's own, the one a rotated key left, a saved
+	team's every live key's."""
 
-	def dirty(self, keys=(), teams=(), team_keys=()):
+	def dirty(self, keys=(), teams=(), team_keys=(), rotated=()):
 		self.asked = []
 
 		def get_all(doctype, filters=None, pluck=None, **kwargs):
 			self.asked.append((doctype, filters))
 			if doctype == "Grove Team":
 				return list(teams)
+			if doctype == "Key Rotation":
+				return list(rotated)
 			return list(team_keys) if "team" in filters else list(keys)
 
 		with unittest.mock.patch.object(frappe, "get_all", side_effect=get_all):
@@ -41,13 +44,17 @@ class TestDirtyBuckets(unittest.TestCase):
 		self.assertEqual(self.dirty(keys=["aa"]), {AA})
 		self.assertEqual(self.asked[0], ("Grove API Key", {"modified": (">", STAMP)}))
 
+	def test_a_rotated_key_dirties_the_bucket_it_left_too(self):
+		self.assertEqual(self.dirty(keys=["bb"], rotated=["aa"]), {AA, BB})
+		self.assertEqual(self.asked[1], ("Key Rotation", {"creation": (">", STAMP)}))
+
 	def test_a_saved_team_dirties_its_live_keys_buckets(self):
 		self.assertEqual(self.dirty(teams=["T-1"], team_keys=["aa", "bb"]), {AA, BB})
 		self.assertEqual(self.asked[-1], ("Grove API Key", {"team": ("in", ["T-1"]), "status": "active"}))
 
 	def test_a_quiet_minute_dirties_nothing_and_asks_no_team_for_its_keys(self):
 		self.assertEqual(self.dirty(), set())
-		self.assertEqual(len(self.asked), 2)
+		self.assertEqual(len(self.asked), 3)
 
 	def test_a_key_with_no_hash_has_no_bucket(self):
 		self.assertEqual(self.dirty(keys=[None]), set())

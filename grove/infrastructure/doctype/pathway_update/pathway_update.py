@@ -1,17 +1,35 @@
 # Copyright (c) 2026, Frappe and contributors
 # For license information, please see license.txt
 
+import time
+
 import frappe
+import requests
 from frappe.model.document import Document
 from frappe.utils import now_datetime
+from semantic_version import Version
 
 from grove import failure
 from grove.infrastructure.fleet import check_release_is_published, pathway_repo
 from grove.infrastructure.runner import Status, StepHandler
+from grove.pathway.run import Target
 
 # Order rows are added at insert. Ingresses first: they sit downstream of the gateways that call them.
 SERVER_TYPES = (("ingresses", "Ingress Server"), ("gateways", "Gateway Server"))
 STOPPED = "Stopped"
+# Polls 5 seconds apart: five minutes for running requests to end, one for the new binary to answer.
+DRAIN_ATTEMPTS = 60
+MIGRATE_ATTEMPTS = 12
+POLL_SECONDS = 5
+
+
+def release_order(release):
+	"""v0.0.41 as a semantic version, so releases compare by number: as text v0.0.5 would be the
+	newer. None for a tag that is not one, such as a pre-release named after its branch."""
+	try:
+		return Version((release or "").removeprefix("v"))
+	except ValueError:
+		return None
 
 
 class PathwayUpdate(StepHandler, Document):
@@ -37,6 +55,7 @@ class PathwayUpdate(StepHandler, Document):
 		ingresses: DF.Check
 		release: DF.Data
 		repo: DF.Data | None
+		run_migrations: DF.Check
 		servers: DF.Table[PathwayUpdateServer]
 		started_at: DF.Datetime | None
 		status: DF.Literal["Pending", "Running", "Stopped", "Success", "Failure"]
@@ -123,7 +142,23 @@ class PathwayUpdate(StepHandler, Document):
 		]
 		if inactive:
 			frappe.throw(f"Not Active: {', '.join(inactive)} — delete their rows first.")
+		self.check_not_backward(pending)
 		check_release_is_published(self.repo, self.release)
+
+	def check_not_backward(self, pending):
+		"""A server never goes back to an older release: what a newer one wrote in its store, an
+		older one may misread. A tag on either side that is no semantic version cannot be ordered, and passes."""
+		release = release_order(self.release)
+		newer = []
+		for row in pending:
+			running = frappe.db.get_value(row.server_type, row.server, "agent_version")
+			order = release_order(running)
+			if release and order and order > release:
+				newer.append(f"{row.server} ({running})")
+		if newer:
+			frappe.throw(
+				f"{self.release} is older than the release on {', '.join(newer)} — delete their rows."
+			)
 
 	def check_repo_unchanged(self):
 		"""A deploy downloads from whatever repo Grove Settings names at that moment, so it must still be this update's."""
@@ -169,16 +204,72 @@ class PathwayUpdate(StepHandler, Document):
 		try:
 			self.check_repo_unchanged()
 			server = frappe.get_doc(step.server_type, step.server)
+			migrates = bool(self.run_migrations) and step.server_type == "Gateway Server"
+			lifts = migrates and self.drain(server)
 			play_name, rc = server._deploy_agent(
 				release=self.release, reference_doctype=self.doctype, reference_docname=self.name
 			)
+			step.job_type, step.job = "Ansible Play", play_name
+			if migrates and rc == 0:
+				self.migrate(server, step, lifts)
 		finally:
 			step.ended_at = now_datetime()
-		step.job_type, step.job = "Ansible Play", play_name
 		step.status = Status.Success if rc == 0 else Status.Failure
 		step.save()
 		if rc != 0:
 			frappe.throw(f"deploy_agent.yml failed on {step.server} (Ansible Play {play_name}).")
+
+	def drain(self, gateway):
+		"""Maintenance on, then wait until the box says no request is running, so nothing of the old
+		binary is still writing its store. → whether this update turned it on, and so lifts it."""
+		lifts = not gateway.is_in_maintenance
+		if lifts:
+			gateway.db_set("is_in_maintenance", 1)
+			gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
+		for _ in range(DRAIN_ATTEMPTS):
+			try:
+				answer = gateway.get_in_flight()
+			except requests.RequestException:
+				answer = {}  # a dropped connect: asked again
+			if answer.get("maintenance") and answer.get("in_flight") == 0:
+				return lifts
+			time.sleep(POLL_SECONDS)
+		frappe.throw(
+			f"{gateway.name} still has requests running after {DRAIN_ATTEMPTS} polls in maintenance."
+		)
+
+	def migrate(self, gateway, step, lifts):
+		"""Have the box run its release's one-off migrations, log what it says it did, then serve
+		again. Asked until the new binary answers: just after the reload the old one, which may not
+		know them, can still hold the port."""
+		target, refusal = Target.of(gateway), None
+		for _ in range(MIGRATE_ATTEMPTS):
+			try:
+				done = target.post("migrate", {})["migrations"]
+				break
+			except requests.RequestException as error:
+				refusal = error
+				time.sleep(POLL_SECONDS)
+		else:
+			frappe.throw(f"{gateway.name} did not run its migrations: {refusal}")
+		self.record_migrations(gateway, done)
+		if not lifts:
+			step.output = "Still in maintenance: it was before this update."
+			return
+		gateway.db_set("is_in_maintenance", 0)
+		gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
+
+	def record_migrations(self, gateway, done):
+		"""They change the store, not the gateway that ran them: a Store Migration Log for each."""
+		for migration in done:
+			frappe.new_doc(
+				"Store Migration Log",
+				gateway_store=gateway.gateway_store,
+				migration=migration,
+				release=self.release,
+				gateway_server=gateway.name,
+				pathway_update=self.name,
+			).insert()
 
 	def finish(self, success_status=Status.Success):
 		"""A row that failed earlier and was passed over still fails the update."""
