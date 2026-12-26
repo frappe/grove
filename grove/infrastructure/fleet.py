@@ -310,6 +310,14 @@ class PathwayHost(FleetHost):
 		}
 
 	@property
+	def admin_variables(self):
+		"""What agent.env guards /grove-admin with. Carries the token, so resolve it inside the job."""
+		return {
+			"admin_token": self.get_password("admin_token"),
+			**frappe.get_single("Grove Settings").admin_variables,
+		}
+
+	@property
 	def config_variables(self):
 		"""What config.json renders. Every play that writes the file passes the maintenance and
 		cache isolation flags both, so a deploy never flips either."""

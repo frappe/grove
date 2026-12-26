@@ -31,6 +31,7 @@ SETTINGS = SimpleNamespace(
 		"upstream_keepalive_timeout": "",
 		"realtime_max_duration": "",
 	},
+	admin_variables={"admin_allowed_ips": "203.0.113.7/32"},
 )
 STORE = SimpleNamespace(redis_variables={"redis_addr": "10.0.61.9:6379", "redis_password": "pw"})
 TLS = {
@@ -74,12 +75,14 @@ class FakeDoc(SimpleNamespace):
 
 class FakeGateway(FakeDoc):
 	get_agent_extravars = GatewayServer.get_agent_extravars
+	admin_variables = GatewayServer.admin_variables
 	config_variables = GatewayServer.config_variables
 	memory_variables = GatewayServer.memory_variables
 	short_name = GatewayServer.short_name
 
 
 class FakeIngress(FakeDoc):
+	admin_variables = IngressServer.admin_variables
 	config_variables = IngressServer.config_variables
 	memory_variables = IngressServer.memory_variables
 	short_name = IngressServer.short_name
@@ -201,6 +204,10 @@ class TestDeployAgentShipsBothHalves(unittest.TestCase):
 		crash-looping instead of serving."""
 		self.assertTrue(gateway_extravars()["admin_token"])
 		self.assertTrue(ingress_extravars()["admin_token"])
+
+	def test_each_box_is_told_who_may_call_its_admin_plane(self):
+		self.assertEqual("203.0.113.7/32", gateway_extravars()["admin_allowed_ips"])
+		self.assertEqual("203.0.113.7/32", ingress_extravars()["admin_allowed_ips"])
 
 	def test_an_ingress_is_given_its_data_token(self):
 		self.assertTrue(ingress_extravars()["data_token"])

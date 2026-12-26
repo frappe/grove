@@ -101,7 +101,7 @@ class IngressServer(PathwayHost, Document):
 		"""No tenant variables of any kind pass through here, and that absence is the point — see
 		test_ingress_server."""
 		return {
-			"admin_token": self.get_password("admin_token"),
+			**self.admin_variables,
 			"data_token": self.get_password("data_token"),
 			**agent_release(self.agent_version),
 			"ingress_id": self.short_name,
@@ -126,7 +126,7 @@ class IngressServer(PathwayHost, Document):
 			"deploy_agent.yml",
 			extravars={
 				**agent_release(release),
-				"admin_token": self.get_password("admin_token"),
+				**self.admin_variables,
 				"data_token": self.get_password("data_token"),
 				"ingress_id": self.short_name,
 				"ingress_hostname": self.hostname,
