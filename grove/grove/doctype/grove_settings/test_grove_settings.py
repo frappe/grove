@@ -104,13 +104,20 @@ class TestAdminAllowedIPs(unittest.TestCase):
 		)
 
 	def test_an_address_is_kept_as_the_range_pathway_reads(self):
-		row = self.row(" 203.0.113.7 ")
-		AllowedIP.set_cidr_range(row)
-		self.assertEqual("203.0.113.7/32", row.ip_range)
+		for typed, kept in (
+			(" 203.0.113.7 ", "203.0.113.7/32"),
+			("2001:DB8:0:0::1", "2001:db8::1/128"),
+			("2001:db8::/32", "2001:db8::/32"),
+		):
+			with self.subTest(typed):
+				row = self.row(typed)
+				AllowedIP.set_cidr_range(row)
+				self.assertEqual(kept, row.ip_range)
 
 	def test_what_pathway_cannot_read_is_refused(self):
-		"""pathway refuses to start on one, so it must never reach agent.env."""
-		for ip_range in ("", "gateway.example.com", "203.0.113.7/24", "2001:db8::/32"):
+		"""pathway refuses to start on one, so it must never reach agent.env. An IPv4-mapped range it
+		reads, and then matches against nobody."""
+		for ip_range in ("", "gateway.example.com", "203.0.113.7/24", "fe80::1%eth0", "::ffff:203.0.113.7"):
 			with (
 				self.subTest(ip_range),
 				patch.object(frappe, "get_meta", return_value=SimpleNamespace(get_label=lambda field: field)),

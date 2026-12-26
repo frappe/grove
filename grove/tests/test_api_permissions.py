@@ -289,7 +289,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		sent = [{**office, "parent": "another-team"}, {"ip_range": "198.51.100.7"}]
 		kept = [office, {"ip_range": "198.51.100.7/32", "note": ""}]
 		self.assertEqual(teams.set_allowed_ips(team, sent), {"team": team, "allowed_ips": kept})
-		with self.assertRaisesRegex(frappe.ValidationError, "row 2: office is not an IPv4 address"):
+		with self.assertRaisesRegex(frappe.ValidationError, "row 2: office is not an IPv4 or IPv6 address"):
 			teams.set_allowed_ips(team, [{"ip_range": "192.0.2.1"}, {"ip_range": "office"}])
 		self.assertEqual(usage.figures(team)["spend"]["allowed_ips"], kept)
 		self.assertEqual(teams.set_allowed_ips(team, [])["allowed_ips"], [])
