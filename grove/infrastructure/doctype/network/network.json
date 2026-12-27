@@ -22,6 +22,7 @@
   "route_table_id",
   "column_break_3",
   "proxy_security_group_ids",
+  "ingress_security_group_ids",
   "inference_security_group_ids",
   "store_security_group_ids"
  ],
@@ -148,6 +149,14 @@
    "description": "For a Gateway Server box: 22, 80 and 443 open to 0.0.0.0/0. Filled in by Create Security Groups."
   },
   {
+   "fieldname": "ingress_security_group_ids",
+   "fieldtype": "Data",
+   "label": "Ingress Security Group IDs",
+   "read_only": 1,
+   "depends_on": "eval:doc.cloud_provider",
+   "description": "For an Ingress Server box: 22 open to 0.0.0.0/0, and 80 and 443 open only to this geography's gateways and to Grove Settings' Admin Allowed IPs, which is how this control plane reaches the box's /grove-admin. With no Admin Allowed IPs row both ports are open to 0.0.0.0/0. Filled in by Create Security Groups; the 80 and 443 sources are re-synced every five minutes, or at once by Sync Ingress Rules."
+  },
+  {
    "fieldname": "inference_security_group_ids",
    "fieldtype": "Data",
    "label": "Inference Security Group IDs",
@@ -171,7 +180,7 @@
    "link_fieldname": "network"
   }
  ],
- "modified": "2026-10-05 12:00:00.000000",
+ "modified": "2026-12-27 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Network",

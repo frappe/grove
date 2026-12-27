@@ -24,6 +24,9 @@ CIDR_PREFIX = 16
 SUBNET_PREFIX = 24
 
 FRONT_PORTS = (BOX_HTTP_PORT, BOX_HTTPS_PORT)
+# Not FRONT_PORTS: an Ingress Server holds the fleet certificate and keeps 443 when inference drops it.
+INGRESS_PORTS = (BOX_HTTP_PORT, BOX_HTTPS_PORT)
+ANYWHERE = "0.0.0.0/0"
 
 GONE_STATUS = "Terminated"
 
@@ -42,6 +45,7 @@ class Network(Document):
 		cloud_provider: DF.Link | None
 		geography: DF.Link | None
 		inference_security_group_ids: DF.Data | None
+		ingress_security_group_ids: DF.Data | None
 		internet_gateway_id: DF.Data | None
 		machine_image: DF.Data | None
 		provider_type: DF.Data | None
@@ -88,6 +92,10 @@ class Network(Document):
 		return parse_security_group_ids(self.proxy_security_group_ids)
 
 	@property
+	def ingress_security_group_id_list(self):
+		return parse_security_group_ids(self.ingress_security_group_ids)
+
+	@property
 	def inference_security_group_id_list(self):
 		return parse_security_group_ids(self.inference_security_group_ids)
 
@@ -129,8 +137,8 @@ class Network(Document):
 	@frappe.whitelist()
 	def create_security_groups(self):
 		"""Skips a role whose field is already set, so re-clicking never creates a duplicate. Only
-		ever creates — what those groups allow on 443 is sync_inference_ingress's, not fixed at
-		creation."""
+		ever creates — what an ingress, inference or store group allows past SSH is
+		sync_inference_ingress's, not fixed at creation."""
 		if not self.vpc_id:
 			frappe.throw(f"Set a VPC ID on Network {self.name} before creating security groups.")
 
@@ -140,6 +148,13 @@ class Network(Document):
 			)
 			self.cloud_client.authorize_ingress(proxy_sg_id, PROXY_INGRESS_RULES)
 			self.db_set("proxy_security_group_ids", proxy_sg_id)
+
+		if not self.ingress_security_group_ids:
+			ingress_sg_id = self.cloud_client.create_security_group(
+				f"{self.name}-ingress", "Grove-managed: SSH + ingress (80, 443)", self.vpc_id
+			)
+			self.cloud_client.authorize_ingress(ingress_sg_id, INFERENCE_BASE_INGRESS_RULES)
+			self.db_set("ingress_security_group_ids", ingress_sg_id)
 
 		if not self.inference_security_group_ids:
 			inference_sg_id = self.cloud_client.create_security_group(
@@ -165,12 +180,21 @@ class Network(Document):
 		every engine and both exporters, so those ports stay on loopback and need no hole of their
 		own. RECONCILES rather than adds: a proxy back on a new address leaves its old /32 behind,
 		and a pre-existing 0.0.0.0/0 is closed here. Port 22 is deliberately untouched — Ansible
-		reaches these boxes from wherever bench runs. A store's 6379 is reconciled the same way."""
-		if not (self.inference_security_group_ids or self.store_security_group_ids):
-			frappe.msgprint(f"Network {self.name} has no inference or gateway store security group.")
+		reaches these boxes from wherever bench runs. An ingress box's front ports and a store's
+		6379 are reconciled the same way."""
+		if not (
+			self.ingress_security_group_ids
+			or self.inference_security_group_ids
+			or self.store_security_group_ids
+		):
+			frappe.msgprint(f"Network {self.name} has no ingress, inference or gateway store security group.")
 			return None
 		client = self.cloud_client
 		results = {}
+		if self.ingress_security_group_ids:
+			results["ingress"] = reconcile_ingress(
+				client, self.ingress_security_group_id_list, INGRESS_PORTS, self.ingress_server_cidrs
+			)
 		if self.inference_security_group_ids:
 			results["inference"] = reconcile_ingress(
 				client, self.inference_security_group_id_list, FRONT_PORTS, self.inference_ingress_cidrs
@@ -182,17 +206,27 @@ class Network(Document):
 		return results
 
 	@property
-	def inference_ingress_cidrs(self):
-		"""Who may reach an inference box on this Network's front ports, read live: anything in
-		this VPC, and from outside it only this geography's gateways and the agents scraping a box here."""
-		gateways = _with_machine(
+	def gateways(self):
+		"""This geography's Gateway Servers, each with its Machine's addresses."""
+		return _with_machine(
 			frappe.get_all(
 				"Gateway Server",
 				filters={"geography": self.geography},
 				fields=["machine", "public_ip", "status"],
 			)
 		)
-		return [self.cidr_block, *inference_ingress_cidrs(gateways, self.scraping_agents, self.name)]
+
+	@property
+	def ingress_server_cidrs(self):
+		"""Who may reach an Ingress Server box on this Network's front ports, read live."""
+		settings = frappe.get_single("Grove Settings")
+		return ingress_server_cidrs(self.gateways, [row.ip_range for row in settings.admin_allowed_ips])
+
+	@property
+	def inference_ingress_cidrs(self):
+		"""Who may reach an inference box on this Network's front ports, read live: anything in
+		this VPC, and from outside it only this geography's gateways and the agents scraping a box here."""
+		return [self.cidr_block, *inference_ingress_cidrs(self.gateways, self.scraping_agents, self.name)]
 
 	@property
 	def scraping_agents(self):
@@ -257,11 +291,25 @@ def inference_ingress_cidrs(gateways, agents, network):
 	public IP, so even same-VPC traffic arrives from the public side: every gateway is listed, by its
 	public address. An agent in this Network dials privately and the VPC range already covers it. A
 	Terminated box is gone, and its address belongs to whoever AWS hands it to next."""
-	addresses = [gateway.get("public_ip") for gateway in get_live_rows(gateways)]
-	addresses += [
-		agent.get("public_ip") for agent in get_live_rows(agents) if agent.get("network") != network
-	]
-	return sorted({f"{address}/32" for address in addresses if address})
+	outside_agents = [agent for agent in agents if agent.get("network") != network]
+	return sorted(public_cidrs(gateways) | public_cidrs(outside_agents))
+
+
+def ingress_server_cidrs(gateways, admin_ranges):
+	"""Every address allowed on an Ingress Server box's front ports: its geography's gateways, and
+	whoever may call /grove-admin, which shares the port with them. Nothing in its own VPC dials it.
+
+	`admin_ranges` is Grove Settings' Admin Allowed IPs. With no row /grove-admin answers anyone and
+	the control plane's own address is not known, so the ports stay open. An IPv6 range is left out:
+	no box has an IPv6 address."""
+	if not admin_ranges:
+		return [ANYWHERE]
+	return sorted(public_cidrs(gateways) | {cidr for cidr in admin_ranges if ":" not in cidr})
+
+
+def public_cidrs(rows):
+	"""The public address of each live row, as a /32."""
+	return {f"{row['public_ip']}/32" for row in get_live_rows(rows) if row.get("public_ip")}
 
 
 def get_live_rows(rows):

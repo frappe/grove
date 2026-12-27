@@ -171,20 +171,30 @@ class Machine(GeneratedName, AnsibleHost, Document):
 		return frappe.get_cached_doc("Network", self.network) if self.network else None
 
 	def get_security_group_ids(self, network):
-		"""Ingress takes the proxy list: it needs the same 80/443 open, to gateways that sit in no
-		Network of their own and to Route53 health checkers whose addresses are AWS's to change.
-		A Monitoring Agent takes the inference list — vmagent and node_exporter both bind
-		127.0.0.1 and everything else is outbound. A Gateway Store takes its own: 6379 to the
+		"""Ingress takes its own list: 80/443 to its geography's gateways, not to the world as a
+		Gateway's are. A Monitoring Agent takes the inference list — vmagent and node_exporter both
+		bind 127.0.0.1 and everything else is outbound. A Gateway Store takes its own: 6379 to the
 		Network's VPC."""
 		if not network:
 			return []
 		if not self.machine_type:
 			frappe.throw(f"Set a Machine Type on Machine {self.name} to pick its security groups.")
-		if self.machine_type in ("Gateway", "Ingress"):
+		if self.machine_type == "Gateway":
 			return network.proxy_security_group_id_list
+		if self.machine_type == "Ingress":
+			return self.get_ingress_security_group_ids(network)
 		if self.machine_type == "Gateway Store":
 			return network.store_security_group_id_list
 		return network.inference_security_group_id_list
+
+	def get_ingress_security_group_ids(self, network):
+		"""Refused on a Network created before it had an ingress group: launched with none, AWS puts
+		the box in the VPC's default group, which nothing reaches."""
+		if network.vpc_id and not network.ingress_security_group_ids:
+			frappe.throw(
+				f"Network {network.name} has no ingress security group — press Create Security Groups on it."
+			)
+		return network.ingress_security_group_id_list
 
 	@property
 	def boot_timeout_sec(self):

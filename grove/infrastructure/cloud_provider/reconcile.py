@@ -54,6 +54,7 @@ def sync_networks():
 	for name in frappe.get_all(
 		"Network",
 		or_filters={
+			"ingress_security_group_ids": ("is", "set"),
 			"inference_security_group_ids": ("is", "set"),
 			"store_security_group_ids": ("is", "set"),
 		},

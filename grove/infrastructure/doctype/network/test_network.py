@@ -3,7 +3,7 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, Mock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -16,6 +16,7 @@ from grove.infrastructure.doctype.network.network import (
 	PROXY_INGRESS_RULES,
 	Network,
 	inference_ingress_cidrs,
+	ingress_server_cidrs,
 	parse_security_group_ids,
 )
 
@@ -95,11 +96,47 @@ class TestInferenceIngressCidrs(unittest.TestCase):
 			name="Mumbai",
 			geography="India",
 			cidr_block="10.3.0.0/16",
+			gateways=[],
 			scraping_agents=[agent("3.3.3.3", network="Frankfurt")],
 		)
-		with patch("frappe.get_all", return_value=[]):
-			cidrs = Network.inference_ingress_cidrs.fget(network)
-		self.assertEqual(cidrs, ["10.3.0.0/16", "3.3.3.3/32"])
+		self.assertEqual(Network.inference_ingress_cidrs.fget(network), ["10.3.0.0/16", "3.3.3.3/32"])
+
+
+ADMIN_RANGES = ["203.0.113.9/32"]
+
+
+class TestIngressServerCidrs(unittest.TestCase):
+	"""Who may reach an Ingress Server box on its front ports. Too narrow and the gateways 502 or
+	Grove's own pushes time out; too wide and anyone may knock on a box only gateways hold a token for."""
+
+	def test_only_the_gateways_and_the_admin_planes_callers_are_let_in(self):
+		cidrs = ingress_server_cidrs([proxy("1.1.1.1"), proxy("2.2.2.2")], ADMIN_RANGES)
+		self.assertEqual(cidrs, ["1.1.1.1/32", "2.2.2.2/32", "203.0.113.9/32"])
+
+	def test_a_terminated_gateway_is_dropped(self):
+		cidrs = ingress_server_cidrs([proxy("1.1.1.1"), proxy("2.2.2.2", status="Terminated")], ADMIN_RANGES)
+		self.assertEqual(cidrs, ["1.1.1.1/32", "203.0.113.9/32"])
+
+	def test_with_no_admin_range_the_ports_stay_open(self):
+		# The control plane's address is unknown, and closing it out would fail every push to the box.
+		self.assertEqual(ingress_server_cidrs([proxy("1.1.1.1")], []), ["0.0.0.0/0"])
+
+	def test_an_ipv6_admin_range_is_left_out(self):
+		cidrs = ingress_server_cidrs([proxy("1.1.1.1")], ["2001:db8::/32", *ADMIN_RANGES])
+		self.assertEqual(cidrs, ["1.1.1.1/32", "203.0.113.9/32"])
+
+	def test_the_gateways_are_this_geographys_alone(self):
+		with patch("frappe.get_all", return_value=[]) as get_all:
+			Network.gateways.fget(SimpleNamespace(geography="India"))
+		self.assertEqual(("Gateway Server",), get_all.call_args.args)
+		self.assertEqual({"geography": "India"}, get_all.call_args.kwargs["filters"])
+
+	def test_the_admin_ranges_are_grove_settings(self):
+		settings = SimpleNamespace(admin_allowed_ips=[SimpleNamespace(ip_range="203.0.113.9/32")])
+		network = SimpleNamespace(gateways=[proxy("1.1.1.1")])
+		with patch("frappe.get_single", return_value=settings):
+			cidrs = Network.ingress_server_cidrs.fget(network)
+		self.assertEqual(cidrs, ["1.1.1.1/32", "203.0.113.9/32"])
 
 
 class TestSyncIngress(unittest.TestCase):
@@ -200,6 +237,7 @@ class TestFrontPorts(unittest.TestCase):
 			inference_security_group_ids=",".join(groups),
 			inference_security_group_id_list=list(groups),
 			inference_ingress_cidrs=["1.1.1.1/32"],
+			ingress_security_group_ids="",
 			store_security_group_ids="",
 			cloud_client=SimpleNamespace(
 				sync_ingress=lambda gid, port, cidrs: calls.append((gid, port, tuple(cidrs)))
@@ -237,6 +275,7 @@ class TestTheStorePortIsReconciledToo(unittest.TestCase):
 		calls = []
 		network = SimpleNamespace(
 			name="NET-1",
+			ingress_security_group_ids="",
 			inference_security_group_ids="",
 			store_security_group_ids="sg-store",
 			store_security_group_id_list=["sg-store"],
@@ -249,6 +288,49 @@ class TestTheStorePortIsReconciledToo(unittest.TestCase):
 		with patch("frappe.msgprint"):
 			Network.sync_inference_ingress(network)
 		self.assertEqual(calls, [("sg-store", 6379, ("10.3.0.0/16",))])
+
+
+class TestTheIngressGroupIsReconciledToo(unittest.TestCase):
+	def test_both_front_ports_go_to_the_ingress_sources(self):
+		calls = []
+		network = SimpleNamespace(
+			name="NET-1",
+			ingress_security_group_ids="sg-ingress",
+			ingress_security_group_id_list=["sg-ingress"],
+			ingress_server_cidrs=["1.1.1.1/32"],
+			inference_security_group_ids="",
+			store_security_group_ids="",
+			cloud_client=SimpleNamespace(
+				sync_ingress=lambda gid, port, cidrs: calls.append((gid, port, tuple(cidrs)))
+				or {"opened": [], "closed": []}
+			),
+		)
+		with patch("frappe.msgprint"):
+			Network.sync_inference_ingress(network)
+		self.assertEqual(calls, [("sg-ingress", 80, ("1.1.1.1/32",)), ("sg-ingress", 443, ("1.1.1.1/32",))])
+
+
+class TestCreateSecurityGroups(unittest.TestCase):
+	def test_an_older_network_gains_the_ingress_group_alone_open_to_ssh_only(self):
+		client = Mock()
+		client.create_security_group.return_value = "sg-new"
+		network = SimpleNamespace(
+			name="NET-1",
+			vpc_id="vpc-1",
+			proxy_security_group_ids="sg-proxy",
+			ingress_security_group_ids="",
+			inference_security_group_ids="sg-inference",
+			store_security_group_ids="sg-store",
+			cloud_client=client,
+			db_set=Mock(),
+			sync_inference_ingress=Mock(),
+		)
+		with patch("frappe.msgprint"):
+			Network.create_security_groups(network)
+		client.create_security_group.assert_called_once_with("NET-1-ingress", ANY, "vpc-1")
+		client.authorize_ingress.assert_called_once_with("sg-new", INFERENCE_BASE_INGRESS_RULES)
+		network.db_set.assert_called_once_with("ingress_security_group_ids", "sg-new")
+		network.sync_inference_ingress.assert_called_once_with()
 
 
 class TestParseSecurityGroupIds(unittest.TestCase):
