@@ -1,0 +1,10 @@
+[Unit]
+Description=Grove Blocked IP list (nftables table inet grove_blocked_ips)
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/grove/blocked_ips.nft
+
+[Install]
+WantedBy=multi-user.target

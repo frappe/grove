@@ -6,6 +6,7 @@ from frappe.model.document import Document
 
 from grove import failure
 from grove.infrastructure.cloud_provider.dns import Route53Error
+from grove.infrastructure.doctype.blocked_ip.blocked_ip import BlockedIP
 from grove.infrastructure.doctype.gateway_store.gateway_store import stores_in
 from grove.infrastructure.fleet import PathwayHost, agent_release
 from grove.pathway import projection
@@ -284,6 +285,7 @@ class GatewayServer(PathwayHost, Document):
 		if rc == 0:
 			self.queue_vector()
 			self.queue_fail2ban()
+			self.queue_blocked_ips()
 			self.sync_dns_records()
 		return play_name, rc
 
@@ -310,4 +312,19 @@ class GatewayServer(PathwayHost, Document):
 		if rc != 0:
 			frappe.throw(f"fail2ban.yml failed on {self.name} (Ansible Play {play_name}).")
 		self.db_set("is_fail2ban_setup", 1)
+		return play_name, rc
+
+	def queue_blocked_ips(self):
+		"""The Blocked IP list as its own job, queued at once for the reasons queue_fail2ban gives."""
+		frappe.enqueue_doc(  # nosemgrep: frappe-enqueue-without-after-commit
+			self.doctype, self.name, "sync_blocked_ips", queue="long", timeout=1200
+		)
+
+	@failure.reports_failure(mark_broken=False)
+	def sync_blocked_ips(self):
+		"""Job: the whole list onto this box's firewall. The play replaces the table, so an entry
+		deleted in Grove is gone from the box."""
+		play_name, rc = self.run_playbook("blocked_ips.yml", extravars=BlockedIP.get_firewall_variables())
+		if rc != 0:
+			frappe.throw(f"blocked_ips.yml failed on {self.name} (Ansible Play {play_name}).")
 		return play_name, rc

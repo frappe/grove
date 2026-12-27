@@ -20,6 +20,7 @@ frappe.ui.form.on("Network", {
 			frm.doc.vpc_id &&
 			!(
 				frm.doc.proxy_security_group_ids &&
+				frm.doc.ingress_security_group_ids &&
 				frm.doc.inference_security_group_ids &&
 				frm.doc.store_security_group_ids
 			)
@@ -29,7 +30,11 @@ frappe.ui.form.on("Network", {
 			);
 		}
 
-		if (frm.doc.inference_security_group_ids || frm.doc.store_security_group_ids) {
+		if (
+			frm.doc.ingress_security_group_ids ||
+			frm.doc.inference_security_group_ids ||
+			frm.doc.store_security_group_ids
+		) {
 			frm.add_custom_button(__("Sync Ingress Rules"), () =>
 				frm.call("sync_inference_ingress")
 			);

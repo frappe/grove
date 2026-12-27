@@ -821,6 +821,7 @@ class TestNetworkResolution(IntegrationTestCase):
 				"region": self.region_b.name,
 				"subnet_id": "subnet-x",
 				"proxy_security_group_ids": "sg-proxy",
+				"ingress_security_group_ids": "sg-ingress",
 				"inference_security_group_ids": "sg-inference",
 				"store_security_group_ids": "sg-store",
 			}
@@ -866,6 +867,27 @@ class TestNetworkResolution(IntegrationTestCase):
 		).insert(ignore_permissions=True)
 		self.addCleanup(machine.delete, ignore_permissions=True)
 		self.assertEqual(machine.get_security_group_ids(machine.network_doc), ["sg-proxy"])
+
+	def test_ingress_role_picks_ingress_security_groups(self):
+		machine = frappe.get_doc(
+			{
+				"doctype": "Machine",
+				"name": "test-net-role-ingress",
+				"cloud_provider": self.provider.name,
+				"network": self.network.name,
+				"machine_type": "Ingress",
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(machine.delete, ignore_permissions=True)
+		self.assertEqual(machine.get_security_group_ids(machine.network_doc), ["sg-ingress"])
+
+	def test_ingress_role_is_refused_on_a_network_with_no_ingress_group(self):
+		machine = frappe.get_doc(
+			{"doctype": "Machine", "name": "test-net-role-ingress", "machine_type": "Ingress"}
+		)
+		network = SimpleNamespace(name="old-network", vpc_id="vpc-1", ingress_security_group_ids="")
+		with self.assertRaisesRegex(frappe.ValidationError, "Create Security Groups"):
+			machine.get_security_group_ids(network)
 
 	def test_inference_role_picks_inference_security_groups(self):
 		machine = frappe.get_doc(

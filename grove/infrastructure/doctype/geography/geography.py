@@ -116,6 +116,19 @@ class Geography(Document):
 	def _issue_fleet_certificate(self):
 		tls.issue_fleet_certificate(self.name)
 
+	@frappe.whitelist(methods=["POST"])
+	def sync_blocked_ips(self):
+		"""Button: the Blocked IP list onto every Active gateway here, a job a box. Nothing else puts
+		a changed list on a serving box."""
+		names = frappe.get_list(
+			"Gateway Server", filters={"geography": self.name, "status": "Active"}, pluck="name"
+		)
+		if not names:
+			frappe.throw(f"{self.name} has no Active gateway to sync.")
+		for name in names:
+			frappe.get_doc("Gateway Server", name).queue_blocked_ips()
+		frappe.msgprint(f"Syncing Blocked IPs to {', '.join(names)} — watch their Ansible Plays.", alert=True)
+
 
 def default_geography():
 	"""The one Geography marked default, or None."""

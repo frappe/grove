@@ -1,0 +1,4 @@
+---
+# Grove's Blocked IP list, one sorted list an IP version.
+blocked_ipv4: []
+blocked_ipv6: []

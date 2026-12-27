@@ -1,0 +1,29 @@
+{% set control_plane = blocked_ips_control_plane.stdout.split() | first %}
+# Laid by Grove (roles/blocked_ips) from its Blocked IP list. Loading replaces the table whole, so this
+# file is the list. The control plane is let through ahead of it.
+table inet grove_blocked_ips
+delete table inet grove_blocked_ips
+table inet grove_blocked_ips {
+	set v4 {
+		type ipv4_addr
+		flags interval
+		auto-merge
+{% if blocked_ipv4 %}
+		elements = { {{ blocked_ipv4 | join(", ") }} }
+{% endif %}
+	}
+	set v6 {
+		type ipv6_addr
+		flags interval
+		auto-merge
+{% if blocked_ipv6 %}
+		elements = { {{ blocked_ipv6 | join(", ") }} }
+{% endif %}
+	}
+	chain input {
+		type filter hook input priority -10; policy accept;
+		{{ "ip6" if ":" in control_plane else "ip" }} saddr {{ control_plane }} accept
+		ip saddr @v4 counter drop
+		ip6 saddr @v6 counter drop
+	}
+}
