@@ -104,11 +104,18 @@ class IntegrationTestGroveTeam(IntegrationTestCase):
 		self.assertEqual(doc.spend_limit_override, 10)
 
 	def test_allowed_ips_are_kept_as_the_ranges_the_gateway_reads(self):
-		rows = [{"ip_range": " 203.0.113.7 ", "note": "office"}, {"ip_range": "198.51.100.0/24"}]
+		rows = [
+			{"ip_range": " 203.0.113.7 ", "note": "office"},
+			{"ip_range": "198.51.100.0/24"},
+			{"ip_range": "2001:DB8::1"},
+		]
 		doc = team("team-probe-ips", allowed_ips=rows)
-		self.assertEqual([row.ip_range for row in doc.allowed_ips], ["203.0.113.7/32", "198.51.100.0/24"])
+		self.assertEqual(
+			[row.ip_range for row in doc.allowed_ips],
+			["203.0.113.7/32", "198.51.100.0/24", "2001:db8::1/128"],
+		)
 		[pushed] = snapshot.effective_teams([doc.name])
-		self.assertEqual(pushed["allowed_ips"], "198.51.100.0/24,203.0.113.7/32")
+		self.assertEqual(pushed["allowed_ips"], "198.51.100.0/24,2001:db8::1/128,203.0.113.7/32")
 		doc.set("allowed_ips", [])
 		doc.save()
 		self.assertEqual(snapshot.effective_teams([doc.name])[0]["allowed_ips"], "")
@@ -120,7 +127,8 @@ class IntegrationTestGroveTeam(IntegrationTestCase):
 			["office"],
 			["203.0.113.7/24"],
 			["203.0.113.0/33"],
-			["2001:db8::/32"],
+			["fe80::1%eth0"],
+			["::ffff:203.0.113.7"],
 			[""],
 			too_many,
 		):

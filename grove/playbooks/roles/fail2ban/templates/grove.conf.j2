@@ -22,3 +22,15 @@ maxretry = 3
 findtime = 10m
 bantime = 24h
 bantime.increment = true
+
+# Refused ten times in ten minutes, on any path, with a key or without.
+[pathway-refused]
+enabled = true
+filter = pathway-refused
+logpath = /var/log/pathway/access.log
+backend = auto
+banaction = %(banaction_allports)s
+maxretry = 10
+findtime = 10m
+bantime = 1h
+bantime.increment = true

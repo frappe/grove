@@ -13,11 +13,14 @@
     state: present
     update_cache: true
 
-- name: pathway-admin filter
+- name: filters
   ansible.builtin.copy:
-    src: pathway-admin.conf
-    dest: /etc/fail2ban/filter.d/pathway-admin.conf
+    src: "{{ item }}"
+    dest: /etc/fail2ban/filter.d/{{ item }}
     mode: "0644"
+  loop:
+    - pathway-admin.conf
+    - pathway-refused.conf
 
 - name: jails
   ansible.builtin.template:

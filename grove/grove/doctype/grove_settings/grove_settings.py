@@ -35,7 +35,10 @@ class GroveSettings(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
+		from grove.grove.doctype.allowed_ip.allowed_ip import AllowedIP
+
 		acme_email: DF.Data | None
+		admin_allowed_ips: DF.Table[AllowedIP]
 		central_report_secret: DF.Password | None
 		central_token: DF.Password | None
 		central_url: DF.Data | None
@@ -65,6 +68,8 @@ class GroveSettings(Document):
 		self.validate_report_resend_days()
 		self.validate_realtime_max_duration()
 		self.set_scrape_password_hash()
+		for row in self.admin_allowed_ips:
+			row.set_cidr_range()
 		if self.monitoring_extra_labels:
 			try:
 				labels = json.loads(self.monitoring_extra_labels)
@@ -154,6 +159,12 @@ class GroveSettings(Document):
 			"upstream_keepalive_timeout": self.upstream_keepalive_timeout or "",
 			"realtime_max_duration": self.realtime_max_duration or "",
 		}
+
+	@property
+	def admin_variables(self):
+		"""Ansible vars for agent.env: where a box's /grove-admin may be called from, as the comma
+		list pathway reads. Blank is anywhere."""
+		return {"admin_allowed_ips": ",".join(sorted({row.ip_range for row in self.admin_allowed_ips}))}
 
 	@property
 	def weights_s3_engine_environment(self):

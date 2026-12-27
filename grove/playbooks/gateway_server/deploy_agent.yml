@@ -52,6 +52,7 @@
         group: frappe
         content: |
           GROVE_ADMIN_TOKEN={{ admin_token }}
+          GROVE_ADMIN_ALLOWED_IPS={{ admin_allowed_ips | default('') }}
           GROVE_GATEWAY_ID={{ gateway_id }}
           GROVE_GATEWAY_REGION={{ gateway_region | default('') }}
           GROVE_GATEWAY_GEOGRAPHY={{ gateway_geography | default('') }}
