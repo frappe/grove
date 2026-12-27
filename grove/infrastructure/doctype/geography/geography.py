@@ -118,21 +118,16 @@ class Geography(Document):
 
 	@frappe.whitelist(methods=["POST"])
 	def sync_blocked_ips(self):
-		"""Button: the Blocked IP list onto every Active gateway and ingress server here, a job a box.
-		Nothing else puts a changed list on a serving box."""
-		servers = [
-			frappe.get_doc(doctype, name)
-			for doctype in ("Gateway Server", "Ingress Server")
-			for name in frappe.get_list(
-				doctype, filters={"geography": self.name, "status": "Active"}, pluck="name"
-			)
-		]
-		if not servers:
-			frappe.throw(f"{self.name} has no Active gateway or ingress server to sync.")
-		for server in servers:
-			server.queue_blocked_ips()
-		names = ", ".join(server.name for server in servers)
-		frappe.msgprint(f"Syncing Blocked IPs to {names} — watch their Ansible Plays.", alert=True)
+		"""Button: the Blocked IP list onto every Active gateway here, a job a box. Nothing else puts
+		a changed list on a serving box."""
+		names = frappe.get_list(
+			"Gateway Server", filters={"geography": self.name, "status": "Active"}, pluck="name"
+		)
+		if not names:
+			frappe.throw(f"{self.name} has no Active gateway to sync.")
+		for name in names:
+			frappe.get_doc("Gateway Server", name).queue_blocked_ips()
+		frappe.msgprint(f"Syncing Blocked IPs to {', '.join(names)} — watch their Ansible Plays.", alert=True)
 
 
 def default_geography():

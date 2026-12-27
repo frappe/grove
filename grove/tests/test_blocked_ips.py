@@ -13,10 +13,10 @@ import frappe
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from grove.infrastructure.doctype.blocked_ip.blocked_ip import BlockedIP
 from grove.infrastructure.doctype.gateway_server.gateway_server import GatewayServer
 from grove.infrastructure.doctype.geography.geography import Geography
 from grove.infrastructure.doctype.ingress_server.ingress_server import IngressServer
-from grove.infrastructure.fleet import PathwayHost
 
 PLAYBOOKS = Path(__file__).parent.parent / "playbooks"
 ROLE = PLAYBOOKS / "roles" / "blocked_ips"
@@ -104,13 +104,13 @@ class TestTheRole(unittest.TestCase):
 		)
 
 
-class FakeHost(SimpleNamespace):
-	queue_blocked_ips = PathwayHost.queue_blocked_ips
-	sync_blocked_ips = PathwayHost.sync_blocked_ips
+class FakeGateway(SimpleNamespace):
+	queue_blocked_ips = GatewayServer.queue_blocked_ips
+	sync_blocked_ips = GatewayServer.sync_blocked_ips
 
 
-def fake_host(rc=0, doctype="Ingress Server"):
-	return FakeHost(doctype=doctype, name="in-1", run_playbook=Mock(return_value=("play-1", rc)))
+def fake_gateway(rc=0):
+	return FakeGateway(doctype="Gateway Server", name="gw-1", run_playbook=Mock(return_value=("play-1", rc)))
 
 
 class TestTheJob(unittest.TestCase):
@@ -119,32 +119,32 @@ class TestTheJob(unittest.TestCase):
 			target.start()
 			self.addCleanup(target.stop)
 
-	def test_it_lays_the_whole_list_with_the_play_both_box_types_share(self):
-		host = fake_host()
-		with patch("grove.infrastructure.fleet.BlockedIP.get_firewall_variables", return_value=LIST):
+	def test_it_lays_the_whole_list(self):
+		host = fake_gateway()
+		with patch.object(BlockedIP, "get_firewall_variables", return_value=LIST):
 			host.sync_blocked_ips()
-		host.run_playbook.assert_called_once_with("blocked_ips.yml", project="Gateway Server", extravars=LIST)
+		host.run_playbook.assert_called_once_with("blocked_ips.yml", extravars=LIST)
 
 	def test_a_failed_play_is_an_error(self):
-		host = fake_host(rc=2)
+		host = fake_gateway(rc=2)
 		with (
-			patch("grove.infrastructure.fleet.BlockedIP.get_firewall_variables", return_value=LIST),
+			patch.object(BlockedIP, "get_firewall_variables", return_value=LIST),
 			self.assertRaises(frappe.ValidationError),
 		):
 			host.sync_blocked_ips()
 
 	def test_it_is_queued_at_once_not_run(self):
-		host = fake_host()
+		host = fake_gateway()
 		with patch("frappe.enqueue_doc") as enqueue:
 			host.queue_blocked_ips()
-		self.assertEqual(("Ingress Server", "in-1", "sync_blocked_ips"), enqueue.call_args.args)
+		self.assertEqual(("Gateway Server", "gw-1", "sync_blocked_ips"), enqueue.call_args.args)
 		# Held for the commit, a later step of Setup failing would drop it.
 		self.assertNotIn("enqueue_after_commit", enqueue.call_args.kwargs)
 		host.run_playbook.assert_not_called()
 
 
 class TestSetup(unittest.TestCase):
-	"""A new box gets the list as it stands, with no Geography button pressed."""
+	"""A new gateway gets the list as it stands, with no Geography button pressed."""
 
 	def provisioned(self, provision, rc, **fields):
 		doc = SimpleNamespace(
@@ -176,13 +176,15 @@ class TestSetup(unittest.TestCase):
 	def ingress(self, rc):
 		return self.provisioned(IngressServer.provision, rc, provision_variables={})
 
-	def test_a_gateway_and_an_ingress_server_both_get_it(self):
+	def test_a_gateway_gets_it(self):
 		self.gateway(rc=0).queue_blocked_ips.assert_called_once_with()
-		self.ingress(rc=0).queue_blocked_ips.assert_called_once_with()
+
+	def test_an_ingress_server_takes_no_list(self):
+		self.ingress(rc=0).queue_blocked_ips.assert_not_called()
+		self.assertFalse(hasattr(IngressServer, "sync_blocked_ips"))
 
 	def test_a_failed_setup_queues_nothing(self):
 		self.gateway(rc=2).queue_blocked_ips.assert_not_called()
-		self.ingress(rc=2).queue_blocked_ips.assert_not_called()
 
 
 class FakeGeography(SimpleNamespace):
@@ -206,24 +208,22 @@ class TestTheGeographyButton(unittest.TestCase):
 			patch("frappe.msgprint"),
 		):
 			FakeGeography(name="in").sync_blocked_ips()
-		self.queries = [call.kwargs for call in get_list.call_args_list]
+		self.queries = [(call.args, call.kwargs) for call in get_list.call_args_list]
 		return docs
 
-	def test_every_active_gateway_and_ingress_server_here_gets_a_job(self):
+	def test_every_active_gateway_here_gets_a_job_and_no_ingress_server(self):
 		docs = self.pressed({"Gateway Server": ["gw-1", "gw-2"], "Ingress Server": ["in-1"]})
-		self.assertEqual(
-			{("Gateway Server", "gw-1"), ("Gateway Server", "gw-2"), ("Ingress Server", "in-1")}, set(docs)
-		)
+		self.assertEqual({("Gateway Server", "gw-1"), ("Gateway Server", "gw-2")}, set(docs))
 		for doc in docs.values():
 			doc.queue_blocked_ips.assert_called_once_with()
 
-	def test_only_this_geographys_active_boxes_are_asked_for(self):
+	def test_only_this_geographys_active_gateways_are_asked_for(self):
 		self.pressed({"Gateway Server": ["gw-1"]})
-		for query in self.queries:
-			self.assertEqual(
-				({"geography": "in", "status": "Active"}, "name"), (query["filters"], query["pluck"])
-			)
+		self.assertEqual(
+			[(("Gateway Server",), {"filters": {"geography": "in", "status": "Active"}, "pluck": "name"})],
+			self.queries,
+		)
 
-	def test_a_geography_with_no_active_box_is_refused(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "no Active gateway or ingress server"):
+	def test_a_geography_with_no_active_gateway_is_refused(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "no Active gateway to sync"):
 			self.pressed({})

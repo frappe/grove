@@ -272,17 +272,18 @@ On the box: `fail2ban-client status pathway-refused`, `fail2ban-client set pathw
 
 ## Blocked IPs
 
-`Blocked IP` documents are the addresses and ranges, IPv4 or IPv6, that every Gateway and Ingress Server
-drops in its kernel firewall, whatever the port. `gateway_server/blocked_ips.yml` (shared role
-`roles/blocked_ips`, run against both box types) lays the whole list as `/etc/grove/blocked_ips.nft` and
-loads it: one nftables table, `inet grove_blocked_ips`, with a set of ranges for each IP version and a
-counter on each drop rule. Loading replaces the table, so the file is the list: an entry deleted in Grove
-is gone from the box on the next sync. `grove-blocked-ips.service` loads the file again at boot.
+`Blocked IP` documents are the addresses and ranges, IPv4 or IPv6, that every Gateway Server drops in
+its kernel firewall, whatever the port. An Ingress Server takes no list: its Network's ingress security
+group lets in only its geography's gateways. `gateway_server/blocked_ips.yml` (role
+`roles/blocked_ips`) lays the whole list as `/etc/grove/blocked_ips.nft` and loads it: one nftables
+table, `inet grove_blocked_ips`, with a set of ranges for each IP version and a counter on each drop
+rule. Loading replaces the table, so the file is the list: an entry deleted in Grove is gone from the
+box on the next sync. `grove-blocked-ips.service` loads the file again at boot.
 
 Nothing syncs by itself. Saving or deleting a Blocked IP changes Grove alone and says so. The list reaches
-a serving box when someone presses **Sync Blocked IPs** on its Geography, which queues the play for every
-Active gateway and ingress server there, one job a box. Setup chains the same job, so a new box starts
-with the list as it stands.
+a serving gateway when someone presses **Sync Blocked IPs** on its Geography, which queues the play for
+every Active gateway there, one job a box. Setup chains the same job, so a new gateway starts with the
+list as it stands.
 
 The control plane is accepted ahead of the list, read off the play's own SSH session as `roles/fail2ban`
 reads it. A Blocked IP that overlaps a private, loopback or link-local network is refused at save, and so

@@ -25,7 +25,7 @@ PROTECTED_NETWORKS = tuple(
 WIDEST_PREFIX = {4: 8, 6: 16}
 SYNC_REMINDER = (
 	"This change is in Grove only. Open each Geography and press Sync Blocked IPs to push the list "
-	"to its gateway and ingress servers."
+	"to its gateways."
 )
 
 
@@ -42,8 +42,8 @@ class BlockedIP(Document):
 		note: DF.Data | None
 	# end: auto-generated types
 
-	"""An address or range every gateway and ingress server drops in its firewall. Saving one changes
-	Grove alone: a Geography's Sync Blocked IPs is what puts the list on its boxes."""
+	"""An address or range every gateway drops in its firewall. Saving one changes Grove alone: a
+	Geography's Sync Blocked IPs is what puts the list on its gateways."""
 
 	def validate(self):
 		try:

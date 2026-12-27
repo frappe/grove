@@ -10,7 +10,7 @@ frappe.ui.form.on("Geography", {
 				grove.confirm_call(
 					frm,
 					__(
-						"Push the Blocked IP list to every Active gateway and ingress server of {0}? Each one's firewall is replaced with the list as it stands now.",
+						"Push the Blocked IP list to every Active gateway of {0}? Each one's firewall is replaced with the list as it stands now.",
 						[frm.doc.name]
 					),
 					"sync_blocked_ips"
