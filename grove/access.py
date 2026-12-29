@@ -32,7 +32,7 @@ def team_limits(team, for_update=False):
 	"""What gates `team`'s keys: `key_cap_window` (what each cap counts: the month, or everything
 	since the mint) and `spend_limit`: its tier's (the default tier's when it has none; without
 	either, 0: no cap can be set), or the team's own `spend_limit_override` when that is higher."""
-	fields = ["suspended", "log_payloads", "key_cap_window", "tier", "spend_limit_override"]
+	fields = ["suspended", "log_payloads", "secrets", "key_cap_window", "tier", "spend_limit_override"]
 	row = (
 		frappe.db.get_value("Grove Team", team, fields, as_dict=True, for_update=for_update) or frappe._dict()
 	)

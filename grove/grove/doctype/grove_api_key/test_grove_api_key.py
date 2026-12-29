@@ -90,14 +90,15 @@ class IntegrationTestGroveAPIKey(IntegrationTestCase):
 				"team": name,
 				"limited": False,
 				"log_payloads": True,
+				"secrets": "",
 				"cap_message": "trial over",
 				"allowed_ips": "",
 				"limits": "",
 				"key_limits": "",
 			},
 		)
-		frappe.db.set_value("Grove Team", name, {"log_payloads": 0})
-		self.assertIs(team_pushed(name)["log_payloads"], False)
+		frappe.db.set_value("Grove Team", name, {"log_payloads": 0, "secrets": "Redact"})
+		self.assertEqual((team_pushed(name)["log_payloads"], team_pushed(name)["secrets"]), (False, "redact"))
 
 	def test_the_teams_key_cap_window_rides_on_the_key_as_the_budget_window(self):
 		name = team("key-probe-window", spend_limit=1)

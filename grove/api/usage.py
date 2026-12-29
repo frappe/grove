@@ -110,6 +110,7 @@ def spend_of(team):
 		"limit_scope": scopes[team],
 		"suspended": bool(doc.suspended),
 		"log_payloads": bool(doc.log_payloads),
+		"secrets": doc.secrets or "Off",
 		"allowed_ips": frappe.get_doc("Grove Team", team).allowed_ip_rows,
 		"key_cap_window": doc.key_cap_window or "Monthly",
 	}
