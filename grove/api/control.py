@@ -9,6 +9,7 @@ from frappe.rate_limiter import rate_limit
 from frappe.utils.password import set_encrypted_password
 
 CONTROL_ROLE = "Grove Control"
+WEBHOOK_SECRET = "webhook_secret"
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
@@ -21,28 +22,32 @@ def create_control_client(email: str):
 	if not (expected and token) or not hmac.compare_digest(str(token), str(expected)):
 		frappe.throw("Invalid Operation", frappe.AuthenticationError)
 
-	control_user = _create_control_user(email)
-
-	# Mint directly: generate_keys() would reject a Guest caller on permission. The caller is Guest
-	# behind the control secret, so no permitted save path exists for it; the secret is the gate.
-	api_secret = frappe.generate_hash(length=15)
-	control_user.api_key = control_user.api_key or frappe.generate_hash(length=15)
-	control_user.api_secret = api_secret
-	control_user.save(ignore_permissions=True)
-
-	return {"api_key": control_user.api_key, "api_secret": api_secret, "user": control_user.name}
+	return _mint_credential(_create_control_user(email))
 
 
 @frappe.whitelist()
 def create_control_client_key():
-	control_user = frappe.get_doc("User", frappe.session.user)
+	return _mint_credential(frappe.get_doc("User", frappe.session.user))
+
+
+def _mint_credential(control_user) -> dict:
+	"""New secrets, answered once. The webhook secret is an `__Auth` row with no User field:
+	Frappe keeps a User's `api_secret` as a hash, which cannot check a signature."""
 	api_secret = frappe.generate_hash(length=15)
+	webhook_secret = frappe.generate_hash(length=64)
 	control_user.api_key = control_user.api_key or frappe.generate_hash(length=15)
 	control_user.api_secret = api_secret
-	# A user mints its own secret; generate_keys() and a permitted save both need System Manager.
+	# generate_keys() and a permitted save both need System Manager; the caller is a Guest
+	# behind the control secret, or the control user minting its own.
 	control_user.save(ignore_permissions=True)
+	set_encrypted_password("User", control_user.name, webhook_secret, WEBHOOK_SECRET)
 
-	return {"api_key": control_user.api_key, "api_secret": api_secret, "user": control_user.name}
+	return {
+		"api_key": control_user.api_key,
+		"api_secret": api_secret,
+		"webhook_secret": webhook_secret,
+		"user": control_user.name,
+	}
 
 
 @frappe.whitelist(methods=["POST"])
