@@ -16,6 +16,7 @@ import frappe
 import yaml
 
 from grove.infrastructure.doctype.gateway_server.gateway_server import GatewayServer
+from grove.infrastructure.doctype.geography.geography import Geography
 from grove.infrastructure.doctype.ingress_server.ingress_server import IngressServer
 from grove.infrastructure.fleet import FleetHost, agent_release
 
@@ -41,9 +42,12 @@ TLS = {
 }
 
 
+GEOGRAPHY = {"endpoint": "eu.grove.test", "is_in_maintenance": 0}
+
+
 def geography_endpoint(doctype, name, field):
-	assert (doctype, name, field) == ("Geography", "eu", "endpoint")
-	return "eu.grove.test"
+	assert (doctype, name) == ("Geography", "eu")
+	return GEOGRAPHY[field]
 
 
 def extravars_for(doctype_class, module, doc, **kwargs):
@@ -75,6 +79,7 @@ class FakeDoc(SimpleNamespace):
 
 class FakeGateway(FakeDoc):
 	get_agent_extravars = GatewayServer.get_agent_extravars
+	is_maintenance_on = GatewayServer.is_maintenance_on
 	admin_variables = GatewayServer.admin_variables
 	config_variables = GatewayServer.config_variables
 	memory_variables = GatewayServer.memory_variables
@@ -82,6 +87,7 @@ class FakeGateway(FakeDoc):
 
 
 class FakeIngress(FakeDoc):
+	is_maintenance_on = IngressServer.is_maintenance_on
 	admin_variables = IngressServer.admin_variables
 	config_variables = IngressServer.config_variables
 	memory_variables = IngressServer.memory_variables
@@ -518,6 +524,30 @@ class TestMaintenanceIsHeldInConfigJson(unittest.TestCase):
 			with self.subTest(extravars.__name__):
 				self.assertIs(False, extravars()["gateway_maintenance"])
 				self.assertIs(True, extravars(is_in_maintenance=1)["gateway_maintenance"])
+
+	def test_a_gateway_is_held_by_its_geographys_switch_too(self):
+		def held(own, geography_on, geography="eu"):
+			doc = fake_gateway(is_in_maintenance=own, geography=geography)
+			database = SimpleNamespace(get_value=Mock(return_value=geography_on))
+			with patch.object(frappe, "db", database):
+				return doc.is_maintenance_on, database.get_value.called
+
+		self.assertEqual(held(0, 0), (False, True))
+		self.assertEqual(held(0, 1), (True, True))
+		self.assertEqual(held(1, 0), (True, False))
+		self.assertEqual(held(0, 1, geography=None), (False, False))
+		self.assertIs(True, fake_ingress(is_in_maintenance=1).is_maintenance_on)
+
+	def test_the_geography_switch_is_its_own_and_queues_a_config_write_a_gateway(self):
+		geography = SimpleNamespace(name="eu", db_set=Mock(), active_gateways=["gw1", "gw2"])
+		with patch.object(frappe, "enqueue_doc") as enqueue_doc, patch.object(frappe, "msgprint"):
+			Geography.set_maintenance(geography, 1)
+		geography.db_set.assert_called_once_with("is_in_maintenance", 1)
+		self.assertEqual(
+			[call.args for call in enqueue_doc.call_args_list],
+			[("Gateway Server", "gw1", "apply_config"), ("Gateway Server", "gw2", "apply_config")],
+		)
+		self.assertTrue(all(call.kwargs["enqueue_after_commit"] for call in enqueue_doc.call_args_list))
 
 	def test_an_ingress_setup_carries_it_too(self):
 		doc = fake_ingress(is_in_maintenance=1)

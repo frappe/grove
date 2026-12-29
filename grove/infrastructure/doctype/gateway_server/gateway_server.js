@@ -10,6 +10,19 @@ frappe.ui.form.on("Gateway Server", {
 		if (frm.doc.status === "Active" && frm.doc.admin_url) add_live_buttons(frm);
 		if (frm.doc.is_in_maintenance) {
 			frm.set_intro(__("In maintenance — new requests get 503."), "orange");
+		} else if (frm.doc.geography) {
+			frappe.db
+				.get_value("Geography", frm.doc.geography, "is_in_maintenance")
+				.then(({ message }) => {
+					if (message?.is_in_maintenance) {
+						frm.set_intro(
+							__("Geography {0} is in maintenance — new requests get 503.", [
+								frm.doc.geography,
+							]),
+							"orange"
+						);
+					}
+				});
 		}
 	},
 });

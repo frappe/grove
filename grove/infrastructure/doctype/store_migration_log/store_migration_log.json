@@ -6,11 +6,15 @@
  "engine": "InnoDB",
  "field_order": [
   "gateway_store",
+  "patch",
+  "status",
   "migration",
+  "error",
   "column_break_run",
   "release",
   "gateway_server",
-  "pathway_update"
+  "pathway_update",
+  "ended_at"
  ],
  "fields": [
   {
@@ -23,16 +27,45 @@
    "in_standard_filter": 1,
    "reqd": 1,
    "search_index": 1,
-   "description": "The store whose records the migration changed."
+   "description": "The store whose records the patch changes."
   },
   {
-   "description": "What the box said it did, in its own words.",
-   "fieldname": "migration",
+   "description": "The patch's name in the pathway binary. A patch with a Success here is not run on this store again.",
+   "fieldname": "patch",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Migration",
+   "in_standard_filter": 1,
+   "label": "Patch",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "description": "Running from before the box is asked, then Success or Failure. One left Running by a run that was cut short is marked Failure when the store's patches next run.",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Running\nSuccess\nFailure",
    "read_only": 1,
    "reqd": 1
+  },
+  {
+   "description": "What the box said the patch did, in its own words. Set once it is a Success.",
+   "fieldname": "migration",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "What It Did",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.error",
+   "description": "Why it failed: the box's own answer, or why the box could not be reached.",
+   "fieldname": "error",
+   "fieldtype": "Code",
+   "label": "Error",
+   "read_only": 1
   },
   {
    "fieldname": "column_break_run",
@@ -63,11 +96,18 @@
    "options": "Pathway Update",
    "read_only": 1,
    "description": "The update that asked for it."
+  },
+  {
+   "description": "When the box answered. Creation is when it was asked.",
+   "fieldname": "ended_at",
+   "fieldtype": "Datetime",
+   "label": "Ended At",
+   "read_only": 1
   }
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-25 00:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Store Migration Log",

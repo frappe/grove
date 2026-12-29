@@ -40,7 +40,11 @@ function add_run_buttons(frm, status, stopping) {
 			pending,
 		]);
 		if (frm.doc.run_migrations) {
-			message += " " + __("Each gateway refuses requests while it is updated.");
+			message +=
+				" " +
+				__(
+					"Each gateway's Geography is in maintenance, every gateway there refusing requests, until its last one is updated and its stores' patches have run."
+				);
 		}
 		frm.add_custom_button(__("Start"), () => grove.confirm_call(frm, message, "start"));
 	}

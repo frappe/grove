@@ -352,8 +352,10 @@ def gateways() -> dict:
 		],
 		order_by="name",
 	)
+	held = frappe.get_list("Geography", filters={"is_in_maintenance": 1}, pluck="name")
 	for box in boxes:
 		box["push"], box["pull"] = pushes.get(box.name), pulls.get(box.name)
+		box["is_in_maintenance"] = bool(box.is_in_maintenance or box.geography in held)
 	return {
 		"gateways": boxes,
 		"paused": {

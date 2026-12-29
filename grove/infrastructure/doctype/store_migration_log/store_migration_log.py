@@ -5,5 +5,7 @@ from frappe.model.document import Document
 
 
 class StoreMigrationLog(Document):
-	"""One one-off migration a pathway binary ran on a Gateway Store, written by a Pathway Update
-	with Run Migrations: `creation` is when. A record only: nothing reads it to decide what runs."""
+	"""One run of a one-off patch a pathway binary ships, on a Gateway Store: Running from before
+	the box is asked, then Success with what the box said it did or Failure with why. Written by a
+	Pathway Update with Run Migrations, which reads it too: a patch with a Success here is not run
+	on that store again. `creation` is when the box was asked."""
