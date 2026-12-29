@@ -11,6 +11,7 @@
   "ingresses",
   "gateways",
   "run_migrations",
+  "maintenance_to_end",
   "column_break_status",
   "status",
   "started_at",
@@ -59,10 +60,19 @@
   {
    "default": "0",
    "depends_on": "eval:doc.gateways",
-   "description": "For a release that changes what the gateway store already holds. Each Gateway Server goes into maintenance, waits until no request is running, takes the release, runs the one-off migrations that release ships and serves again. Each migration the box ran is kept as a Store Migration Log.",
+   "description": "For a release that changes what the gateway store already holds. Every Gateway Server on a store goes into maintenance and waits until no request is running; they take the release one at a time; once the last has it, the patches that release ships and the store's Store Migration Log does not hold as a Success run once for the store, and the gateways serve again. Needs a row for every gateway of the store not already on this release.",
    "fieldname": "run_migrations",
    "fieldtype": "Check",
    "label": "Run Migrations"
+  },
+  {
+   "depends_on": "eval:doc.maintenance_to_end",
+   "description": "Gateways this update put in maintenance and has yet to bring back: it does once their store's patches have run and they are on this release.",
+   "fieldname": "maintenance_to_end",
+   "fieldtype": "Small Text",
+   "label": "Maintenance To End",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fieldname": "column_break_status",
@@ -120,7 +130,7 @@
    "link_fieldname": "pathway_update"
   }
  ],
- "modified": "2026-12-25 00:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Pathway Update",

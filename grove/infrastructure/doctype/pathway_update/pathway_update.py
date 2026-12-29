@@ -10,6 +10,7 @@ from frappe.utils import now_datetime
 from semantic_version import Version
 
 from grove import failure
+from grove.infrastructure.doctype.gateway_store.gateway_store import gateways_on
 from grove.infrastructure.fleet import check_release_is_published, pathway_repo
 from grove.infrastructure.runner import Status, StepHandler
 from grove.pathway.run import Target
@@ -21,6 +22,8 @@ STOPPED = "Stopped"
 DRAIN_ATTEMPTS = 60
 MIGRATE_ATTEMPTS = 12
 POLL_SECONDS = 5
+# A patch walks every record of a store: far longer than an admin call's ten seconds.
+PATCH_TIMEOUT = 1800
 
 
 def release_order(release):
@@ -35,7 +38,8 @@ def release_order(release):
 class PathwayUpdate(StepHandler, Document):
 	"""Installs the pathway release typed on it on the chosen gateways and ingresses, one server at a
 	time. Started by hand; a failed deploy stops it, Continue passes over the failed row, and Stop
-	takes effect between servers."""
+	takes effect between servers. With Run Migrations a store's gateways all wait in maintenance
+	until its last one has the release and the patches its Store Migration Log lacks have run."""
 
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
@@ -53,6 +57,7 @@ class PathwayUpdate(StepHandler, Document):
 		error: DF.Code | None
 		gateways: DF.Check
 		ingresses: DF.Check
+		maintenance_to_end: DF.SmallText | None
 		release: DF.Data
 		repo: DF.Data | None
 		run_migrations: DF.Check
@@ -143,6 +148,7 @@ class PathwayUpdate(StepHandler, Document):
 		if inactive:
 			frappe.throw(f"Not Active: {', '.join(inactive)} — delete their rows first.")
 		self.check_not_backward(pending)
+		self.check_whole_stores(pending)
 		check_release_is_published(self.repo, self.release)
 
 	def check_not_backward(self, pending):
@@ -159,6 +165,23 @@ class PathwayUpdate(StepHandler, Document):
 			frappe.throw(
 				f"{self.release} is older than the release on {', '.join(newer)} — delete their rows."
 			)
+
+	def check_whole_stores(self, pending):
+		"""With Run Migrations a store's every gateway takes the release in this update: its patches
+		run once for the store, and a gateway left on an older binary would write the old shape
+		again after them."""
+		rows = [row.server for row in pending if row.server_type == "Gateway Server"]
+		if not (self.run_migrations and rows):
+			return
+		stores = frappe.get_all("Gateway Server", filters={"name": ("in", rows)}, pluck="gateway_store")
+		others = frappe.get_all(
+			"Gateway Server",
+			filters={"gateway_store": ("in", stores), "status": "Active", "name": ("not in", rows)},
+			fields=["name", "agent_version"],
+		)
+		behind = [gateway.name for gateway in others if gateway.agent_version != self.release]
+		if behind:
+			frappe.throw(f"Run Migrations takes every gateway of a store — add rows for {', '.join(behind)}.")
 
 	def check_repo_unchanged(self):
 		"""A deploy downloads from whatever repo Grove Settings names at that moment, so it must still be this update's."""
@@ -205,13 +228,14 @@ class PathwayUpdate(StepHandler, Document):
 			self.check_repo_unchanged()
 			server = frappe.get_doc(step.server_type, step.server)
 			migrates = bool(self.run_migrations) and step.server_type == "Gateway Server"
-			lifts = migrates and self.drain(server)
+			if migrates:
+				self.drain(server.gateway_store)
 			play_name, rc = server._deploy_agent(
 				release=self.release, reference_doctype=self.doctype, reference_docname=self.name
 			)
 			step.job_type, step.job = "Ansible Play", play_name
 			if migrates and rc == 0:
-				self.migrate(server, step, lifts)
+				self.migrate(server, step)
 		finally:
 			step.ended_at = now_datetime()
 		step.status = Status.Success if rc == 0 else Status.Failure
@@ -219,57 +243,126 @@ class PathwayUpdate(StepHandler, Document):
 		if rc != 0:
 			frappe.throw(f"deploy_agent.yml failed on {step.server} (Ansible Play {play_name}).")
 
-	def drain(self, gateway):
-		"""Maintenance on, then wait until the box says no request is running, so nothing of the old
-		binary is still writing its store. → whether this update turned it on, and so lifts it."""
-		lifts = not gateway.is_in_maintenance
-		if lifts:
+	@property
+	def gateways_to_serve_again(self):
+		"""The gateways this update put in maintenance and has yet to bring back."""
+		return (self.maintenance_to_end or "").split()
+
+	def keep_maintenance_to_end(self, gateways):
+		# Not modified: the runner saves this doc again, and a newer timestamp would fail that save.
+		self.db_set("maintenance_to_end", "\n".join(gateways), update_modified=False)
+		frappe.db.commit()  # nosemgrep
+
+	def drain(self, store):
+		"""Maintenance on every gateway of the store, then wait until each says no request is
+		running: a patch runs once for the store, so nothing on it may still write the old shape."""
+		gateways = [frappe.get_doc("Gateway Server", name) for name in gateways_on(store)]
+		for gateway in gateways:
+			if gateway.is_in_maintenance:
+				continue
 			gateway.db_set("is_in_maintenance", 1)
+			self.keep_maintenance_to_end([*self.gateways_to_serve_again, gateway.name])
 			gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
 		for _ in range(DRAIN_ATTEMPTS):
-			try:
-				answer = gateway.get_in_flight()
-			except requests.RequestException:
-				answer = {}  # a dropped connect: asked again
-			if answer.get("maintenance") and answer.get("in_flight") == 0:
-				return lifts
+			busy = [gateway.name for gateway in gateways if not self.is_idle(gateway)]
+			if not busy:
+				return
 			time.sleep(POLL_SECONDS)
 		frappe.throw(
-			f"{gateway.name} still has requests running after {DRAIN_ATTEMPTS} polls in maintenance."
+			f"{', '.join(busy)} still has requests running after {DRAIN_ATTEMPTS} polls in maintenance."
 		)
 
-	def migrate(self, gateway, step, lifts):
-		"""Have the box run its release's one-off migrations, log what it says it did, then serve
-		again. Asked until the new binary answers: just after the reload the old one, which may not
-		know them, can still hold the port."""
-		target, refusal = Target.of(gateway), None
+	@staticmethod
+	def is_idle(gateway):
+		try:
+			answer = gateway.get_in_flight()
+		except requests.RequestException:
+			return False  # a dropped connect: asked again
+		return bool(answer.get("maintenance")) and answer.get("in_flight") == 0
+
+	def migrate(self, gateway, step):
+		"""Once the store's last gateway has the release: run its patches through that gateway,
+		then serve again. Until then the store's gateways wait in maintenance."""
+		store = gateway.gateway_store
+		waiting = {row.server for row in self.servers if row.status == Status.Pending}
+		if waiting.intersection(gateways_on(store)):
+			step.output = "In maintenance until the store's last gateway has the release."
+			return
+		self.run_patches(gateway)
+		if gateway.name not in self.end_maintenance(store):
+			step.output = "Still in maintenance: it was before this update."
+
+	def run_patches(self, gateway):
+		"""Every patch the gateway's binary ships that the store's log does not hold as a Success.
+		The log decides: a patch runs once for a store, whichever gateway ran it."""
+		target, store = Target.of(gateway), gateway.gateway_store
+		# One update runs, a row at a time: a log still Running is a run that was cut short.
+		frappe.db.set_value(
+			"Store Migration Log",
+			{"gateway_store": store, "status": Status.Running},
+			{"status": Status.Failure, "error": "Cut short: still Running when the next run began."},
+		)
+		for patch in self.get_patches(target, gateway):
+			ran = {"gateway_store": store, "patch": patch, "status": Status.Success}
+			if not frappe.db.exists("Store Migration Log", ran):
+				self.run_patch(target, gateway, patch)
+
+	def get_patches(self, target, gateway):
+		"""What this release's binary ships, in the order to run them. Asked until that binary
+		answers: just after the reload the one it replaced can still hold the port, and its list
+		is not this release's."""
+		answer = None
 		for _ in range(MIGRATE_ATTEMPTS):
 			try:
-				done = target.post("migrate", {})["migrations"]
-				break
+				answer = target.get("patches")
 			except requests.RequestException as error:
-				refusal = error
-				time.sleep(POLL_SECONDS)
-		else:
-			frappe.throw(f"{gateway.name} did not run its migrations: {refusal}")
-		self.record_migrations(gateway, done)
-		if not lifts:
-			step.output = "Still in maintenance: it was before this update."
-			return
-		gateway.db_set("is_in_maintenance", 0)
-		gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
+				answer = error
+			else:
+				if answer.get("version") == self.release:
+					return answer["patches"]
+			time.sleep(POLL_SECONDS)
+		frappe.throw(f"{gateway.name} did not list the patches of {self.release}: {answer}")
 
-	def record_migrations(self, gateway, done):
-		"""They change the store, not the gateway that ran them: a Store Migration Log for each."""
-		for migration in done:
-			frappe.new_doc(
-				"Store Migration Log",
-				gateway_store=gateway.gateway_store,
-				migration=migration,
-				release=self.release,
-				gateway_server=gateway.name,
-				pathway_update=self.name,
-			).insert()
+	def run_patch(self, target, gateway, patch):
+		"""One run, in the store's log from before the box is asked: Running, then Success with
+		what the box said it did, or Failure with why. A failure stops the update with the store's
+		gateways still in maintenance."""
+		log = frappe.new_doc(
+			"Store Migration Log",
+			gateway_store=gateway.gateway_store,
+			patch=patch,
+			status=Status.Running,
+			release=self.release,
+			gateway_server=gateway.name,
+			pathway_update=self.name,
+		)
+		log.insert()
+		frappe.db.commit()  # nosemgrep
+		try:
+			did = target.post("migrate", {"patch": patch}, timeout=PATCH_TIMEOUT)["did"]
+		except requests.RequestException as error:
+			refusal = getattr(error.response, "text", None) or str(error)
+			log.db_set({"status": Status.Failure, "error": refusal, "ended_at": now_datetime()})
+			frappe.db.commit()  # nosemgrep
+			frappe.throw(f"Patch {patch} failed on {gateway.gateway_store}: {refusal}")
+		log.db_set({"status": Status.Success, "migration": did, "ended_at": now_datetime()})
+		frappe.db.commit()  # nosemgrep
+
+	def end_maintenance(self, store):
+		"""Serve again on the store's gateways this update put in maintenance, those on this
+		release only: one still on an older binary would write the old shape after the patches
+		ran. → the gateways it brought back."""
+		waiting = self.gateways_to_serve_again
+		if not waiting:
+			return []
+		served = gateways_on(store, name=("in", waiting), agent_version=self.release)
+		for name in served:
+			gateway = frappe.get_doc("Gateway Server", name)
+			gateway.db_set("is_in_maintenance", 0)
+			gateway.apply_config(reference_doctype=self.doctype, reference_docname=self.name)
+			waiting.remove(name)
+			self.keep_maintenance_to_end(waiting)
+		return served
 
 	def finish(self, success_status=Status.Success):
 		"""A row that failed earlier and was passed over still fails the update."""
@@ -300,5 +393,5 @@ class PathwayUpdate(StepHandler, Document):
 		if not failure.was_reported():
 			failure.report(self.doctype, self.name, "Pathway update failed", failed.output)
 		# Committed first: set_maintenance can raise, and the rollback must not take the failure record.
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep
 		frappe.get_doc(failed.server_type, failed.server).set_maintenance(1)
