@@ -38,6 +38,7 @@ def update_team(
 	tier: str | None = None,
 	observed_at: str | None = None,
 	log_payloads: bool | None = None,
+	secrets: str | None = None,
 ):
 	from grove.grove.doctype.tier.tier import ensure
 
@@ -53,6 +54,7 @@ def update_team(
 		("tier", tier),
 		("last_reported_at", observed_at),
 		("log_payloads", log_payloads),
+		("secrets", secrets),
 	)
 	for field, value in fields:
 		if value is not None:

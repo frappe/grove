@@ -7,6 +7,7 @@
  "engine": "InnoDB",
  "field_order": [
   "log_payloads",
+  "secrets",
   "tier",
   "spend_limit_override",
   "key_cap_window",
@@ -37,6 +38,14 @@
    "fieldname": "log_payloads",
    "fieldtype": "Check",
    "label": "Log Prompts & Outputs"
+  },
+  {
+   "default": "Off",
+   "description": "What the gateway does with an API key, token or private key in a prompt of this team's keys. Redact replaces each with [SECRET:<format>] before the request goes to any engine or vendor; the model then reads the placeholder, not the key.",
+   "fieldname": "secrets",
+   "fieldtype": "Select",
+   "label": "Secrets in Prompts",
+   "options": "Off\nRedact"
   },
   {
    "description": "The Tier the team runs under: its monthly spend limit and its rate limits. Picked when the team is made in Desk; after that the control client names it (Central from the team's trust tier). Blank is the default tier in Grove Settings.",
@@ -218,7 +227,7 @@
    "link_fieldname": "team"
   }
  ],
- "modified": "2026-12-19 17:45:00.000000",
+ "modified": "2026-12-30 10:45:00.000000",
  "modified_by": "Administrator",
  "module": "Grove",
  "name": "Grove Team",

@@ -104,7 +104,7 @@ def effective_teams(names=None, geography=""):
 	teams = frappe.get_all(
 		"Grove Team",
 		filters=None if names is None else {"name": ("in", sorted(names))},
-		fields=["name", "suspended", "log_payloads", "cap_message", "tier"],
+		fields=["name", "suspended", "log_payloads", "secrets", "cap_message", "tier"],
 	)
 	tiers = {team.name: team.tier for team in teams}
 	limits, scopes = limits_in_force(tiers), limit_scopes(tiers)
@@ -118,6 +118,7 @@ def effective_teams(names=None, geography=""):
 				"team": team.name,
 				"limited": bool(team.suspended),
 				"log_payloads": bool(team.log_payloads),
+				"secrets": "redact" if team.secrets == "Redact" else "",
 				# Blank when none: the box merges fields, so leaving one out would keep what was removed in force.
 				"cap_message": team.cap_message or "",
 				"allowed_ips": ",".join(addresses.get(team.name, [])),

@@ -46,6 +46,7 @@ class GroveTeam(Document):
 		limits: DF.Table[ModelLimit]
 		log_payloads: DF.Check
 		model_groups: DF.TableMultiSelect[ModelGroupRow]
+		secrets: DF.Literal["Off", "Redact"]
 		spend_limit_override: DF.Currency
 		suspended: DF.Check
 		suspended_at_grove: DF.Check

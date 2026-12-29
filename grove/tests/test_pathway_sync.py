@@ -489,9 +489,10 @@ class TestEffectiveTeams(unittest.TestCase):
 		return frappe._dict({**row, **fields})
 
 	def test_a_team_carries_its_verdicts_and_its_tiers_rows_sorted_by_name(self):
-		"""pathway, internal/transport/http/admin.go `adminTeam`: team, limited, log_payloads,
-		cap_message, allowed_ips, limits, key_limits. It refuses a field it does not know."""
-		trial = self.team("T-1", suspended=1, log_payloads=1, cap_message="trial over")
+		"""pathway, internal/transport/http/admin.go `adminTeam`: team, limited, log_payloads, secrets,
+		cap_message, allowed_ips, limits, key_limits. It refuses a field it does not know, and a
+		`secrets` other than `redact` or blank."""
+		trial = self.team("T-1", suspended=1, log_payloads=1, secrets="Redact", cap_message="trial over")
 		teams = self.teams(
 			[self.team("T-2", tier="Growth"), trial],
 			limits=[self.tier_row(), self.tier_row(model_key="openai/gpt-6-luna", value=6)],
@@ -504,6 +505,7 @@ class TestEffectiveTeams(unittest.TestCase):
 					"team": "T-1",
 					"limited": True,
 					"log_payloads": True,
+					"secrets": "redact",
 					"cap_message": "trial over",
 					"allowed_ips": "198.51.100.7/32,203.0.113.0/24",
 					"limits": "requests:1m:20,total_tokens:1m:100000",
@@ -513,6 +515,7 @@ class TestEffectiveTeams(unittest.TestCase):
 					"team": "T-2",
 					"limited": False,
 					"log_payloads": False,
+					"secrets": "",
 					"cap_message": "",
 					"allowed_ips": "",
 					"limits": "requests:1m:60,requests:1m:6:openai/gpt-6-luna",

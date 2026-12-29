@@ -251,6 +251,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 				"team": team,
 				"suspended": 0,
 				"log_payloads": 1,
+				"secrets": "Off",
 				"key_cap_window": "Monthly",
 				"tier": "probe-cap-tier",
 				"spend_limit": 10,
@@ -271,6 +272,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 				"limit_scope": "Model",
 				"suspended": False,
 				"log_payloads": True,
+				"secrets": "Off",
 				"allowed_ips": [],
 				"key_cap_window": "Monthly",
 			},
@@ -573,6 +575,8 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		self.assertTrue(usage.figures(team)["spend"]["suspended"])
 		self.assertFalse(teams.update_team(team, log_payloads=False)["log_payloads"])
 		self.assertFalse(usage.figures(team)["spend"]["log_payloads"])
+		self.assertEqual(teams.update_team(team, secrets="Redact")["secrets"], "Redact")
+		self.assertEqual(usage.figures(team)["spend"]["secrets"], "Redact")
 		teams.set_allowed_ips(team, [{"ip_range": "203.0.113.7"}])
 		self.assertEqual(
 			usage.figures(team)["spend"]["allowed_ips"], [{"ip_range": "203.0.113.7/32", "note": ""}]
