@@ -13,7 +13,7 @@ from frappe.utils import get_datetime
 from frappe.utils.password import get_decrypted_password
 
 from grove.access import team_limits
-from grove.api.control import CONTROL_ROLE
+from grove.api.control import CONTROL_ROLE, WEBHOOK_SECRET
 
 CONTROL_KEY_HEADER = "X-Grove-Control-Key"
 
@@ -92,7 +92,7 @@ def team_webhook(
 
 
 def _webhook_user() -> str:
-	"""The control user whose `api_secret` signed this request, or refused. `X-Grove-Control-Key`
+	"""The control user whose webhook secret signed this request, or refused. `X-Grove-Control-Key`
 	names it by its `api_key`; Frappe's Webhook header carries the HMAC-SHA256 of the raw body.
 	Three bad signatures in a row from one address lock it out for five minutes (429), before any lookup."""
 	attempts = LoginAttemptTracker(f"webhook:{frappe.local.request_ip}", max_consecutive_login_attempts=2)
@@ -112,12 +112,14 @@ def _get_signing_user() -> str | None:
 	if not key:
 		return None
 	user = frappe.db.get_value("User", {"api_key": key, "enabled": 1}, "name")
-	if not user:
+	if not user or CONTROL_ROLE not in frappe.get_roles(user):
 		return None
-	secret = get_decrypted_password("User", user, "api_secret", raise_exception=False)
-	if not secret or CONTROL_ROLE not in frappe.get_roles(user) or not is_signed_with(secret):
-		return None
-	return user
+	# `api_secret` signs for a client minted before the webhook secret, until Frappe hashes it.
+	secrets = (
+		get_decrypted_password("User", user, field, raise_exception=False)
+		for field in (WEBHOOK_SECRET, "api_secret")
+	)
+	return user if any(secret and is_signed_with(secret) for secret in secrets) else None
 
 
 def is_signed_with(secret: str) -> bool:

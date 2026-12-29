@@ -633,7 +633,7 @@ class TestTheControlRoleReachesOnlyWhatItServes(IntegrationTestCase):
 		def deliver(headers=None, **body):
 			raw = frappe.as_json(body).encode()
 			signature = base64.b64encode(
-				hmac.new(credential["api_secret"].encode(), raw, hashlib.sha256).digest()
+				hmac.new(credential["webhook_secret"].encode(), raw, hashlib.sha256).digest()
 			)
 			frappe.local.request = frappe._dict(
 				headers={
