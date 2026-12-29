@@ -298,7 +298,12 @@ class FleetHost(NamedHost):
 
 class PathwayHost(FleetHost):
 	"""A fleet box that runs pathway — a Gateway or an Ingress Server. Its maintenance is a
-	config.json key, owned by its `is_in_maintenance`."""
+	config.json key, owned by its `is_in_maintenance`; a gateway's Geography can hold it there too."""
+
+	@property
+	def is_maintenance_on(self):
+		"""What config.json is written with: the box's own switch."""
+		return bool(self.is_in_maintenance)
 
 	@property
 	def vector_variables(self):
@@ -323,7 +328,7 @@ class PathwayHost(FleetHost):
 		cache isolation flags both, so a deploy never flips either."""
 		return {
 			**frappe.get_single("Grove Settings").gateway_variables,
-			"gateway_maintenance": bool(self.is_in_maintenance),
+			"gateway_maintenance": self.is_maintenance_on,
 			# A Gateway Server field; an ingress runs no transform and has none.
 			"isolate_caches": bool(self.get("isolate_caches")),
 		}
@@ -416,7 +421,7 @@ class PathwayHost(FleetHost):
 		)
 		if rc != 0:
 			frappe.throw(f"config.yml failed on {self.name} (Ansible Play {play_name}).")
-		want, answered = bool(self.is_in_maintenance), None
+		want, answered = self.is_maintenance_on, None
 		for _ in range(10):
 			try:
 				answered = self.get_in_flight()["maintenance"]

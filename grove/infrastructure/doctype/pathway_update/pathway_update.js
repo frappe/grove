@@ -43,7 +43,7 @@ function add_run_buttons(frm, status, stopping) {
 			message +=
 				" " +
 				__(
-					"Every gateway on a store refuses requests until its last one is updated and the store's patches have run."
+					"Each gateway's Geography is in maintenance, every gateway there refusing requests, until its last one is updated and its stores' patches have run."
 				);
 		}
 		frm.add_custom_button(__("Start"), () => grove.confirm_call(frm, message, "start"));

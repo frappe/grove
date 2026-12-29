@@ -10,6 +10,7 @@
   "column_break_htfv",
   "endpoint",
   "is_default",
+  "is_in_maintenance",
   "fleet_certificate_tab",
   "section_fleet_tls",
   "fleet_tls_expires_on",
@@ -105,6 +106,16 @@
    "label": "Is Default"
   },
   {
+   "default": "0",
+   "description": "Every Active Gateway Server here refuses new requests while running ones finish. Set by Start/End Maintenance, and by a Pathway Update with Run Migrations for as long as it needs the stores quiet. A gateway's own Is In Maintenance is separate: either one keeps that gateway refusing.",
+   "fieldname": "is_in_maintenance",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is In Maintenance",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "store_backup_tab",
    "fieldtype": "Tab Break",
    "label": "Store Backups"
@@ -153,7 +164,7 @@
    "link_fieldname": "geography"
   }
  ],
- "modified": "2026-10-14 15:00:00.000000",
+ "modified": "2026-12-29 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Infrastructure",
  "name": "Geography",

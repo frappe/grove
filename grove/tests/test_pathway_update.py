@@ -212,22 +212,22 @@ class TestStartAndContinue(unittest.TestCase):
 		doc.enqueue_steps.assert_called_once()
 
 	def start_migrating(self, others):
-		"""Start with Run Migrations, gw1 its one row, `others` the store's other Active gateways."""
+		"""Start with Run Migrations, gw1 its one row, `others` the geography's other Active gateways."""
 
 		def get_all(doctype, filters, pluck=None, fields=None):
-			return ["store1"] if pluck else others
+			return ["eu"] if pluck else others
 
 		doc = self.ready(run_migrations=1)
 		with patch.object(frappe, "get_all", side_effect=get_all):
 			self.run_it(PathwayUpdate.start, doc)
 		return doc
 
-	def test_run_migrations_refuses_a_store_with_a_gateway_left_on_another_release(self):
+	def test_run_migrations_refuses_a_geography_with_a_gateway_left_on_another_release(self):
 		behind = [SimpleNamespace(name="gw2", agent_version="v0.0.3")]
 		with refused(), self.assertRaises(frappe.ValidationError):
 			self.start_migrating(behind)
 
-	def test_run_migrations_starts_when_the_stores_other_gateways_have_the_release(self):
+	def test_run_migrations_starts_when_the_geographys_other_gateways_have_the_release(self):
 		doc = self.start_migrating([SimpleNamespace(name="gw2", agent_version="v0.0.4")])
 		doc.enqueue_steps.assert_called_once()
 
@@ -328,18 +328,31 @@ class TestDeployingAServer(unittest.TestCase):
 		self.assertIsNotNone(step.ended_at)
 
 
-class FakeGateway(SimpleNamespace):
-	"""A gateway on store1 that records what was done to it in the calls list it shares."""
+class FakeGeography(SimpleNamespace):
+	"""eu: its switch, and the gateways whose boxes read it."""
 
 	def db_set(self, field, value):
 		setattr(self, field, value)
-		self.calls.append(f"{self.name} maintenance {value}")
+		self.calls.append(f"eu maintenance {value}")
+
+	@property
+	def active_gateways(self):
+		return sorted(self.gateways)
+
+
+class FakeGateway(SimpleNamespace):
+	"""A gateway of eu that records what was done to it in the calls list it shares. Its box
+	refuses requests once config.json was written with its own switch or its geography's on."""
+
+	def db_set(self, field, value):
+		setattr(self, field, value)
 
 	def apply_config(self, **reference):
+		self.refusing = bool(self.is_in_maintenance or self.geography_doc.is_in_maintenance)
 		self.calls.append(f"{self.name} config")
 
 	def get_in_flight(self):
-		return {"maintenance": True, "in_flight": self.in_flight}
+		return {"maintenance": self.refusing, "in_flight": self.in_flight}
 
 	def _deploy_agent(self, release, **reference):
 		self.agent_version = release
@@ -357,31 +370,34 @@ class FakeLog(SimpleNamespace):
 
 
 class TestRunningMigrations(unittest.TestCase):
-	"""Run Migrations: the whole store idle in maintenance, each gateway takes the release, the last
-	runs the patches the store's log lacks, and the store serves again."""
+	"""Run Migrations: the geography idle in maintenance, each gateway takes the release, the last
+	runs the patches each store's log lacks, and the geography serves again."""
 
 	def setUp(self):
 		self.calls, self.logs, self.ran = [], [], set()
-		self.gateways = {name: self.gateway(name) for name in ("gw1", "gw2")}
+		self.geography = FakeGeography(name="eu", is_in_maintenance=0, calls=self.calls, gateways={})
+		for name in ("gw1", "gw2"):
+			self.gateway(name)
 		self.answers = [{"version": "v0.0.4", "patches": ["one", "two"]}]
 		self.refusal = None
 
 	def gateway(self, name, **fields):
 		values = {
+			"geography": "eu",
 			"gateway_store": "store1",
 			"is_in_maintenance": 0,
+			"refusing": False,
 			"in_flight": 0,
 			"agent_version": "v0.0.3",
 		}
-		return FakeGateway(name=name, calls=self.calls, **{**values, **fields})
+		gateway = FakeGateway(
+			name=name, calls=self.calls, geography_doc=self.geography, **{**values, **fields}
+		)
+		self.geography.gateways[name] = gateway
+		return gateway
 
-	def gateways_on(self, store, name=None, agent_version=None):
-		return [
-			gateway.name
-			for gateway in self.gateways.values()
-			if (name is None or gateway.name in name[1])
-			and (agent_version is None or gateway.agent_version == agent_version)
-		]
+	def get_doc(self, doctype, name):
+		return self.geography if doctype == "Geography" else self.geography.gateways[name]
 
 	def get(self, path):
 		self.calls.append(path)
@@ -405,13 +421,12 @@ class TestRunningMigrations(unittest.TestCase):
 		database = self.database = SimpleNamespace(
 			commit=Mock(),
 			set_value=Mock(),
-			exists=lambda doctype, filters: filters["patch"] in self.ran,
+			exists=lambda doctype, filters: (filters["gateway_store"], filters["patch"]) in self.ran,
 		)
 		with (
-			patch.object(frappe, "get_doc", side_effect=lambda doctype, name: self.gateways[name]),
+			patch.object(frappe, "get_doc", side_effect=self.get_doc),
 			patch.object(frappe, "db", database),
 			patch.object(frappe, "new_doc", self.new_log),
-			patch.object(module, "gateways_on", self.gateways_on),
 			patch.object(module, "Target", Mock(of=Mock(return_value=Mock(get=self.get, post=self.post)))),
 			patch.object(module.time, "sleep"),
 			refused(),
@@ -424,25 +439,28 @@ class TestRunningMigrations(unittest.TestCase):
 		return step
 
 	def last_gateway(self, **fields):
-		"""gw2's row, gw1 already updated: both in maintenance by this update."""
-		self.gateways["gw1"].agent_version = "v0.0.4"
-		for gateway in self.gateways.values():
-			gateway.is_in_maintenance = 1
+		"""gw2's row, gw1 already updated: the geography in maintenance by this update."""
+		self.geography.is_in_maintenance = 1
+		for gateway in self.geography.gateways.values():
+			gateway.refusing = True
+		self.geography.gateways["gw1"].agent_version = "v0.0.4"
 		servers = [row("Gateway Server", "gw1", Status.Success)]
-		return update(run_migrations=1, servers=servers, maintenance_to_end="gw1\ngw2", **fields)
+		return update(run_migrations=1, servers=servers, maintenance_to_end="eu", **fields)
 
-	def test_the_whole_store_goes_idle_before_its_first_gateway_takes_the_release(self):
+	def test_the_whole_geography_goes_idle_before_its_first_gateway_takes_the_release(self):
 		doc = update(run_migrations=1, servers=[row("Gateway Server", "gw2")])
 		step = self.deploy(doc)
-		self.assertEqual(
-			self.calls,
-			["gw1 maintenance 1", "gw1 config", "gw2 maintenance 1", "gw2 config", "gw1 deploy"],
-		)
-		self.assertEqual(doc.maintenance_to_end, "gw1\ngw2")
+		self.assertEqual(self.calls, ["eu maintenance 1", "gw1 config", "gw2 config", "gw1 deploy"])
+		self.assertEqual(doc.maintenance_to_end, "eu")
 		self.assertEqual((step.status, self.logs), (Status.Success, []))
-		self.assertIn("until the store's last gateway", step.output)
+		self.assertIn("until the geography's last gateway", step.output)
 
-	def test_the_last_gateway_runs_the_patches_and_the_store_serves_again(self):
+	def test_a_gateways_own_switch_is_never_touched(self):
+		self.deploy(update(run_migrations=1, servers=[row("Gateway Server", "gw2")]))
+		self.deploy(self.last_gateway(), "gw2")
+		self.assertEqual([gateway.is_in_maintenance for gateway in self.geography.gateways.values()], [0, 0])
+
+	def test_the_last_gateway_runs_the_patches_and_the_geography_serves_again(self):
 		doc = self.last_gateway()
 		step = self.deploy(doc, "gw2")
 		self.assertEqual(
@@ -452,13 +470,13 @@ class TestRunningMigrations(unittest.TestCase):
 				"patches",
 				"migrate one",
 				"migrate two",
-				"gw1 maintenance 0",
+				"eu maintenance 0",
 				"gw1 config",
-				"gw2 maintenance 0",
 				"gw2 config",
 			],
 		)
 		self.assertEqual((doc.maintenance_to_end, step.status, step.output), ("", Status.Success, None))
+		self.assertEqual([gateway.refusing for gateway in self.geography.gateways.values()], [False, False])
 
 	def test_each_run_is_logged_against_the_store_with_what_the_box_said(self):
 		self.deploy(self.last_gateway(), "gw2")
@@ -466,7 +484,7 @@ class TestRunningMigrations(unittest.TestCase):
 			"doctype": "Store Migration Log",
 			"gateway_store": "store1",
 			"release": "v0.0.4",
-			"gateway_server": "gw2",
+			"gateway_server": "gw1",
 			"pathway_update": "u1",
 			"status": Status.Success,
 		}
@@ -478,8 +496,21 @@ class TestRunningMigrations(unittest.TestCase):
 			],
 		)
 
+	def test_each_store_of_the_geography_is_patched_once(self):
+		self.gateway("gw3", gateway_store="store2", agent_version="v0.0.4", refusing=True)
+		self.deploy(self.last_gateway(), "gw2")
+		self.assertEqual(
+			[(log.gateway_store, log.gateway_server, log.patch) for log in self.logs],
+			[
+				("store1", "gw1", "one"),
+				("store1", "gw1", "two"),
+				("store2", "gw3", "one"),
+				("store2", "gw3", "two"),
+			],
+		)
+
 	def test_a_patch_the_stores_log_holds_as_a_success_is_not_run_again(self):
-		self.ran = {"one"}
+		self.ran = {("store1", "one")}
 		self.deploy(self.last_gateway(), "gw2")
 		self.assertEqual([log.patch for log in self.logs], ["two"])
 		self.assertNotIn("migrate one", self.calls)
@@ -504,7 +535,7 @@ class TestRunningMigrations(unittest.TestCase):
 		self.answers = [{"version": "v0.0.3", "patches": ["old"]}]
 		doc = self.last_gateway()
 		self.deploy(doc, "gw2", raises=frappe.ValidationError)
-		self.assertEqual((self.logs, doc.maintenance_to_end), ([], "gw1\ngw2"))
+		self.assertEqual((self.logs, doc.maintenance_to_end, self.geography.is_in_maintenance), ([], "eu", 1))
 
 	def test_a_patch_that_fails_is_logged_with_the_boxes_answer_and_keeps_the_maintenance(self):
 		self.refusal = requests.HTTPError(
@@ -516,32 +547,46 @@ class TestRunningMigrations(unittest.TestCase):
 			[(log.patch, log.status, log.error) for log in self.logs],
 			[("one", Status.Failure, "patch one failed: store gone")],
 		)
-		self.assertEqual(doc.maintenance_to_end, "gw1\ngw2")
-		self.assertNotIn("gw2 maintenance 0", self.calls)
+		self.assertEqual((doc.maintenance_to_end, self.geography.is_in_maintenance), ("eu", 1))
 
-	def test_a_gateway_in_maintenance_before_the_update_is_left_in_it(self):
+	def test_a_geography_in_maintenance_before_the_update_is_left_in_it(self):
 		doc = self.last_gateway()
-		doc.maintenance_to_end = "gw1"
+		doc.maintenance_to_end = None
 		step = self.deploy(doc, "gw2")
-		self.assertEqual(self.gateways["gw2"].is_in_maintenance, 1)
-		self.assertIn("gw1 maintenance 0", self.calls)
-		self.assertIn("Still in maintenance", step.output)
+		self.assertEqual(self.geography.is_in_maintenance, 1)
+		self.assertEqual([log.patch for log in self.logs], ["one", "two"])
+		self.assertIn("eu stays in maintenance", step.output)
 
-	def test_a_gateway_still_on_an_older_release_is_not_brought_back(self):
+	def test_a_gateway_whose_own_switch_is_on_keeps_refusing_after_the_geography_serves(self):
+		self.geography.gateways["gw1"].is_in_maintenance = 1
+		self.deploy(self.last_gateway(), "gw2")
+		self.assertEqual([gateway.refusing for gateway in self.geography.gateways.values()], [True, False])
+
+	def test_a_gateway_left_on_another_release_is_held_by_its_own_switch(self):
 		doc = self.last_gateway()
-		self.gateways["gw1"].agent_version = "v0.0.3"
+		self.gateway("gw3", refusing=True)
 		self.deploy(doc, "gw2")
-		self.assertEqual((self.gateways["gw1"].is_in_maintenance, doc.maintenance_to_end), (1, "gw1"))
+		behind = self.geography.gateways["gw3"]
+		self.assertEqual(
+			(behind.is_in_maintenance, behind.refusing, self.geography.is_in_maintenance), (1, True, 0)
+		)
+		self.assertEqual({log.gateway_server for log in self.logs}, {"gw1"})
 
-	def test_a_store_that_never_goes_idle_is_not_deployed(self):
-		self.gateways["gw2"].in_flight = 3
+	def test_a_gateway_the_switch_never_reached_is_written_again(self):
+		doc = self.last_gateway()
+		self.geography.gateways["gw1"].refusing = False
+		self.deploy(doc, "gw2")
+		self.assertEqual(self.calls[:2], ["gw1 config", "gw2 deploy"])
+
+	def test_a_geography_that_never_goes_idle_is_not_deployed(self):
+		self.geography.gateways["gw2"].in_flight = 3
 		doc = update(run_migrations=1, servers=[])
 		self.deploy(doc, raises=frappe.ValidationError)
 		self.assertNotIn("gw1 deploy", self.calls)
-		self.assertEqual(doc.maintenance_to_end, "gw1\ngw2")
+		self.assertEqual(doc.maintenance_to_end, "eu")
 
 	def test_an_ingress_is_deployed_as_ever(self):
-		self.gateways["ing1"] = self.gateway("ing1")
+		self.gateway("ing1")
 		self.deploy(update(run_migrations=1), "ing1", server_type="Ingress Server")
 		self.assertEqual((self.calls, self.logs), (["ing1 deploy"], []))
 

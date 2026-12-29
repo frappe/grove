@@ -81,6 +81,14 @@ class GatewayServer(PathwayHost, Document):
 		return [f"Last gateway in {self.region}, which still has a live {' and '.join(served)}."]
 
 	@property
+	def is_maintenance_on(self):
+		"""Its own switch or its Geography's: either keeps the box refusing new requests."""
+		return bool(
+			self.is_in_maintenance
+			or (self.geography and frappe.db.get_value("Geography", self.geography, "is_in_maintenance"))
+		)
+
+	@property
 	def network_store(self):
 		"""The Active store of this box's Network, the Network read off the Machine live."""
 		network = frappe.db.get_value("Machine", self.machine, "network")

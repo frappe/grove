@@ -94,6 +94,32 @@ class Geography(Document):
 		)
 
 	@property
+	def active_gateways(self):
+		return frappe.get_list(
+			"Gateway Server",
+			filters={"geography": self.name, "status": "Active"},
+			order_by="name asc",
+			pluck="name",
+		)
+
+	@frappe.whitelist(methods=["POST"])
+	def set_maintenance(self, on: int):
+		"""Button: every Active gateway here refuses new requests while running ones finish, or
+		serves again unless its own switch is on. The switch is this doc's; a job a box writes it
+		to config.json."""
+		self.db_set("is_in_maintenance", int(on))
+		names = self.active_gateways
+		for name in names:
+			frappe.enqueue_doc(
+				"Gateway Server", name, "apply_config", queue="short", timeout=600, enqueue_after_commit=True
+			)
+		frappe.msgprint(
+			f"{'Starting' if int(on) else 'Ending'} maintenance on {', '.join(names) or 'no gateway'}"
+			" — watch their Ansible Plays.",
+			alert=True,
+		)
+
+	@property
 	def tls_variables(self):
 		"""Ansible vars a box here needs to front itself with TLS: the zone and its wildcard. Blank zone
 		renders a box that serves :80 in the clear."""
